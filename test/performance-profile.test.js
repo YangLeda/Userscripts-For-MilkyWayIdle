@@ -18,6 +18,7 @@ globalThis.localStorage = dom.window.localStorage;
 globalThis.window = dom.window;
 
 const { runtime } = await import("../src/core/runtime.js");
+const { sharedStorage } = await import("../src/core/shared-storage.js");
 await import("../src/core/config.js");
 const profile = await import("../src/core/performance-profile.js");
 
@@ -133,6 +134,34 @@ test("batch validation rejects the whole update before mutating any setting", as
     }),
     /Invalid MWITools preference/,
   );
+});
+
+test("performance onboarding only reports completion after its saved marker can be read", async (t) => {
+  const key = profile.PERFORMANCE_PROFILE_STORAGE_KEY;
+  const previous = localStorage.getItem(key);
+  const set = sharedStorage.setItem;
+  t.after(() => {
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+    profile.resetPerformanceProfileForTests();
+  });
+  localStorage.removeItem(key);
+  profile.resetPerformanceProfileForTests();
+  const mock = t.mock.method(sharedStorage, "setItem", (name, value) => {
+    if (name !== key) set.call(sharedStorage, name, value);
+  });
+  await assert.rejects(
+    profile.applyPerformanceProfile({ usage: "life", tier: "smooth" }),
+    /Performance setup completion could not be saved|性能设置完成状态未能保存/,
+  );
+  assert.equal(profile.getProfileState().completed, false);
+  assert.equal(localStorage.getItem(key), null);
+
+  mock.mock.restore();
+  await profile.applyPerformanceProfile({ usage: "life", tier: "smooth" });
+  profile.resetPerformanceProfileForTests();
+  assert.equal(profile.shouldRunPerformanceOnboarding(), false);
+  assert.equal(profile.getProfileState().usage, "life");
 });
 
 test("closing a fresh install records balanced standard defaults", async () => {

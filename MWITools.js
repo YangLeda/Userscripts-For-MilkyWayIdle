@@ -6257,7 +6257,7 @@
 				detail,
 				missing: ["playerData"],
 			};
-		let timing = getEffectiveSeconds(actionHrid, detail, context),
+		let timing = getEffectiveSeconds(actionHrid, action, detail, context),
 			inputs = getDirectInputs(detail).map((input) => ({
 				...input,
 				effectiveCount: getEffectiveInputCount(input, teaEffects.lessResource),
@@ -6289,24 +6289,31 @@
 		let current = Number(action?.currentCount ?? action?.completedCount ?? 0);
 		return Math.max(0, target - (Number.isFinite(current) ? current : 0));
 	}
-	function getEfficiencyMultiplier(actionHrid) {
-		return 1 + (Number(runtime.api.getTotalEffiPercentage?.(actionHrid)) || 0) / 100;
-	}
 	function getActionSpeedPercent(actionHrid) {
 		let authoritative = getActionBuffRatio(actionHrid, BUFF_TYPES.actionSpeed);
 		return authoritative !== null
 			? authoritative * 100
 			: Number(runtime.api.getToolsSpeedBuffByActionHrid?.(actionHrid)) || 0;
 	}
-	function getEffectiveSeconds(actionHrid, detail, context = {}) {
-		let efficiencyPercent = (getEfficiencyMultiplier(actionHrid) - 1) * 100,
+	function getEffectiveSeconds(actionHrid, action, detail, context = {}) {
+		let primaryItemHrid =
+				detail.function === "/action_functions/alchemy"
+					? getInventoryItemByHash(action.primaryItemHash)?.itemHrid
+					: void 0,
+			efficiencyPercent =
+				Number(
+					runtime.api.getTotalEffiPercentage?.(actionHrid, !1, {
+						primaryItemHrid,
+					}),
+				) || 0,
+			efficiencyMultiplier = 1 + efficiencyPercent / 100,
 			speedPercent = getActionSpeedPercent(actionHrid),
 			liveDuration = Number(context.durationPerAction);
 		if (Number.isFinite(liveDuration) && liveDuration > 0)
 			return {
 				cycleSeconds: liveDuration,
 				efficiencyPercent,
-				secondsPerAction: liveDuration / getEfficiencyMultiplier(actionHrid),
+				secondsPerAction: liveDuration / efficiencyMultiplier,
 				speedPercent,
 				timingSource: "live",
 			};
@@ -6317,17 +6324,17 @@
 			baseSeconds,
 			cycleSeconds,
 			efficiencyPercent,
-			secondsPerAction: cycleSeconds / getEfficiencyMultiplier(actionHrid),
+			secondsPerAction: cycleSeconds / efficiencyMultiplier,
 			speedPercent,
 			timingSource: "calculated",
 		};
 	}
-	function getProjectedTotalSeconds(actionHrid, count, timing, context = {}) {
+	function getProjectedTotalSeconds(count, timing, context = {}) {
 		if (!Number.isFinite(count)) return 1 / 0;
 		if (!timing?.secondsPerAction) return null;
 		let liveDuration = Number(context.durationPerAction);
 		if (Number.isFinite(liveDuration) && liveDuration > 0) {
-			let cycles = Math.max(count > 0 ? 1 : 0, Math.round(count / getEfficiencyMultiplier(actionHrid))),
+			let cycles = Math.max(count > 0 ? 1 : 0, Math.round(count / (1 + timing.efficiencyPercent / 100))),
 				currentCycleRemaining = Number(context.currentCycleRemainingSeconds);
 			return cycles > 0 && Number.isFinite(currentCycleRemaining) && currentCycleRemaining >= 0
 				? Math.min(liveDuration, currentCycleRemaining) + Math.max(0, cycles - 1) * liveDuration
@@ -6350,7 +6357,7 @@
 				totalSeconds: null,
 				finishAt: null,
 			};
-		let totalSeconds = getProjectedTotalSeconds(actionHrid, normalizedCount, profile.timing, context),
+		let totalSeconds = getProjectedTotalSeconds(normalizedCount, profile.timing, context),
 			now = Number(context.now ?? Date.now());
 		return {
 			...profile,
@@ -6697,7 +6704,7 @@
 				};
 			}),
 			complete = selectedValuation.complete,
-			totalSeconds = getProjectedTotalSeconds(actionHrid, executableCount, timing, context),
+			totalSeconds = getProjectedTotalSeconds(executableCount, timing, context),
 			now = Number(context.now ?? Date.now());
 		return {
 			status: complete ? "complete" : "incomplete",
@@ -19013,6 +19020,22 @@ ${preview}`,
 			(value.title !== title && (value.title = title), value.textContent !== text && (value.textContent = text));
 		}
 	}
+	function freezeInventoryDisplay(key, snapshot) {
+		let display = {
+			snapshot,
+			categoryValues: calculateInventoryCategoryValues(),
+			itemValues: new Map(
+				(runtime.state.initData_characterItems ?? [])
+					.filter((item) => item.itemLocationHrid === "/item_locations/inventory")
+					.map((item) => [`${item.itemHrid}:${item.enhancementLevel ?? 0}`, getInventoryStackAssetValue(item)]),
+			),
+			version: ++inventoryDisplayVersion,
+		};
+		return (frozenInventoryDisplays.set(key, display), display);
+	}
+	function inventoryNeedsCompleteSnapshot() {
+		return frozenInventoryDisplays.get(inventoryDisplayKey())?.snapshot.complete === !1;
+	}
 	async function getFrozenInventoryDisplay(force = !1) {
 		let key = inventoryDisplayKey();
 		if (!key) return null;
@@ -19020,20 +19043,13 @@ ${preview}`,
 		if (!force && frozenInventoryDisplayPromises.has(key)) return frozenInventoryDisplayPromises.get(key);
 		let pendingDisplay = runtime.api
 			.refreshAssetSnapshot()
-			.then((snapshot) => {
-				if (!snapshot) return frozenInventoryDisplays.get(key) ?? null;
-				let display = {
-					snapshot,
-					categoryValues: calculateInventoryCategoryValues(),
-					itemValues: new Map(
-						(runtime.state.initData_characterItems ?? [])
-							.filter((item) => item.itemLocationHrid === "/item_locations/inventory")
-							.map((item) => [`${item.itemHrid}:${item.enhancementLevel ?? 0}`, getInventoryStackAssetValue(item)]),
-					),
-					version: ++inventoryDisplayVersion,
-				};
-				return (frozenInventoryDisplays.set(key, display), display);
-			})
+			.then((snapshot) =>
+				inventoryDisplayKey() !== key
+					? null
+					: snapshot
+						? freezeInventoryDisplay(key, snapshot)
+						: (frozenInventoryDisplays.get(key) ?? null),
+			)
 			.finally(() => frozenInventoryDisplayPromises.delete(key));
 		return (frozenInventoryDisplayPromises.set(key, pendingDisplay), pendingDisplay);
 	}
@@ -19661,6 +19677,7 @@ ${preview}`,
 					calculateNetworth,
 					calculateInventoryCategoryValues,
 					scheduleNetworthRefresh,
+					inventoryNeedsCompleteSnapshot,
 					addInventoryCategoryValues,
 					getInventorySortUnitValue,
 					getInventoryItemEnhancementLevel,
@@ -19668,6 +19685,14 @@ ${preview}`,
 					isSortableInventoryCategory,
 					addInvSortButton,
 					addGuildCreditConversionsSortButton,
+				});
+				runtime.api.onAssetSnapshot?.((snapshot) => {
+					let key = inventoryDisplayKey();
+					!snapshot.complete ||
+						`${snapshot.server}:${snapshot.characterId}` !== key ||
+						!inventoryNeedsCompleteSnapshot() ||
+						frozenInventoryDisplayPromises.has(key) ||
+						(freezeInventoryDisplay(key, snapshot), scheduleNetworthRefresh());
 				});
 				runtime.api.assetHistory?.subscribe?.(() => {
 					((inventoryHistoryRevision += 1), scheduleNetworthRefresh());
@@ -22232,15 +22257,21 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			? actionFunction.includes("gathering") || actionFunction.includes("production")
 			: !!(detail?.levelRequirement && (detail?.dropTable || detail?.outputItems));
 	}
-	function getAuthoritativeEfficiency(actionHrid, buffs) {
+	function efficiencyLevelRequirement(detail, primaryItemHrid) {
+		if (detail?.function !== ALCHEMY_FUNCTION) return detail?.levelRequirement;
+		let itemLevel = runtime.state.initData_itemDetailMap?.[primaryItemHrid]?.itemLevel;
+		return Number.isFinite(itemLevel) ? { skillHrid: "/skills/alchemy", level: itemLevel } : null;
+	}
+	function getAuthoritativeEfficiency(actionHrid, buffs, primaryItemHrid) {
 		let detail = runtime.state.initData_actionDetailMap?.[actionHrid],
+			levelRequirement = efficiencyLevelRequirement(detail, primaryItemHrid),
 			directEfficiency = sumBuffValue(buffs, EFFICIENCY_BUFF_TYPE).flatBoost * 100,
 			levelEfficiency = 0,
 			boostedSkillLevel = null,
 			requiredLevel = null,
 			skillLevelRatio = 0;
-		if (supportsLevelEfficiency(detail) && detail?.levelRequirement) {
-			let skillHrid = detail.levelRequirement.skillHrid,
+		if (levelRequirement && (supportsLevelEfficiency(detail) || detail.function === ALCHEMY_FUNCTION)) {
+			let skillHrid = levelRequirement.skillHrid,
 				skill = (runtime.state.initData_characterSkills ?? []).find((candidate) => candidate.skillHrid === skillHrid),
 				baseSkillLevel = Number(skill?.level);
 			if (Number.isFinite(baseSkillLevel)) {
@@ -22248,8 +22279,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 					levelBuff = sumBuffValue(buffs, `/buff_types/${skillName}_level`);
 				((skillLevelRatio = levelBuff.ratioBoost),
 					(boostedSkillLevel = (1 + levelBuff.ratioBoost) * baseSkillLevel + levelBuff.flatBoost),
-					(requiredLevel =
-						Number(detail.levelRequirement.level || 0) + sumBuffValue(buffs, ACTION_LEVEL_BUFF_TYPE).flatBoost),
+					(requiredLevel = Number(levelRequirement.level || 0) + sumBuffValue(buffs, ACTION_LEVEL_BUFF_TYPE).flatBoost),
 					(levelEfficiency = Math.max(0, boostedSkillLevel - requiredLevel)));
 			}
 		}
@@ -22263,16 +22293,16 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			skillLevelRatio,
 		};
 	}
-	function getLegacyEfficiency(actionHrid) {
+	function getLegacyEfficiency(actionHrid, primaryItemHrid) {
 		let detail = runtime.state.initData_actionDetailMap?.[actionHrid];
 		if (!detail?.levelRequirement) return { source: "legacy", total: 0, levelEfficiency: 0 };
-		let requiredLevel = Number(detail.levelRequirement.level) || 0,
+		let levelRequirement = efficiencyLevelRequirement(detail, primaryItemHrid),
+			requiredLevel = Number(levelRequirement?.level) || 0,
 			currentLevel = Number(
-				(runtime.state.initData_characterSkills ?? []).find(
-					(skill) => skill.skillHrid === detail.levelRequirement.skillHrid,
-				)?.level ?? requiredLevel,
+				(runtime.state.initData_characterSkills ?? []).find((skill) => skill.skillHrid === levelRequirement?.skillHrid)
+					?.level ?? requiredLevel,
 			),
-			levelEfficiency = Math.max(0, currentLevel - requiredLevel),
+			levelEfficiency = levelRequirement ? Math.max(0, currentLevel - requiredLevel) : 0,
 			houseEfficiency = Number(runtime.api.getHousesEffBuffByActionHrid?.(actionHrid)) || 0,
 			teaEfficiency = Number(runtime.api.getTeaBuffsByActionHrid?.(actionHrid)?.efficiency) || 0,
 			equipmentEfficiency = Number(runtime.api.getItemEffiBuffByActionHrid?.(actionHrid)) || 0;
@@ -22285,12 +22315,14 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			equipmentEfficiency,
 		};
 	}
-	function getActionEfficiencyDetails(actionHrid) {
+	function getActionEfficiencyDetails(actionHrid, { primaryItemHrid } = {}) {
 		let buffs = getAuthoritativeActionBuffs(actionHrid);
-		return buffs ? getAuthoritativeEfficiency(actionHrid, buffs) : getLegacyEfficiency(actionHrid);
+		return buffs
+			? getAuthoritativeEfficiency(actionHrid, buffs, primaryItemHrid)
+			: getLegacyEfficiency(actionHrid, primaryItemHrid);
 	}
-	function getTotalEffiPercentage(actionHrid, debug = !1) {
-		let details = getActionEfficiencyDetails(actionHrid);
+	function getTotalEffiPercentage(actionHrid, debug = !1, context) {
+		let details = getActionEfficiencyDetails(actionHrid, context);
 		return (
 			debug &&
 				console.log(
@@ -22320,6 +22352,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	var ACTION_PANEL_STYLE_ID,
 		EFFICIENCY_BUFF_TYPE,
 		ACTION_LEVEL_BUFF_TYPE,
+		ALCHEMY_FUNCTION,
 		ACTION_PANEL_SELECTOR,
 		ACTION_PANEL_RETRY_DELAYS,
 		actionPanelRetryStates,
@@ -22333,6 +22366,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				((ACTION_PANEL_STYLE_ID = "mwitools-action-panel-style"),
 					(EFFICIENCY_BUFF_TYPE = "/buff_types/efficiency"),
 					(ACTION_LEVEL_BUFF_TYPE = "/buff_types/action_level"),
+					(ALCHEMY_FUNCTION = "/action_functions/alchemy"),
 					(ACTION_PANEL_SELECTOR =
 						'div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]'),
 					(ACTION_PANEL_RETRY_DELAYS = [0, 100, 300, 1e3]),
@@ -22679,12 +22713,13 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		);
 		if (!bar) return { durationPerAction: null, currentCycleRemaining: null };
 		let durationPerAction = Number(bar.style?.getPropertyValue?.("--duration"));
-		if (!Number.isFinite(durationPerAction) || durationPerAction <= 0) {
-			let text = runtime.api.getOriTextFromElement?.(bar.querySelector('[class*="ProgressBar_text"]')),
-				match2 = String(text ?? "").match(/[\d.,\s\u00a0\u202f]+/);
-			durationPerAction = match2 ? parseCompactNumber(match2[0]) : null;
-		}
-		if (!Number.isFinite(durationPerAction) || durationPerAction <= 0)
+		if (
+			((!Number.isFinite(durationPerAction) || durationPerAction <= 0) &&
+				(durationPerAction = parseProductionDurationSeconds(
+					bar.querySelector('[class*="ProgressBar_text"]')?.textContent,
+				)),
+			!Number.isFinite(durationPerAction) || durationPerAction <= 0)
+		)
 			return { durationPerAction: null, currentCycleRemaining: null };
 		let active = bar.querySelector('[class*="ProgressBar_active"]'),
 			transform = active
@@ -22705,7 +22740,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		return Number.isSafeInteger(count) && count >= 0 ? count : null;
 	}
 	function parseProductionDurationSeconds(value) {
-		let token = String(value ?? "").match(/[-+]?\d[\d\s\u00a0\u202f.,]*/)?.[0];
+		let token = String(value ?? "")
+			.trim()
+			.match(/^(\d[\d.,]*(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*s$/i)?.[1];
 		if (!token) return null;
 		let number3 = runtime.api.parseGameNumber(token);
 		return Number.isFinite(number3) && number3 > 0 ? number3 : null;
@@ -22734,13 +22771,29 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		};
 	}
 	function getProductionPanelDuration(panel) {
-		for (let value of panel?.querySelectorAll('div[class*="SkillActionDetail_value"]') ?? []) {
-			let text = String(runtime.api.getOriTextFromElement?.(value) ?? "").trim();
-			if (!/s\s*$/i.test(text)) continue;
-			let duration = parseProductionDurationSeconds(text);
-			if (duration) return duration;
+		let durationLabels = /* @__PURE__ */ new Set([
+				"duration",
+				"持续时间",
+				"duração",
+				getGameTranslation("skillActionDetail.duration").trim().toLowerCase(),
+			]),
+			valueSelector = 'div[class*="SkillActionDetail_value"]',
+			fallback = null,
+			foundDurationLabel = !1;
+		for (let value of panel?.querySelectorAll(valueSelector) ?? []) {
+			if (value.classList.contains("mwi-native-level-stat")) continue;
+			let duration = parseProductionDurationSeconds(value.textContent),
+				labelElement = value.previousElementSibling,
+				label = labelElement?.matches('div[class*="SkillActionDetail_label"]')
+					? labelElement.textContent
+							.trim()
+							.replace(/[:：]$/, "")
+							.toLowerCase()
+					: "";
+			if (label && durationLabels.has(label) && ((foundDurationLabel = !0), duration !== null)) return duration;
+			fallback ??= duration;
 		}
-		return null;
+		return foundDurationLabel ? null : fallback;
 	}
 	function clearActionDashboard() {
 		(document.querySelector("#mwi-action-dashboard")?.remove(),
@@ -26527,7 +26580,7 @@ ${locks}`
 	}
 	function advanceTrain() {
 		if (activeTrain) {
-			if ((clearTrainListeners(), activeTrain.index >= activeTrain.steps.length - 1)) {
+			if ((clearQueueConfirmation(), clearTrainListeners(), activeTrain.index >= activeTrain.steps.length - 1)) {
 				finishTrain();
 				return;
 			}
@@ -26538,8 +26591,52 @@ ${locks}`
 				goToCurrentStep());
 		}
 	}
+	function queuedActionLimit(action) {
+		return action.hasMaxCount === !1
+			? 1 / 0
+			: Number(action.targetCount ?? action.maxCount ?? action.count ?? action.actionCount ?? 0);
+	}
+	function matchingQueuedActions(actionHrid) {
+		return new Map(
+			(runtime.state.currentActionsHridList ?? [])
+				.filter((action) => action?.actionHrid === actionHrid && action.id != null && action.isDone !== !0)
+				.map((action) => [String(action.id), queuedActionLimit(action)]),
+		);
+	}
+	function clearQueueConfirmation() {
+		let confirmation = activeTrain?.queueConfirmation;
+		confirmation &&
+			(confirmation.unsubscribe(), clearTimeout(confirmation.timeout), (activeTrain.queueConfirmation = null));
+	}
 	function notifyCurrentTrainStepQueued(context = panelContext()) {
-		return activeTrain ? (activeStepCount(context), setTimeout(advanceTrain, 0), !0) : !1;
+		let train = activeTrain,
+			step = train?.steps[train.index];
+		if (!step?.actionHrid || (context?.actionHrid && step.actionHrid !== context.actionHrid)) return !1;
+		(activeStepCount(context), clearQueueConfirmation());
+		let before = matchingQueuedActions(step.actionHrid),
+			unsubscribe = runtime.onMessage("actions_updated", (payload) => {
+				if (!Array.isArray(payload.endCharacterActions)) return;
+				let after = matchingQueuedActions(step.actionHrid);
+				payload.endCharacterActions.some((action) => {
+					if (action?.id == null || action.isDone === !0) return !1;
+					let id2 = String(action.id);
+					return after.has(id2) && (!before.has(id2) || after.get(id2) > before.get(id2));
+				}) &&
+					(clearQueueConfirmation(),
+					setTimeout(() => {
+						activeTrain === train && train.steps[train.index] === step && advanceTrain();
+					}, 0));
+			}),
+			timeout = setTimeout(() => {
+				(clearQueueConfirmation(),
+					showToast2(
+						t10(
+							"游戏尚未确认入队，火车仍停在当前站",
+							"The game did not confirm the queue action; the train is still at this stop",
+						),
+					));
+			}, QUEUE_CONFIRMATION_TIMEOUT_MS);
+		return ((train.queueConfirmation = { unsubscribe, timeout }), !0);
 	}
 	function wirePanel(context) {
 		if (!activeTrain) return;
@@ -26658,6 +26755,7 @@ ${locks}`
 	function cancelTrain(reason = "") {
 		return activeTrain
 			? ((navigationRequestId += 1),
+				clearQueueConfirmation(),
 				clearTrainListeners(),
 				clearTimeout(activeTrain.timeout),
 				(activeTrain = null),
@@ -26671,6 +26769,7 @@ ${locks}`
 	function finishTrain() {
 		return activeTrain
 			? ((navigationRequestId += 1),
+				clearQueueConfirmation(),
 				clearTrainListeners(),
 				clearTimeout(activeTrain.timeout),
 				(activeTrain = null),
@@ -26825,6 +26924,7 @@ ${locks}`
 		LOADOUT_SELECTOR,
 		BUTTONS_SELECTOR,
 		TRAIN_TIMEOUT_MS,
+		QUEUE_CONFIRMATION_TIMEOUT_MS,
 		ACTION_NAVIGATION_HANDLERS,
 		activeTrain,
 		scanScheduler,
@@ -26845,6 +26945,7 @@ ${locks}`
 					(LOADOUT_SELECTOR = '[class*="SkillActionDetail_loadoutDropdown"]'),
 					(BUTTONS_SELECTOR = '[class*="SkillActionDetail_buttonsContainer"]'),
 					(TRAIN_TIMEOUT_MS = 6e4),
+					(QUEUE_CONFIRMATION_TIMEOUT_MS = 15e3),
 					(ACTION_NAVIGATION_HANDLERS = [
 						"handleGoToActionTypeDetail",
 						"handleClickActionTypeDetail",
@@ -30628,11 +30729,11 @@ ${locks}`
 									"后台战斗：消息处理不再依赖后台会变慢的定时器，避免挂机战斗时待处理消息持续堆积；保留消息顺序与完整性。",
 									"内存：人物资料面板未出现或已关闭时，着装评分与导出按钮共用有超时的等待，停止无限递归和长期轮询；较新的资料请求取代旧请求。意见中心复用页头入口，避免页头重建后保留旧页面；不再向控制台输出完整初始化数据。",
 									"任务：收到完整任务列表时移除旧任务标记。仅启用战斗任务地图编号时，普通怪物和首领任务也能显示编号。开启任务火车会同时启用所需的半自动火车和采购功能。",
-									"采购与规划：共用材料的项目独立管理并按顺序预留实际库存，材料购齐后项目仍保留到完成或删除。仓库扫描改为手动刷新。购物车可以固定展开，运行中的火车可返回当前站。房屋目标的删除入口更容易点击。",
-									"生产与队列：生产摘要使用游戏提供的采集和加工加成。关闭摘要后，输入行动次数仍可查看预计耗时。队列耗时另起一行，前序行动无限或耗时未知时，后面的行动仍能显示自身耗时。",
+									"采购与规划：共用材料的项目独立管理并按顺序预留实际库存，材料购齐后项目仍保留到完成或删除。仓库扫描改为手动刷新。购物车可以固定展开，运行中的火车可返回当前站。收到游戏确认入队后，火车才会换站。房屋目标的删除入口更容易点击。",
+									"生产与队列：生产摘要使用游戏提供的采集和加工加成。预估耗时读取游戏的持续时间，支持葡语小数逗号。点金预计耗时按材料等级计算效率。关闭摘要后，输入行动次数仍可查看预计耗时。队列耗时另起一行，前序行动无限或耗时未知时，后面的行动仍能显示自身耗时。",
 									"库存与市场：减少物品识别和库存估值刷新开销。饰品和精炼装备的等级徽标使用实际穿戴要求。市场内双击库存装备直接定位对应物品和强化等级。",
-									"资产与盈亏：标准强化基础等级调整为 148，星辰强化器调整为 +18。精炼宝箱只扣开箱钥匙。公会代币仍可计入资产，其变化不计入利润。新增现金变化口径、库存近 7 日日均和三张评分／资产卡的独立开关。",
-									"设置与导出：支持重置全部或单类设置，保留既有记录和规划。导出至 shykai 战斗模拟器时会带上可用的神龛等级。",
+									"资产与盈亏：标准强化基础等级调整为 148，星辰强化器调整为 +18。精炼宝箱只扣开箱钥匙。公会代币仍可计入资产，其变化不计入利润。新增现金变化口径、库存近 7 日日均和三张评分／资产卡的独立开关。登录后资产数据到齐时会自动补上今日浮动。",
+									"设置与导出：支持重置全部或单类设置，保留既有记录和规划。引导完成状态保存并读回后才重新载入。导出至 shykai 战斗模拟器时会带上可用的神龛等级。",
 									"意见中心：关闭功能或切换角色后停止后续轮询，晚到的响应不再更新旧面板或其他角色的入口。",
 								]),
 								en: Object.freeze([
@@ -30641,11 +30742,11 @@ ${locks}`
 									"Background combat: Message processing no longer relies on timers that can slow down in background tabs, preventing a growing backlog during idle combat while preserving every message in order.",
 									"Memory: Gear scores and export buttons now share a timed wait when the profile panel is missing or closed, avoiding endless promise recursion and polling. Newer profile requests supersede older ones. The feedback center reuses its header launcher so rebuilt headers can be released, and full initialization payloads are no longer printed to the console.",
 									"Tasks: Full task snapshots remove obsolete task markers. Normal and boss tasks can display zone numbers with only that setting enabled. Turning on task trains also enables the required semi-automatic train and procurement features.",
-									"Shopping and planning: Projects with shared materials remain separate and reserve actual stock in order. Projects stay active after shopping is complete until completed or removed. Warehouse scans run on manual refresh. The cart can stay pinned open, active trains can return to the current stop, and house goal removal is easier to reach.",
-									"Production and queues: Production summaries include gathering and processing buffs supplied by the game. Count-based estimates stay available with the summary off. Timing has its own queue row, and each action keeps its duration after an infinite or unknown earlier action.",
+									"Shopping and planning: Projects with shared materials remain separate and reserve actual stock in order. Projects stay active after shopping is complete until completed or removed. Warehouse scans run on manual refresh. The cart can stay pinned open, and active trains can return to the current stop. Trains advance once the game confirms the action joined the queue. House goal removal is easier to reach.",
+									"Production and queues: Production summaries include gathering and processing buffs supplied by the game. Estimates read the game's duration and recognize Portuguese decimal commas. Coinify estimates use the material level to calculate efficiency. Count-based estimates stay available with the summary off. Timing has its own queue row, and each action keeps its duration after an infinite or unknown earlier action.",
 									"Inventory and market: Item lookup and inventory valuation refreshes do less work. Accessory and refined equipment badges show their actual equip requirements. Double-clicking a piece of equipment from inventory while in the market selects that item and enhancement level in place.",
-									"Assets and profit: The enhancement baseline uses level 148 and a +18 Celestial Enhancer. Refined chests deduct only the opening key. Guild tokens may still count toward assets, while changes in their value are excluded from profit. Added a cash change view, a seven-day average on the inventory page, and individual switches for the three score and asset cards.",
-									"Settings and export: Reset all settings or a single category while keeping records and plans. Exports to shykai's combat simulator include available shrine levels.",
+									"Assets and profit: The enhancement baseline uses level 148 and a +18 Celestial Enhancer. Refined chests deduct only the opening key. Guild tokens may still count toward assets, while changes in their value are excluded from profit. Added a cash change view, a seven-day average on the inventory page, and individual switches for the three score and asset cards. Today's change appears once all asset data arrives after login.",
+									"Settings and export: Reset all settings or a single category while keeping records and plans. Setup reloads only after verifying that its completion was saved. Exports to shykai's combat simulator include available shrine levels.",
 									"Feedback center: Disabling the feature or switching characters stops further polling; late responses cannot update a destroyed panel or another character’s launcher.",
 								]),
 							}),
@@ -34258,13 +34359,21 @@ ${locks}`
 				(id2 === "productionSummaryMode" && !legacyProductionSummaryEnabled ? "off" : definition.defaultValue);
 			runtime.settings.setPreference(id2, value, { persist: !1 });
 		}
-		((runtime.settings.settingsMap.productionSummary.isTrue =
-			runtime.settings.getPreference("productionSummaryMode") !== "off"),
-			sharedStorage.getItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY) ||
-				((runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = !1),
-				sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1")),
-			applyVisualSettings(),
-			persistSettings());
+		runtime.settings.settingsMap.productionSummary.isTrue =
+			runtime.settings.getPreference("productionSummaryMode") !== "off";
+		let correctBackMirror = !sharedStorage.getItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY);
+		(correctBackMirror && (runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = !1),
+			applyVisualSettings());
+		try {
+			(persistSettings(), correctBackMirror && sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1"));
+		} catch (error) {
+			console.warn(
+				runtime.config.isZH
+					? "[MWITools] 启动时未能更新设置存储，将继续使用当前设置。"
+					: "[MWITools] Could not update stored settings on startup; continuing with the current settings.",
+				error,
+			);
+		}
 	}
 	function addSettingsStyles() {
 		if (document.getElementById(SETTINGS_STYLE_ID)) return;
@@ -35445,15 +35554,25 @@ ${locks}`
 		}
 	}
 	function saveStoredProfile(profile) {
-		return (
-			(storedProfile = normalizeStoredProfile({
+		let next = normalizeStoredProfile({
 				...profile,
 				version: PERFORMANCE_PROFILE_VERSION,
 				completed: !0,
-			})),
-			sharedStorage?.setItem(PERFORMANCE_PROFILE_STORAGE_KEY, JSON.stringify(storedProfile)),
-			storedProfile
+			}),
+			encoded = JSON.stringify(next);
+		sharedStorage.setItem(PERFORMANCE_PROFILE_STORAGE_KEY, encoded);
+		let saved = normalizeStoredProfile(
+			JSON.parse(
+				sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, {
+					fresh: !0,
+				}) || "null",
+			),
 		);
+		if (JSON.stringify(saved) !== encoded)
+			throw new Error(
+				runtime.config.isZH ? "性能设置完成状态未能保存。" : "Performance setup completion could not be saved.",
+			);
+		return ((storedProfile = next), storedProfile);
 	}
 	function resolveConditionalRule(rule, usage) {
 		let normalizedUsage = normalizeUsage(usage);
@@ -36373,6 +36492,13 @@ ${locks}`
 							this.closing = !0;
 							try {
 								this.firstRun && (await completePerformanceOnboardingWithoutChanges());
+							} catch (error) {
+								console.warn(
+									isZH2()
+										? "[MWITools] 未能保存性能引导完成状态。"
+										: "[MWITools] Could not save performance setup completion.",
+									error,
+								);
 							} finally {
 								this.finish("cancelled");
 							}
@@ -46284,10 +46410,15 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 		});
 
 	// src/features/message-effects.js
-	function refreshAssets() {
+	function refreshAssets(retryPartialInventory = !1) {
 		let settings2 = runtime.settings.settingsMap;
 		((settings2.invWorth.isTrue || settings2.invSort.isTrue) && runtime.api.scheduleNetworthRefresh(),
-			settings2.assetHistory.isTrue && runtime.api.assetHistory.scheduleRefresh());
+			settings2.assetHistory.isTrue
+				? runtime.api.assetHistory.scheduleRefresh()
+				: retryPartialInventory &&
+					settings2.invWorth.isTrue &&
+					runtime.api.inventoryNeedsCompleteSnapshot?.() &&
+					runtime.api.scheduleAssetSnapshotRefresh());
 	}
 	function enableIronCowAdaptation() {
 		sharedStorage.getItem("MWITools_ironCowChoice") !== null ||
@@ -46339,7 +46470,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				"character_abilities_updated",
 			])
 				runtime.onMessage(messageType, () => {
-					refreshAssets();
+					refreshAssets(!0);
 				});
 			runtime.onMessage("profile_shared", (payload) => {
 				let stored = GM_getValue("profile_export_list", null);

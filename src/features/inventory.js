@@ -549,6 +549,31 @@ function addInventoryCategoryValues(
   }
 }
 
+function freezeInventoryDisplay(key, snapshot) {
+  const display = {
+    snapshot,
+    categoryValues: calculateInventoryCategoryValues(),
+    itemValues: new Map(
+      (runtime.state.initData_characterItems ?? [])
+        .filter((item) => item.itemLocationHrid === "/item_locations/inventory")
+        .map((item) => [
+          `${item.itemHrid}:${item.enhancementLevel ?? 0}`,
+          getInventoryStackAssetValue(item),
+        ]),
+    ),
+    version: ++inventoryDisplayVersion,
+  };
+  frozenInventoryDisplays.set(key, display);
+  return display;
+}
+
+function inventoryNeedsCompleteSnapshot() {
+  return (
+    frozenInventoryDisplays.get(inventoryDisplayKey())?.snapshot.complete ===
+    false
+  );
+}
+
 async function getFrozenInventoryDisplay(force = false) {
   const key = inventoryDisplayKey();
   if (!key) return null;
@@ -561,24 +586,9 @@ async function getFrozenInventoryDisplay(force = false) {
   const pendingDisplay = runtime.api
     .refreshAssetSnapshot()
     .then((snapshot) => {
+      if (inventoryDisplayKey() !== key) return null;
       if (!snapshot) return frozenInventoryDisplays.get(key) ?? null;
-      const display = {
-        snapshot,
-        categoryValues: calculateInventoryCategoryValues(),
-        itemValues: new Map(
-          (runtime.state.initData_characterItems ?? [])
-            .filter(
-              (item) => item.itemLocationHrid === "/item_locations/inventory",
-            )
-            .map((item) => [
-              `${item.itemHrid}:${item.enhancementLevel ?? 0}`,
-              getInventoryStackAssetValue(item),
-            ]),
-        ),
-        version: ++inventoryDisplayVersion,
-      };
-      frozenInventoryDisplays.set(key, display);
-      return display;
+      return freezeInventoryDisplay(key, snapshot);
     })
     .finally(() => frozenInventoryDisplayPromises.delete(key));
   frozenInventoryDisplayPromises.set(key, pendingDisplay);
@@ -1430,6 +1440,7 @@ Object.assign(runtime.api, {
   calculateNetworth,
   calculateInventoryCategoryValues,
   scheduleNetworthRefresh,
+  inventoryNeedsCompleteSnapshot,
   addInventoryCategoryValues,
   getInventorySortUnitValue,
   getInventoryItemEnhancementLevel,
@@ -1437,6 +1448,22 @@ Object.assign(runtime.api, {
   isSortableInventoryCategory,
   addInvSortButton,
   addGuildCreditConversionsSortButton,
+});
+
+runtime.api.onAssetSnapshot?.((snapshot) => {
+  const key = inventoryDisplayKey();
+  if (
+    !snapshot.complete ||
+    `${snapshot.server}:${snapshot.characterId}` !== key ||
+    !inventoryNeedsCompleteSnapshot() ||
+    frozenInventoryDisplayPromises.has(key)
+  ) {
+    return;
+  }
+  // A startup valuation can precede guild data. Once all components arrive,
+  // use the first complete valuation, then keep it frozen until manual refresh.
+  freezeInventoryDisplay(key, snapshot);
+  scheduleNetworthRefresh();
 });
 
 runtime.api.assetHistory?.subscribe?.(() => {

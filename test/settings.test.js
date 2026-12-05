@@ -353,6 +353,37 @@ test("back mirror valuation resets to disabled once and then preserves user choi
   );
 });
 
+test("startup continues with loaded settings if normalization cannot be saved", (t) => {
+  const key = "MWITools_settings_v2";
+  const marker = "MWITools_back_mirror_default_disabled_v2";
+  const previous = localStorage.getItem(key);
+  localStorage.removeItem(marker);
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      version: 2,
+      values: { useOrangeAsMainColor: false },
+      preferences: { uiFontScale: "large" },
+    }),
+  );
+  const warn = t.mock.method(console, "warn", () => {});
+  const set = t.mock.method(sharedStorage, "setItem", () => {
+    throw new Error("test storage is read-only");
+  });
+  try {
+    assert.doesNotThrow(() => runtime.api.readSettings());
+    assert.equal(runtime.settings.get("useOrangeAsMainColor"), false);
+    assert.equal(runtime.settings.getPreference("uiFontScale"), "large");
+    assert.equal(localStorage.getItem(marker), null);
+    assert.equal(warn.mock.callCount(), 1);
+  } finally {
+    set.mock.restore();
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+    runtime.api.readSettings();
+  }
+});
+
 test("the settings catalog exposes every persisted setting and enum preference", () => {
   const catalog = Object.values(runtime.settings.catalog);
   assert.deepEqual(

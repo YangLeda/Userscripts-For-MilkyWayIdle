@@ -4,6 +4,7 @@ import { createFrameScheduler } from "../core/frame-scheduler.js";
 const ACTION_PANEL_STYLE_ID = "mwitools-action-panel-style";
 const EFFICIENCY_BUFF_TYPE = "/buff_types/efficiency";
 const ACTION_LEVEL_BUFF_TYPE = "/buff_types/action_level";
+const ALCHEMY_FUNCTION = "/action_functions/alchemy";
 const ACTION_PANEL_SELECTOR =
   'div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]';
 const ACTION_PANEL_RETRY_DELAYS = [0, 100, 300, 1000];
@@ -385,8 +386,18 @@ function supportsLevelEfficiency(detail) {
   );
 }
 
-function getAuthoritativeEfficiency(actionHrid, buffs) {
+function efficiencyLevelRequirement(detail, primaryItemHrid) {
+  if (detail?.function !== ALCHEMY_FUNCTION) return detail?.levelRequirement;
+  const itemLevel =
+    runtime.state.initData_itemDetailMap?.[primaryItemHrid]?.itemLevel;
+  return Number.isFinite(itemLevel)
+    ? { skillHrid: "/skills/alchemy", level: itemLevel }
+    : null;
+}
+
+function getAuthoritativeEfficiency(actionHrid, buffs, primaryItemHrid) {
   const detail = runtime.state.initData_actionDetailMap?.[actionHrid];
+  const levelRequirement = efficiencyLevelRequirement(detail, primaryItemHrid);
   const directEfficiency =
     sumBuffValue(buffs, EFFICIENCY_BUFF_TYPE).flatBoost * 100;
   let levelEfficiency = 0;
@@ -394,8 +405,11 @@ function getAuthoritativeEfficiency(actionHrid, buffs) {
   let requiredLevel = null;
   let skillLevelRatio = 0;
 
-  if (supportsLevelEfficiency(detail) && detail?.levelRequirement) {
-    const skillHrid = detail.levelRequirement.skillHrid;
+  if (
+    levelRequirement &&
+    (supportsLevelEfficiency(detail) || detail.function === ALCHEMY_FUNCTION)
+  ) {
+    const skillHrid = levelRequirement.skillHrid;
     const skill = (runtime.state.initData_characterSkills ?? []).find(
       (candidate) => candidate.skillHrid === skillHrid,
     );
@@ -407,7 +421,7 @@ function getAuthoritativeEfficiency(actionHrid, buffs) {
       boostedSkillLevel =
         (1 + levelBuff.ratioBoost) * baseSkillLevel + levelBuff.flatBoost;
       requiredLevel =
-        Number(detail.levelRequirement.level || 0) +
+        Number(levelRequirement.level || 0) +
         sumBuffValue(buffs, ACTION_LEVEL_BUFF_TYPE).flatBoost;
       levelEfficiency = Math.max(0, boostedSkillLevel - requiredLevel);
     }
@@ -424,18 +438,21 @@ function getAuthoritativeEfficiency(actionHrid, buffs) {
   };
 }
 
-function getLegacyEfficiency(actionHrid) {
+function getLegacyEfficiency(actionHrid, primaryItemHrid) {
   const detail = runtime.state.initData_actionDetailMap?.[actionHrid];
   if (!detail?.levelRequirement) {
     return { source: "legacy", total: 0, levelEfficiency: 0 };
   }
-  const requiredLevel = Number(detail.levelRequirement.level) || 0;
+  const levelRequirement = efficiencyLevelRequirement(detail, primaryItemHrid);
+  const requiredLevel = Number(levelRequirement?.level) || 0;
   const currentLevel = Number(
     (runtime.state.initData_characterSkills ?? []).find(
-      (skill) => skill.skillHrid === detail.levelRequirement.skillHrid,
+      (skill) => skill.skillHrid === levelRequirement?.skillHrid,
     )?.level ?? requiredLevel,
   );
-  const levelEfficiency = Math.max(0, currentLevel - requiredLevel);
+  const levelEfficiency = levelRequirement
+    ? Math.max(0, currentLevel - requiredLevel)
+    : 0;
   const houseEfficiency =
     Number(runtime.api.getHousesEffBuffByActionHrid?.(actionHrid)) || 0;
   const teaEfficiency =
@@ -453,15 +470,15 @@ function getLegacyEfficiency(actionHrid) {
   };
 }
 
-function getActionEfficiencyDetails(actionHrid) {
+function getActionEfficiencyDetails(actionHrid, { primaryItemHrid } = {}) {
   const buffs = getAuthoritativeActionBuffs(actionHrid);
   return buffs
-    ? getAuthoritativeEfficiency(actionHrid, buffs)
-    : getLegacyEfficiency(actionHrid);
+    ? getAuthoritativeEfficiency(actionHrid, buffs, primaryItemHrid)
+    : getLegacyEfficiency(actionHrid, primaryItemHrid);
 }
 
-function getTotalEffiPercentage(actionHrid, debug = false) {
-  const details = getActionEfficiencyDetails(actionHrid);
+function getTotalEffiPercentage(actionHrid, debug = false, context) {
+  const details = getActionEfficiencyDetails(actionHrid, context);
   if (debug) {
     console.log(
       runtime.config.isZH

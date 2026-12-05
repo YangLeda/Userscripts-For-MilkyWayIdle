@@ -287,12 +287,26 @@ function readSettings() {
 
   // Reset the briefly repurposed back-equipment option once. Valuing plain
   // back gear by a protection mirror is opt-in, so later choices stick.
-  if (!sharedStorage.getItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY)) {
+  const correctBackMirror = !sharedStorage.getItem(
+    BACK_MIRROR_DEFAULT_CORRECTION_KEY,
+  );
+  if (correctBackMirror) {
     runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = false;
-    sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1");
   }
   applyVisualSettings();
-  persistSettings();
+  try {
+    persistSettings();
+    if (correctBackMirror) {
+      sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1");
+    }
+  } catch (error) {
+    console.warn(
+      runtime.config.isZH
+        ? "[MWITools] 启动时未能更新设置存储，将继续使用当前设置。"
+        : "[MWITools] Could not update stored settings on startup; continuing with the current settings.",
+      error,
+    );
+  }
 }
 
 function addSettingsStyles() {

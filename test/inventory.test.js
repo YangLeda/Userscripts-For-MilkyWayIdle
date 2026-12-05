@@ -636,6 +636,52 @@ test("inventory values stay frozen until an explicit forced refresh", async () =
   chatInput.remove();
 });
 
+test("inventory keeps its first complete valuation after late shrine data restores profit", async () => {
+  const previousCharacter = runtime.state.currentCharacterId;
+  const previousHistory = runtime.api.assetHistory;
+  const previousGetShrine = runtime.api.getGuildShrineValue;
+  const previousWorth = runtime.settings.settingsMap.invWorth.isTrue;
+  let shrine = null;
+  runtime.state.currentCharacterId = "inventory-before-guild-init";
+  runtime.settings.settingsMap.invWorth.isTrue = true;
+  runtime.api.getGuildShrineValue = () => shrine;
+  runtime.api.assetHistory = {
+    getComparison: () => ({
+      gapDays: 1,
+      record: { values: { total: 1, shrine: 0 } },
+    }),
+    profitValue: (values) =>
+      Number.isFinite(values?.shrine) ? values.total : null,
+  };
+  try {
+    await runtime.api.calculateNetworth();
+    assert.ok(document.querySelector("#script_inventory_summary"));
+    assert.equal(document.querySelector(".mwi-summary-today-profit"), null);
+    assert.equal(runtime.api.inventoryNeedsCompleteSnapshot(), true);
+
+    shrine = 100_000;
+    await runtime.api.refreshAssetSnapshot();
+    await runtime.api.calculateNetworth();
+    const recovered = document.querySelector(".mwi-summary-today-profit");
+    assert.ok(recovered, "profit should appear without refreshing inventory");
+    assert.equal(runtime.api.inventoryNeedsCompleteSnapshot(), false);
+    const recoveredValue = recovered.textContent;
+
+    shrine = 200_000;
+    await runtime.api.refreshAssetSnapshot();
+    await runtime.api.calculateNetworth();
+    assert.equal(
+      document.querySelector(".mwi-summary-today-profit").textContent,
+      recoveredValue,
+    );
+  } finally {
+    runtime.api.assetHistory = previousHistory;
+    runtime.api.getGuildShrineValue = previousGetShrine;
+    runtime.settings.settingsMap.invWorth.isTrue = previousWorth;
+    runtime.state.currentCharacterId = previousCharacter;
+  }
+});
+
 test("inventory summary returns when the game reuses a processed inventory node", async () => {
   await runtime.api.calculateNetworth({ force: true });
   const inventory = document.querySelector('div[class*="Inventory_items"]');

@@ -142,6 +142,33 @@ test("production duration accepts either decimal separator and mixed grouping", 
     runtime.api.parseProductionDurationSeconds("1\u202f234,5s"),
     1234.5,
   );
+  assert.equal(
+    runtime.api.parseProductionDurationSeconds("654 447 actions"),
+    null,
+  );
+  assert.equal(runtime.api.parseProductionDurationSeconds("65 44s"), null);
+});
+
+test("Portuguese Rainbow Cheese timing uses the visible duration row", () => {
+  const panel = document.createElement("div");
+  panel.innerHTML = `
+    <div class="SkillActionDetail_info__test">
+      <div class="SkillActionDetail_label__test">Result</div>
+      <div class="SkillActionDetail_value__test">654 447 actions</div>
+      <div class="SkillActionDetail_label__test">Duração</div>
+      <div class="SkillActionDetail_value__test" script_translatedfrom="654447s">10,44s</div>
+    </div>
+  `;
+  const getOriginalText = runtime.api.getOriTextFromElement;
+  runtime.api.getOriTextFromElement = (element) =>
+    element?.getAttribute("script_translatedfrom") || element?.textContent;
+  try {
+    assert.equal(runtime.api.getProductionPanelDuration(panel), 10.44);
+    panel.querySelector("[script_translatedfrom]").textContent = "—";
+    assert.equal(runtime.api.getProductionPanelDuration(panel), null);
+  } finally {
+    runtime.api.getOriTextFromElement = getOriginalText;
+  }
 });
 
 test("production quick presets deduplicate valid values and fall back as a group", () => {

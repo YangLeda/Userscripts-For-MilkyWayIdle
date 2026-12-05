@@ -3,6 +3,7 @@ import { parseCompactNumber } from "../core/market.js";
 import { itemName } from "../core/localization.js";
 import {
   getLocalizedEntityName,
+  getGameTranslation,
   resolveLocalizedEntity,
 } from "../core/game-localization.js";
 import { createFrameScheduler } from "../core/frame-scheduler.js";
@@ -241,11 +242,9 @@ function getLiveActionTiming(host) {
 
   let durationPerAction = Number(bar.style?.getPropertyValue?.("--duration"));
   if (!Number.isFinite(durationPerAction) || durationPerAction <= 0) {
-    const text = runtime.api.getOriTextFromElement?.(
-      bar.querySelector('[class*="ProgressBar_text"]'),
+    durationPerAction = parseProductionDurationSeconds(
+      bar.querySelector('[class*="ProgressBar_text"]')?.textContent,
     );
-    const match = String(text ?? "").match(/[\d.,\s\u00a0\u202f]+/);
-    durationPerAction = match ? parseCompactNumber(match[0]) : null;
   }
   if (!Number.isFinite(durationPerAction) || durationPerAction <= 0) {
     return { durationPerAction: null, currentCycleRemaining: null };
@@ -276,7 +275,9 @@ function getNativeEnhancementCount(host, action) {
 }
 
 export function parseProductionDurationSeconds(value) {
-  const token = String(value ?? "").match(/[-+]?\d[\d\s\u00a0\u202f.,]*/)?.[0];
+  const token = String(value ?? "")
+    .trim()
+    .match(/^(\d[\d.,]*(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*s$/i)?.[1];
   if (!token) return null;
   const number = runtime.api.parseGameNumber(token);
   return Number.isFinite(number) && number > 0 ? number : null;
@@ -320,17 +321,32 @@ function productionQuickPresets() {
 }
 
 function getProductionPanelDuration(panel) {
-  for (const value of panel?.querySelectorAll(
-    'div[class*="SkillActionDetail_value"]',
-  ) ?? []) {
-    const text = String(
-      runtime.api.getOriTextFromElement?.(value) ?? "",
-    ).trim();
-    if (!/s\s*$/i.test(text)) continue;
-    const duration = parseProductionDurationSeconds(text);
-    if (duration) return duration;
+  const durationLabels = new Set([
+    "duration",
+    "持续时间",
+    "duração",
+    getGameTranslation("skillActionDetail.duration").trim().toLowerCase(),
+  ]);
+  const valueSelector = 'div[class*="SkillActionDetail_value"]';
+  let fallback = null;
+  let foundDurationLabel = false;
+  for (const value of panel?.querySelectorAll(valueSelector) ?? []) {
+    if (value.classList.contains("mwi-native-level-stat")) continue;
+    const duration = parseProductionDurationSeconds(value.textContent);
+    const labelElement = value.previousElementSibling;
+    const label = labelElement?.matches('div[class*="SkillActionDetail_label"]')
+      ? labelElement.textContent
+          .trim()
+          .replace(/[:：]$/, "")
+          .toLowerCase()
+      : "";
+    if (label && durationLabels.has(label)) {
+      foundDurationLabel = true;
+      if (duration !== null) return duration;
+    }
+    fallback ??= duration;
   }
-  return null;
+  return foundDurationLabel ? null : fallback;
 }
 
 function clearActionDashboard() {

@@ -565,7 +565,7 @@ function getActionProductionProfile(actionOrHrid, context = {}) {
       missing: ["playerData"],
     };
   }
-  const timing = getEffectiveSeconds(actionHrid, detail, context);
+  const timing = getEffectiveSeconds(actionHrid, action, detail, context);
   const inputs = getDirectInputs(detail).map((input) => ({
     ...input,
     effectiveCount: getEffectiveInputCount(input, teaEffects.lessResource),
@@ -606,27 +606,31 @@ function getActionCount(action) {
   return Math.max(0, target - (Number.isFinite(current) ? current : 0));
 }
 
-function getEfficiencyMultiplier(actionHrid) {
-  const efficiency =
-    Number(runtime.api.getTotalEffiPercentage?.(actionHrid)) || 0;
-  return 1 + efficiency / 100;
-}
-
 function getActionSpeedPercent(actionHrid) {
   const authoritative = getActionBuffRatio(actionHrid, BUFF_TYPES.actionSpeed);
   if (authoritative !== null) return authoritative * 100;
   return Number(runtime.api.getToolsSpeedBuffByActionHrid?.(actionHrid)) || 0;
 }
 
-function getEffectiveSeconds(actionHrid, detail, context = {}) {
-  const efficiencyPercent = (getEfficiencyMultiplier(actionHrid) - 1) * 100;
+function getEffectiveSeconds(actionHrid, action, detail, context = {}) {
+  const primaryItemHrid =
+    detail.function === "/action_functions/alchemy"
+      ? getInventoryItemByHash(action.primaryItemHash)?.itemHrid
+      : undefined;
+  const efficiencyPercent =
+    Number(
+      runtime.api.getTotalEffiPercentage?.(actionHrid, false, {
+        primaryItemHrid,
+      }),
+    ) || 0;
+  const efficiencyMultiplier = 1 + efficiencyPercent / 100;
   const speedPercent = getActionSpeedPercent(actionHrid);
   const liveDuration = Number(context.durationPerAction);
   if (Number.isFinite(liveDuration) && liveDuration > 0) {
     return {
       cycleSeconds: liveDuration,
       efficiencyPercent,
-      secondsPerAction: liveDuration / getEfficiencyMultiplier(actionHrid),
+      secondsPerAction: liveDuration / efficiencyMultiplier,
       speedPercent,
       timingSource: "live",
     };
@@ -641,20 +645,20 @@ function getEffectiveSeconds(actionHrid, detail, context = {}) {
     baseSeconds,
     cycleSeconds,
     efficiencyPercent,
-    secondsPerAction: cycleSeconds / getEfficiencyMultiplier(actionHrid),
+    secondsPerAction: cycleSeconds / efficiencyMultiplier,
     speedPercent,
     timingSource: "calculated",
   };
 }
 
-function getProjectedTotalSeconds(actionHrid, count, timing, context = {}) {
+function getProjectedTotalSeconds(count, timing, context = {}) {
   if (!Number.isFinite(count)) return Infinity;
   if (!timing?.secondsPerAction) return null;
   const liveDuration = Number(context.durationPerAction);
   if (Number.isFinite(liveDuration) && liveDuration > 0) {
     const cycles = Math.max(
       count > 0 ? 1 : 0,
-      Math.round(count / getEfficiencyMultiplier(actionHrid)),
+      Math.round(count / (1 + timing.efficiencyPercent / 100)),
     );
     const currentCycleRemaining = Number(context.currentCycleRemainingSeconds);
     return cycles > 0 &&
@@ -690,7 +694,6 @@ function projectActionTiming(actionOrHrid, requestedCount, context = {}) {
     };
   }
   const totalSeconds = getProjectedTotalSeconds(
-    actionHrid,
     normalizedCount,
     profile.timing,
     context,
@@ -1151,7 +1154,6 @@ function projectAction(actionOrHrid, requestedCount, context = {}) {
   });
   const complete = selectedValuation.complete;
   const totalSeconds = getProjectedTotalSeconds(
-    actionHrid,
     executableCount,
     timing,
     context,

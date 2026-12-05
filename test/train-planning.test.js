@@ -23,6 +23,7 @@ await import("../src/core/game-data.js");
 await import("../src/core/state.js");
 await import("../src/core/market.js");
 await import("../src/core/action-projection.js");
+await import("../src/core/message-state.js");
 await import("../src/core/procurement.js");
 const planning = await import("../src/core/train-planning.js");
 const train = await import("../src/features/semi-auto-train.js");
@@ -90,6 +91,12 @@ runtime.api.getTeaBuffsByActionHrid = () => ({ lessResource: 0 });
 runtime.api.getAskPrice = () => 10;
 runtime.api.procurement.setSetting("safetyLevel", "off");
 runtime.api.procurement.loadCharacterData("train-character");
+
+function serverUpdatedQueue(...endCharacterActions) {
+  const payload = { type: "actions_updated", endCharacterActions };
+  runtime.api.applyGameMessage(payload);
+  runtime.dispatchMessage(payload);
+}
 
 test("train planning builds a proportional chain and prefers a cheaper shop root", () => {
   const plan = planning.createTrainPlan("/items/final", {
@@ -511,6 +518,11 @@ test("step shopping accumulates shared materials without buying train intermedia
   assert.equal(train.getTrainState().index, 0);
 
   train.notifyCurrentTrainStepQueued({ input: { value: "1" } });
+  serverUpdatedQueue({
+    id: "queued-board",
+    actionHrid: "/actions/crafting/board",
+    maxCount: 1,
+  });
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(train.getTrainState().index, 1);
   assert.equal(navigated[1], "/actions/crafting/final");
@@ -520,6 +532,11 @@ test("step shopping accumulates shared materials without buying train intermedia
   assert.equal(runtime.api.procurement.getCartItem("/items/board"), null);
 
   train.notifyCurrentTrainStepQueued({ input: { value: "2" } });
+  serverUpdatedQueue({
+    id: "queued-final",
+    actionHrid: "/actions/crafting/final",
+    maxCount: 2,
+  });
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(train.getTrainState().index, 2);
   const third = train.addCurrentTrainStepToCart({ input: { value: "2" } });
@@ -532,7 +549,7 @@ test("step shopping accumulates shared materials without buying train intermedia
   train.cancelTrain();
 });
 
-test("English and localized native queue buttons advance to the next train stop", async () => {
+test("English and localized native queue buttons wait for the server to accept the train action", async () => {
   const originalResolver = runtime.api.resolveProductionAction;
   runtime.api.resolveProductionAction = () => "/actions/crafting/board";
   const plan = {
@@ -555,6 +572,14 @@ test("English and localized native queue buttons advance to the next train stop"
     ],
   };
   for (const label of ["Add Queue #5", "Añadir a la cola"]) {
+    runtime.state.currentActionsHridList = [
+      {
+        id: "existing",
+        actionHrid: "/actions/crafting/board",
+        maxCount: 4,
+        currentCount: 0,
+      },
+    ];
     document.body.innerHTML = `
       <div class="SkillActionDetail_regularComponent__test">
         <div class="SkillActionDetail_maxActionCountInput__test"><input value="1"></div>
@@ -576,6 +601,15 @@ test("English and localized native queue buttons advance to the next train stop"
     document
       .querySelector(".SkillActionDetail_buttonsContainer__test > button")
       .click();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(train.getTrainState().index, 0, "click alone is not adoption");
+    serverUpdatedQueue(
+      { id: "existing", currentCount: 1 },
+      { id: "dungeon", actionHrid: "/actions/combat/dungeon", maxCount: 6 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(train.getTrainState().index, 0, "unrelated server update");
+    serverUpdatedQueue({ id: "existing", maxCount: 5 });
     await new Promise((resolve) => setTimeout(resolve, 5));
     assert.equal(train.getTrainState().index, 1, label);
     assert.deepEqual(
@@ -618,4 +652,74 @@ test("shop stops advance only after the expected inventory arrives", async () =>
   assert.equal(train.getTrainState().index, 1);
   assert.equal(navigated[1], "/actions/crafting/final");
   train.cancelTrain();
+});
+
+test("a queued Silk Robe train uses the normal action header timing", async () => {
+  await import("../src/features/action-dashboard.js");
+  await import("../src/features/navigation-action-queue.js");
+  const actionHrid = "/actions/tailoring/silk_robe_top";
+  const outputHrid = "/items/silk_robe_top";
+  const originalActions = runtime.state.initData_actionDetailMap;
+  const originalQueue = runtime.state.currentActionsHridList;
+  const originalSkills = runtime.state.initData_characterSkills;
+  const originalDrinks = runtime.state.initData_actionTypeDrinkSlotsMap;
+  const originalNow = Date.now;
+  Date.now = () => new Date(2026, 11, 5, 12).getTime();
+  runtime.state.initData_actionDetailMap = {
+    ...originalActions,
+    [actionHrid]: {
+      hrid: actionHrid,
+      name: "Silk Robe Top",
+      type: "/action_types/tailoring",
+      baseTimeCost: 66_000_000_000,
+      outputItems: [{ itemHrid: outputHrid, count: 1 }],
+    },
+  };
+  runtime.state.currentActionsHridList = [];
+  runtime.state.initData_characterSkills = [];
+  runtime.state.initData_actionTypeDrinkSlotsMap = {};
+  document.body.innerHTML = `
+    <div class="Header_currentAction__test">
+      <div class="Header_actionName__test"><span>Doing nothing</span></div>
+      <div class="ProgressBar_progressBar__test" style="--duration:66">
+        <div class="ProgressBar_active__test" style="transform:matrix(0.5, 0, 0, 1, 0, 0)"></div>
+      </div>
+    </div>
+    <div class="SkillActionDetail_regularComponent__test">
+      <div class="SkillActionDetail_name__test">Silk Robe Top</div>
+      <div class="SkillActionDetail_maxActionCountInput__test"><input value="2"></div>
+      <div class="SkillActionDetail_buttonsContainer__test">
+        <button type="button">Add to Queue</button>
+      </div>
+    </div>`;
+  try {
+    const plan = planning.createTrainPlan(outputHrid, { [outputHrid]: 2 });
+    assert.equal(train.startTrain(plan, { navigateAction: () => true }), true);
+    await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+    document
+      .querySelector(".SkillActionDetail_buttonsContainer__test > button")
+      .click();
+    assert.equal(runtime.api.renderActionDashboard(), null);
+    serverUpdatedQueue({
+      id: "queued-silk-robe",
+      actionHrid,
+      ordinal: 1,
+      hasMaxCount: true,
+      maxCount: 2,
+      currentCount: 0,
+    });
+    document.querySelector(".Header_actionName__test span").textContent =
+      "Silk Robe Top";
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(train.getTrainState(), null);
+    assert.match(runtime.api.renderActionDashboard()?.textContent, /^1m 39s/);
+  } finally {
+    Date.now = originalNow;
+    train.cancelTrain();
+    document.body.replaceChildren();
+    runtime.state.initData_actionDetailMap = originalActions;
+    runtime.state.currentActionsHridList = originalQueue;
+    runtime.state.initData_characterSkills = originalSkills;
+    runtime.state.initData_actionTypeDrinkSlotsMap = originalDrinks;
+  }
 });

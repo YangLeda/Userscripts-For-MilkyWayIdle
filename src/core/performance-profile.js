@@ -112,15 +112,28 @@ function loadStoredProfile() {
 let storedProfile = loadStoredProfile();
 
 function saveStoredProfile(profile) {
-  storedProfile = normalizeStoredProfile({
+  const next = normalizeStoredProfile({
     ...profile,
     version: PERFORMANCE_PROFILE_VERSION,
     completed: true,
   });
-  sharedStorage?.setItem(
-    PERFORMANCE_PROFILE_STORAGE_KEY,
-    JSON.stringify(storedProfile),
+  const encoded = JSON.stringify(next);
+  sharedStorage.setItem(PERFORMANCE_PROFILE_STORAGE_KEY, encoded);
+  const saved = normalizeStoredProfile(
+    JSON.parse(
+      sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, {
+        fresh: true,
+      }) || "null",
+    ),
   );
+  if (JSON.stringify(saved) !== encoded) {
+    throw new Error(
+      runtime.config.isZH
+        ? "性能设置完成状态未能保存。"
+        : "Performance setup completion could not be saved.",
+    );
+  }
+  storedProfile = next;
   return storedProfile;
 }
 

@@ -2,13 +2,19 @@ import { battleStorage } from "../core/battle-storage.js";
 import { sharedStorage } from "../core/shared-storage.js";
 import { runtime } from "../core/runtime.js";
 
-function refreshAssets() {
+function refreshAssets(retryPartialInventory = false) {
   const settings = runtime.settings.settingsMap;
   if (settings.invWorth.isTrue || settings.invSort.isTrue) {
     runtime.api.scheduleNetworthRefresh();
   }
   if (settings.assetHistory.isTrue) {
     runtime.api.assetHistory.scheduleRefresh();
+  } else if (
+    retryPartialInventory &&
+    settings.invWorth.isTrue &&
+    runtime.api.inventoryNeedsCompleteSnapshot?.()
+  ) {
+    runtime.api.scheduleAssetSnapshotRefresh();
   }
 }
 
@@ -76,7 +82,7 @@ for (const messageType of [
   "character_abilities_updated",
 ]) {
   runtime.onMessage(messageType, () => {
-    refreshAssets();
+    refreshAssets(true);
   });
 }
 

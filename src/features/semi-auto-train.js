@@ -17,6 +17,7 @@ const PANEL_SELECTOR =
 const LOADOUT_SELECTOR = '[class*="SkillActionDetail_loadoutDropdown"]';
 const BUTTONS_SELECTOR = '[class*="SkillActionDetail_buttonsContainer"]';
 const TRAIN_TIMEOUT_MS = 60_000;
+const QUEUE_CONFIRMATION_TIMEOUT_MS = 15_000;
 const ACTION_NAVIGATION_HANDLERS = [
   "handleGoToActionTypeDetail",
   "handleClickActionTypeDetail",
@@ -727,6 +728,7 @@ export function setTrainAutoCart(enabled, context = panelContext()) {
 
 function advanceTrain() {
   if (!activeTrain) return;
+  clearQueueConfirmation();
   clearTrainListeners();
   if (activeTrain.index >= activeTrain.steps.length - 1) {
     finishTrain();
@@ -739,10 +741,79 @@ function advanceTrain() {
   goToCurrentStep();
 }
 
+function queuedActionLimit(action) {
+  return action.hasMaxCount === false
+    ? Infinity
+    : Number(
+        action.targetCount ??
+          action.maxCount ??
+          action.count ??
+          action.actionCount ??
+          0,
+      );
+}
+
+function matchingQueuedActions(actionHrid) {
+  return new Map(
+    (runtime.state.currentActionsHridList ?? [])
+      .filter(
+        (action) =>
+          action?.actionHrid === actionHrid &&
+          action.id != null &&
+          action.isDone !== true,
+      )
+      .map((action) => [String(action.id), queuedActionLimit(action)]),
+  );
+}
+
+function clearQueueConfirmation() {
+  const confirmation = activeTrain?.queueConfirmation;
+  if (!confirmation) return;
+  confirmation.unsubscribe();
+  clearTimeout(confirmation.timeout);
+  activeTrain.queueConfirmation = null;
+}
+
 export function notifyCurrentTrainStepQueued(context = panelContext()) {
-  if (!activeTrain) return false;
+  const train = activeTrain;
+  const step = train?.steps[train.index];
+  if (
+    !step?.actionHrid ||
+    (context?.actionHrid && step.actionHrid !== context.actionHrid)
+  ) {
+    return false;
+  }
   activeStepCount(context);
-  setTimeout(advanceTrain, 0);
+  clearQueueConfirmation();
+  // The native click can open a loadout chooser or fail to create an action.
+  const before = matchingQueuedActions(step.actionHrid);
+  const unsubscribe = runtime.onMessage("actions_updated", (payload) => {
+    if (!Array.isArray(payload.endCharacterActions)) return;
+    const after = matchingQueuedActions(step.actionHrid);
+    const confirmed = payload.endCharacterActions.some((action) => {
+      if (action?.id == null || action.isDone === true) return false;
+      const id = String(action.id);
+      return (
+        after.has(id) && (!before.has(id) || after.get(id) > before.get(id))
+      );
+    });
+    if (!confirmed) return;
+    clearQueueConfirmation();
+    setTimeout(() => {
+      if (activeTrain === train && train.steps[train.index] === step)
+        advanceTrain();
+    }, 0);
+  });
+  const timeout = setTimeout(() => {
+    clearQueueConfirmation();
+    showToast(
+      t(
+        "游戏尚未确认入队，火车仍停在当前站",
+        "The game did not confirm the queue action; the train is still at this stop",
+      ),
+    );
+  }, QUEUE_CONFIRMATION_TIMEOUT_MS);
+  train.queueConfirmation = { unsubscribe, timeout };
   return true;
 }
 
@@ -907,6 +978,7 @@ export function startTrain(plan, options = {}) {
 export function cancelTrain(reason = "") {
   if (!activeTrain) return false;
   navigationRequestId += 1;
+  clearQueueConfirmation();
   clearTrainListeners();
   clearTimeout(activeTrain.timeout);
   activeTrain = null;
@@ -920,6 +992,7 @@ export function cancelTrain(reason = "") {
 export function finishTrain() {
   if (!activeTrain) return false;
   navigationRequestId += 1;
+  clearQueueConfirmation();
   clearTrainListeners();
   clearTimeout(activeTrain.timeout);
   activeTrain = null;
