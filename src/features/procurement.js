@@ -1630,7 +1630,16 @@ function renderProductionProcurement() {
     return;
   }
   if (context.count === null) {
+    const signature = JSON.stringify(["waiting", runtime.config.isZH]);
+    if (
+      signature === lastProductionSignature &&
+      context.panel.querySelector(`#${PRODUCTION_ID}`)
+    ) {
+      ensureInventoryRefreshButton(context.panel);
+      return;
+    }
     clearProductionUi();
+    lastProductionSignature = signature;
     const root = document.createElement("section");
     root.id = PRODUCTION_ID;
     root.dataset.mwitoolsProductionExtension = "true";

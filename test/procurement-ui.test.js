@@ -567,6 +567,18 @@ test("production shortage keeps waiting and ready states stable and optionally h
   assert.equal(shortage.dataset.state, "waiting");
   assert.match(shortage.textContent, /Enter a production quantity/);
   assert.equal(shortage.hidden, false);
+  runtime.api.renderProductionProcurement();
+  assert.equal(
+    document.querySelector("#mwitools-procurement-production") === shortage,
+    true,
+    "subsequent renders must not replace the waiting state and trigger recovery",
+  );
+  shortage.remove();
+  runtime.api.renderProductionProcurement();
+  assert.equal(
+    document.querySelector("#mwitools-procurement-production").dataset.state,
+    "waiting",
+  );
 
   runtime.state.initData_characterItems = [
     {

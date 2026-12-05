@@ -106,20 +106,26 @@ function normalizeStoredProfile(value) {
   };
 }
 
-function loadStoredProfile({ fresh = false } = {}) {
+let storedProfile = normalizeStoredProfile(null);
+let storedProfileReadable = false;
+
+function refreshStoredProfile({ fresh = false } = {}) {
+  let encoded;
   try {
-    return normalizeStoredProfile(
-      JSON.parse(
-        sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, { fresh }) ||
-          "null",
-      ),
-    );
+    encoded = sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, { fresh });
   } catch {
-    return normalizeStoredProfile(null);
+    storedProfileReadable = false;
+    return;
+  }
+  storedProfileReadable = true;
+  try {
+    storedProfile = normalizeStoredProfile(JSON.parse(encoded || "null"));
+  } catch {
+    storedProfile = normalizeStoredProfile(null);
   }
 }
 
-let storedProfile = loadStoredProfile();
+refreshStoredProfile();
 
 function saveStoredProfile(profile) {
   const next = normalizeStoredProfile({
@@ -144,6 +150,7 @@ function saveStoredProfile(profile) {
     );
   }
   storedProfile = next;
+  storedProfileReadable = true;
   return storedProfile;
 }
 
@@ -282,7 +289,7 @@ export function getProfileState() {
 }
 
 export function shouldRunPerformanceOnboarding() {
-  return !storedProfile.completed;
+  return storedProfileReadable && !storedProfile.completed;
 }
 
 export function recommendPerformanceTier(
@@ -352,14 +359,14 @@ export async function completePerformanceOnboardingWithoutChanges() {
 export function initializePerformancePolicy() {
   // The module can load while storage is temporarily unreadable. Recheck the
   // durable completion marker immediately before deciding to show setup.
-  if (!storedProfile.completed)
-    storedProfile = loadStoredProfile({ fresh: true });
+  if (!storedProfile.completed) refreshStoredProfile({ fresh: true });
   applyDecorativeMotion(storedProfile.choices.decorativeAnimations);
   return getProfileState();
 }
 
 export function resetPerformanceProfileForTests() {
-  storedProfile = loadStoredProfile();
+  storedProfile = normalizeStoredProfile(null);
+  refreshStoredProfile();
   initializePerformancePolicy();
 }
 

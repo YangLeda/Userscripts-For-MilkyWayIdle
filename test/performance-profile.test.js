@@ -164,7 +164,7 @@ test("performance onboarding only reports completion after its saved marker can 
   assert.equal(profile.getProfileState().usage, "life");
 });
 
-test("startup recovers saved onboarding completion after an early storage read failure", async (t) => {
+test("startup defers onboarding while completion is unreadable and recovers the saved profile", async (t) => {
   const key = profile.PERFORMANCE_PROFILE_STORAGE_KEY;
   const previous = localStorage.getItem(key);
   const getItem = sharedStorage.getItem;
@@ -180,7 +180,7 @@ test("startup recovers saved onboarding completion after an early storage read f
   });
 
   profile.resetPerformanceProfileForTests();
-  assert.equal(profile.shouldRunPerformanceOnboarding(), true);
+  assert.equal(profile.shouldRunPerformanceOnboarding(), false);
   blocked.mock.restore();
 
   const state = profile.initializePerformancePolicy();
@@ -209,6 +209,7 @@ test("unreadable settings at module startup do not trigger fresh-install default
 test("closing a fresh install records balanced standard defaults", async () => {
   localStorage.removeItem(profile.PERFORMANCE_PROFILE_STORAGE_KEY);
   profile.resetPerformanceProfileForTests();
+  assert.equal(profile.shouldRunPerformanceOnboarding(), true);
   const state = await profile.completePerformanceOnboardingWithoutChanges();
   assert.equal(state.completed, true);
   assert.equal(state.usage, "balanced");

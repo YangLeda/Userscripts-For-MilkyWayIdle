@@ -22,6 +22,8 @@ import {
 const STYLE_ID = "mwitools-task-style";
 const TASK_SELECTOR =
   'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])';
+const ACTION_COUNT_INPUT_SELECTOR =
+  'div[class*="SkillActionDetail_maxActionCountInput"] input';
 const REROLL_OPTIONS_SELECTOR = '[class*="RandomTask_rerollOptionsContainer"]';
 const RANGED_REROLL_BUTTON_SELECTOR =
   ".RangedWayIdleTaskButton[data-more-expensive]";
@@ -2135,32 +2137,33 @@ function wireResetButtons(cards) {
   });
 }
 
+function matchesPendingMerge(input, pending) {
+  const panel =
+    input.closest('div[class*="SkillActionDetail_regularComponent"]') ??
+    input
+      .closest('div[class*="Modal_modalContainer"]')
+      ?.querySelector('div[class*="SkillActionDetail_regularComponent"]') ??
+    input.parentElement;
+  const name = runtime.api.getOriTextFromElement?.(
+    panel?.querySelector('div[class*="SkillActionDetail_name"]'),
+  );
+  const actionHrid =
+    resolveLocalizedEntity("action", name) ||
+    runtime.api.getActionHridFromItemName?.(name);
+  return (
+    actionHrid === pending.actionHrid ||
+    actionContainsMonster(actionHrid, pending.monsterHrid)
+  );
+}
+
 function applyPendingMerge() {
   const pending = runtime.state.pendingMergedTask;
   if (!pending) return;
   const input = [
-    ...document.querySelectorAll(
-      'div[class*="SkillActionDetail_maxActionCountInput"] input',
-    ),
-  ].find((candidate) => {
-    const panel =
-      candidate.closest('div[class*="SkillActionDetail_regularComponent"]') ??
-      candidate
-        .closest('div[class*="Modal_modalContainer"]')
-        ?.querySelector('div[class*="SkillActionDetail_regularComponent"]') ??
-      candidate.parentElement;
-    const name = runtime.api.getOriTextFromElement?.(
-      panel?.querySelector('div[class*="SkillActionDetail_name"]'),
-    );
-    const actionHrid =
-      resolveLocalizedEntity("action", name) ||
-      runtime.api.getActionHridFromItemName?.(name);
-    return (
-      actionHrid === pending.actionHrid ||
-      actionContainsMonster(actionHrid, pending.monsterHrid)
-    );
-  });
+    ...document.querySelectorAll(ACTION_COUNT_INPUT_SELECTOR),
+  ].find((candidate) => matchesPendingMerge(candidate, pending));
   if (!input) return;
+  runtime.state.pendingMergedTask = null;
   if (runtime.api.reactInputTriggerHack) {
     runtime.api.reactInputTriggerHack(input, pending.count);
   } else {
@@ -2184,7 +2187,6 @@ function applyPendingMerge() {
   document.body.append(toast);
   const timeout = setTimeout(() => toast.remove(), 3200);
   timeout?.unref?.();
-  runtime.state.pendingMergedTask = null;
 }
 
 export function shouldRenderTaskMutations(records, now = Date.now()) {
@@ -2706,6 +2708,7 @@ function sortTasks() {
 }
 
 function cleanupTasks() {
+  runtime.state.pendingMergedTask = null;
   for (const button of document.querySelectorAll(
     '[data-mwitools-task-lock-disabled="true"]',
   )) {
@@ -2789,6 +2792,21 @@ runtime.features.register({
       repairRangedWayIdleRerollButtons();
       if (shouldRenderTaskMutations(records)) scheduleRender({ settle: true });
     });
+    scope.event(
+      document,
+      "input",
+      ({ target }) => {
+        const pending = runtime.state.pendingMergedTask;
+        if (
+          pending &&
+          target?.matches?.(ACTION_COUNT_INPUT_SELECTOR) &&
+          matchesPendingMerge(target, pending)
+        ) {
+          runtime.state.pendingMergedTask = null;
+        }
+      },
+      true,
+    );
     scope.add(
       runtime.onMessage("quests_updated", () => {
         nativeResetChoiceUntil = 0;

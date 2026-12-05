@@ -333,6 +333,31 @@ test("guild credit recommendation count defaults to three and clamps to one thro
   else delete runtime.api.renderGuildCreditRecommendations;
 });
 
+test("a temporarily unreadable guild credit preference does not prevent settings from loading", async (t) => {
+  const key = "MWITools_guild_credit_recommendation_count_v1";
+  const previous = localStorage.getItem(key);
+  const api = { ...runtime.api };
+  const getItem = sharedStorage.getItem;
+  const blocked = t.mock.method(sharedStorage, "getItem", (name, options) => {
+    if (name === key) throw new Error("storage temporarily unreadable");
+    return getItem.call(sharedStorage, name, options);
+  });
+  t.mock.method(runtime.features, "register", () => {});
+  t.mock.method(runtime.settings, "onPreferenceChange", () => {});
+  localStorage.setItem(key, "6");
+  try {
+    await import("../src/features/settings-and-notifications.js?unreadable-guild-count");
+    assert.equal(runtime.api.getGuildCreditRecommendationCount(), 3);
+    assert.equal(localStorage.getItem(key), "6");
+    blocked.mock.restore();
+    assert.equal(runtime.api.getGuildCreditRecommendationCount(), 6);
+  } finally {
+    Object.assign(runtime.api, api);
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+  }
+});
+
 test("back mirror valuation resets to disabled once and then preserves user choice", () => {
   const correctionKey = "MWITools_back_mirror_default_disabled_v2";
   localStorage.removeItem(correctionKey);

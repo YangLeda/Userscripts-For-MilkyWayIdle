@@ -32,14 +32,20 @@ function normalizeGuildCreditRecommendationCount(value) {
   return Number.isFinite(count) ? Math.min(8, Math.max(1, count)) : 3;
 }
 
-function loadGuildCreditRecommendationCount() {
-  const stored = sharedStorage.getItem(GUILD_CREDIT_RECOMMENDATION_COUNT_KEY);
-  return stored === null ? 3 : normalizeGuildCreditRecommendationCount(stored);
-}
-
-let guildCreditRecommendationCount = loadGuildCreditRecommendationCount();
+let guildCreditRecommendationCount;
 
 function getGuildCreditRecommendationCount() {
+  if (guildCreditRecommendationCount === undefined) {
+    try {
+      const stored = sharedStorage.getItem(
+        GUILD_CREDIT_RECOMMENDATION_COUNT_KEY,
+      );
+      guildCreditRecommendationCount =
+        stored === null ? 3 : normalizeGuildCreditRecommendationCount(stored);
+    } catch {
+      return 3;
+    }
+  }
   return guildCreditRecommendationCount;
 }
 

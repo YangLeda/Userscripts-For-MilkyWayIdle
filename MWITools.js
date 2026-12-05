@@ -24888,7 +24888,12 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			return;
 		}
 		if (context.count === null) {
-			clearProductionUi();
+			let signature2 = JSON.stringify(["waiting", runtime.config.isZH]);
+			if (signature2 === lastProductionSignature && context.panel.querySelector(`#${PRODUCTION_ID}`)) {
+				ensureInventoryRefreshButton(context.panel);
+				return;
+			}
+			(clearProductionUi(), (lastProductionSignature = signature2));
 			let root3 = document.createElement("section");
 			((root3.id = PRODUCTION_ID),
 				(root3.dataset.mwitoolsProductionExtension = "true"),
@@ -28736,31 +28741,33 @@ ${locks}`
 				));
 		});
 	}
+	function matchesPendingMerge(input, pending) {
+		let panel =
+				input.closest('div[class*="SkillActionDetail_regularComponent"]') ??
+				input
+					.closest('div[class*="Modal_modalContainer"]')
+					?.querySelector('div[class*="SkillActionDetail_regularComponent"]') ??
+				input.parentElement,
+			name = runtime.api.getOriTextFromElement?.(panel?.querySelector('div[class*="SkillActionDetail_name"]')),
+			actionHrid = resolveLocalizedEntity("action", name) || runtime.api.getActionHridFromItemName?.(name);
+		return actionHrid === pending.actionHrid || actionContainsMonster(actionHrid, pending.monsterHrid);
+	}
 	function applyPendingMerge() {
 		let pending = runtime.state.pendingMergedTask;
 		if (!pending) return;
-		let input = [...document.querySelectorAll('div[class*="SkillActionDetail_maxActionCountInput"] input')].find(
-			(candidate) => {
-				let panel =
-						candidate.closest('div[class*="SkillActionDetail_regularComponent"]') ??
-						candidate
-							.closest('div[class*="Modal_modalContainer"]')
-							?.querySelector('div[class*="SkillActionDetail_regularComponent"]') ??
-						candidate.parentElement,
-					name = runtime.api.getOriTextFromElement?.(panel?.querySelector('div[class*="SkillActionDetail_name"]')),
-					actionHrid = resolveLocalizedEntity("action", name) || runtime.api.getActionHridFromItemName?.(name);
-				return actionHrid === pending.actionHrid || actionContainsMonster(actionHrid, pending.monsterHrid);
-			},
+		let input = [...document.querySelectorAll(ACTION_COUNT_INPUT_SELECTOR)].find((candidate) =>
+			matchesPendingMerge(candidate, pending),
 		);
 		if (!input) return;
-		(runtime.api.reactInputTriggerHack
-			? runtime.api.reactInputTriggerHack(input, pending.count)
-			: ((input.value = String(pending.count)),
-				input.dispatchEvent(
-					new (input.ownerDocument?.defaultView?.Event ?? Event)("input", {
-						bubbles: !0,
-					}),
-				)),
+		((runtime.state.pendingMergedTask = null),
+			runtime.api.reactInputTriggerHack
+				? runtime.api.reactInputTriggerHack(input, pending.count)
+				: ((input.value = String(pending.count)),
+					input.dispatchEvent(
+						new (input.ownerDocument?.defaultView?.Event ?? Event)("input", {
+							bubbles: !0,
+						}),
+					)),
 			document.querySelectorAll(".mwi-task-merged-note,.mwi-task-merge-toast").forEach((node) => node.remove()));
 		let toast = document.createElement("div");
 		((toast.className = "mwi-task-merge-toast"),
@@ -28770,8 +28777,7 @@ ${locks}`
 				`Merged ${pending.taskCount} matching tasks for ${runtime.api.formatExactNumber(pending.count)} actions.`,
 			)),
 			document.body.append(toast),
-			setTimeout(() => toast.remove(), 3200)?.unref?.(),
-			(runtime.state.pendingMergedTask = null));
+			setTimeout(() => toast.remove(), 3200)?.unref?.());
 	}
 	function shouldRenderTaskMutations(records, now = Date.now()) {
 		if (
@@ -29158,6 +29164,7 @@ ${locks}`
 		((lastTaskRenderSignature = ""), renderTasks({ forceSort: !0 }));
 	}
 	function cleanupTasks() {
+		runtime.state.pendingMergedTask = null;
 		for (let button of document.querySelectorAll('[data-mwitools-task-lock-disabled="true"]'))
 			restoreRerollButton(button);
 		(cleanupListDecorations(),
@@ -29200,6 +29207,7 @@ ${locks}`
 	}
 	var STYLE_ID11,
 		TASK_SELECTOR,
+		ACTION_COUNT_INPUT_SELECTOR,
 		REROLL_OPTIONS_SELECTOR,
 		RANGED_REROLL_BUTTON_SELECTOR,
 		TASK_FILTER_LOCK_STORAGE_PREFIX,
@@ -29257,6 +29265,7 @@ ${locks}`
 				init_game_assets();
 				((STYLE_ID11 = "mwitools-task-style"),
 					(TASK_SELECTOR = 'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])'),
+					(ACTION_COUNT_INPUT_SELECTOR = 'div[class*="SkillActionDetail_maxActionCountInput"] input'),
 					(REROLL_OPTIONS_SELECTOR = '[class*="RandomTask_rerollOptionsContainer"]'),
 					(RANGED_REROLL_BUTTON_SELECTOR = ".RangedWayIdleTaskButton[data-more-expensive]"),
 					(TASK_FILTER_LOCK_STORAGE_PREFIX = "MWITools_task_filter_locks_v1"),
@@ -29345,6 +29354,18 @@ ${locks}`
 									repairRangedWayIdleRerollButtons(),
 									shouldRenderTaskMutations(records) && scheduleRender({ settle: !0 }));
 							}),
+							scope.event(
+								document,
+								"input",
+								({ target }) => {
+									let pending = runtime.state.pendingMergedTask;
+									pending &&
+										target?.matches?.(ACTION_COUNT_INPUT_SELECTOR) &&
+										matchesPendingMerge(target, pending) &&
+										(runtime.state.pendingMergedTask = null);
+								},
+								!0,
+							),
 							scope.add(
 								runtime.onMessage("quests_updated", () => {
 									((nativeResetChoiceUntil = 0),
@@ -30728,12 +30749,12 @@ ${locks}`
 									"战斗界面：每位队员的 DPS 或 HPS 视图会保留到下一波。光环图标更清楚，可在设置中隐藏光环。怪物悬浮窗不再误显示采集利润。",
 									"后台战斗：消息处理不再依赖后台会变慢的定时器，避免挂机战斗时待处理消息持续堆积；保留消息顺序与完整性。",
 									"内存：人物资料面板未出现或已关闭时，着装评分与导出按钮共用有超时的等待，停止无限递归和长期轮询；较新的资料请求取代旧请求。意见中心复用页头入口，避免页头重建后保留旧页面；不再向控制台输出完整初始化数据。",
-									"任务：收到完整任务列表时移除旧任务标记。仅启用战斗任务地图编号时，普通怪物和首领任务也能显示编号。开启任务火车会同时启用所需的半自动火车和采购功能。",
-									"采购与规划：共用材料的项目独立管理并按顺序预留实际库存，材料购齐后项目仍保留到完成或删除。仓库扫描改为手动刷新。购物车可以固定展开，运行中的火车可返回当前站。切换配装重建生产面板后，火车仍会等游戏确认入队再换站。房屋目标的删除入口更容易点击，房屋需求面板频繁重绘时会合并重复的延迟刷新。",
+									"任务：收到完整任务列表时移除旧任务标记。仅启用战斗任务地图编号时，普通怪物和首领任务也能显示编号。开启任务火车会同时启用所需的半自动火车和采购功能。从任务页打开行动后，手动输入的次数会保留。",
+									"采购与规划：共用材料的项目独立管理并按顺序预留实际库存，材料购齐后项目仍保留到完成或删除。仓库扫描改为手动刷新。购物车可以固定展开，运行中的火车可返回当前站。切换配装重建生产面板后，火车仍会等游戏确认入队再换站。房屋目标的删除入口更容易点击，房屋需求面板频繁重绘时会合并重复的延迟刷新。生产数量为空时，缺料提示会保留在原位。",
 									"生产与队列：生产摘要使用游戏提供的采集和加工加成。预估耗时读取游戏的持续时间，支持葡语小数逗号。点金预计耗时按材料等级计算效率。关闭摘要后，输入行动次数仍可查看预计耗时。队列耗时另起一行，前序行动无限或耗时未知时，后面的行动仍能显示自身耗时。",
 									"库存与市场：减少物品识别和库存估值刷新开销。饰品和精炼装备的等级徽标使用实际穿戴要求。市场内双击库存装备直接定位对应物品和强化等级。",
 									"资产与盈亏：标准强化基础等级调整为 148，星辰强化器调整为 +18。精炼宝箱只扣开箱钥匙。公会代币仍可计入资产，其变化不计入利润。新增现金变化口径、库存近 7 日日均和三张评分／资产卡的独立开关。登录后资产数据到齐时会自动补上今日浮动。",
-									"设置与导出：支持重置全部或单类设置，保留既有记录和规划。启动时会重试暂时不可读的设置，引导显示前会重新读取完成状态。引导完成状态保存并读回后才重新载入。导出至 shykai 战斗模拟器时会带上可用的神龛等级。",
+									"设置与导出：支持重置全部或单类设置，保留既有记录和规划。启动时会重试暂时不可读的设置，确认引导尚未完成后才打开。公会兑换偏好暂时读不到时，设置模块仍可载入。引导完成状态保存并读回后才重新载入。导出至 shykai 战斗模拟器时会带上可用的神龛等级。",
 									"意见中心：关闭功能或切换角色后停止后续轮询，晚到的响应不再更新旧面板或其他角色的入口。",
 								]),
 								en: Object.freeze([
@@ -30741,12 +30762,12 @@ ${locks}`
 									"Combat display: Each teammate's DPS or HPS view stays selected across waves. Aura icons are clearer and can be hidden in settings. Monster tooltips no longer show gathering profit.",
 									"Background combat: Message processing no longer relies on timers that can slow down in background tabs, preventing a growing backlog during idle combat while preserving every message in order.",
 									"Memory: Gear scores and export buttons now share a timed wait when the profile panel is missing or closed, avoiding endless promise recursion and polling. Newer profile requests supersede older ones. The feedback center reuses its header launcher so rebuilt headers can be released, and full initialization payloads are no longer printed to the console.",
-									"Tasks: Full task snapshots remove obsolete task markers. Normal and boss tasks can display zone numbers with only that setting enabled. Turning on task trains also enables the required semi-automatic train and procurement features.",
-									"Shopping and planning: Projects with shared materials remain separate and reserve actual stock in order. Projects stay active after shopping is complete until completed or removed. Warehouse scans run on manual refresh. The cart can stay pinned open, and active trains can return to the current stop. Trains wait for the game's queue confirmation even when changing loadouts rebuilds the production panel. House goal removal is easier to reach, and repeated refreshes are combined when a house requirements panel redraws.",
+									"Tasks: Full task snapshots remove obsolete task markers. Normal and boss tasks can display zone numbers with only that setting enabled. Turning on task trains also enables the required semi-automatic train and procurement features. Counts entered manually after opening an action from a task are kept.",
+									"Shopping and planning: Projects with shared materials remain separate and reserve actual stock in order. Projects stay active after shopping is complete until completed or removed. Warehouse scans run on manual refresh. The cart can stay pinned open, and active trains can return to the current stop. Trains wait for the game's queue confirmation even when changing loadouts rebuilds the production panel. House goal removal is easier to reach, and repeated refreshes are combined when a house requirements panel redraws. The production shortage prompt stays in place while the count is empty.",
 									"Production and queues: Production summaries include gathering and processing buffs supplied by the game. Estimates read the game's duration and recognize Portuguese decimal commas. Coinify estimates use the material level to calculate efficiency. Count-based estimates stay available with the summary off. Timing has its own queue row, and each action keeps its duration after an infinite or unknown earlier action.",
 									"Inventory and market: Item lookup and inventory valuation refreshes do less work. Accessory and refined equipment badges show their actual equip requirements. Double-clicking a piece of equipment from inventory while in the market selects that item and enhancement level in place.",
 									"Assets and profit: The enhancement baseline uses level 148 and a +18 Celestial Enhancer. Refined chests deduct only the opening key. Guild tokens may still count toward assets, while changes in their value are excluded from profit. Added a cash change view, a seven-day average on the inventory page, and individual switches for the three score and asset cards. Today's change appears once all asset data arrives after login.",
-									"Settings and export: Reset all settings or a single category while keeping records and plans. Startup retries temporarily unreadable settings, and setup checks completion again before opening. Setup reloads only after verifying that its completion was saved. Exports to shykai's combat simulator include available shrine levels.",
+									"Settings and export: Reset all settings or a single category while keeping records and plans. Startup retries temporarily unreadable settings and opens setup only when it can confirm setup is incomplete. Settings can still load while the guild credit preference is temporarily unavailable. Setup reloads only after verifying that its completion was saved. Exports to shykai's combat simulator include available shrine levels.",
 									"Feedback center: Disabling the feature or switching characters stops further polling; late responses cannot update a destroyed panel or another character’s launcher.",
 								]),
 							}),
@@ -34197,11 +34218,14 @@ ${locks}`
 		let count = Math.floor(Number(value));
 		return Number.isFinite(count) ? Math.min(8, Math.max(1, count)) : 3;
 	}
-	function loadGuildCreditRecommendationCount() {
-		let stored = sharedStorage.getItem(GUILD_CREDIT_RECOMMENDATION_COUNT_KEY);
-		return stored === null ? 3 : normalizeGuildCreditRecommendationCount(stored);
-	}
 	function getGuildCreditRecommendationCount() {
+		if (guildCreditRecommendationCount === void 0)
+			try {
+				let stored = sharedStorage.getItem(GUILD_CREDIT_RECOMMENDATION_COUNT_KEY);
+				guildCreditRecommendationCount = stored === null ? 3 : normalizeGuildCreditRecommendationCount(stored);
+			} catch {
+				return 3;
+			}
 		return guildCreditRecommendationCount;
 	}
 	function setGuildCreditRecommendationCount(value) {
@@ -35438,7 +35462,6 @@ ${locks}`
 					(SETTINGS_POPOVER_SCROLL_KEY = "MWITools_settings_popover_scroll_v1"),
 					(TOOLTIP_PROFIT_SHORTCUT_KEY = "MWITools_tooltip_profit_key_v1"),
 					(GUILD_CREDIT_RECOMMENDATION_COUNT_KEY = "MWITools_guild_credit_recommendation_count_v1"));
-				guildCreditRecommendationCount = loadGuildCreditRecommendationCount();
 				tooltipProfitShortcut = loadTooltipProfitShortcut();
 				runtime.settings.onPreferenceChange?.("chatFontScale", applyVisualSettings);
 				runtime.settings.onPreferenceChange?.("uiFontScale", applyVisualSettings);
@@ -35579,13 +35602,19 @@ ${locks}`
 			choices: normalizeChoices(profile.choices),
 		};
 	}
-	function loadStoredProfile({ fresh = !1 } = {}) {
+	function refreshStoredProfile({ fresh = !1 } = {}) {
+		let encoded;
 		try {
-			return normalizeStoredProfile(
-				JSON.parse(sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, { fresh }) || "null"),
-			);
+			encoded = sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, { fresh });
 		} catch {
-			return normalizeStoredProfile(null);
+			storedProfileReadable = !1;
+			return;
+		}
+		storedProfileReadable = !0;
+		try {
+			storedProfile = normalizeStoredProfile(JSON.parse(encoded || "null"));
+		} catch {
+			storedProfile = normalizeStoredProfile(null);
 		}
 	}
 	function saveStoredProfile(profile) {
@@ -35607,7 +35636,7 @@ ${locks}`
 			throw new Error(
 				runtime.config.isZH ? "性能设置完成状态未能保存。" : "Performance setup completion could not be saved.",
 			);
-		return ((storedProfile = next), storedProfile);
+		return ((storedProfile = next), (storedProfileReadable = !0), storedProfile);
 	}
 	function resolveConditionalRule(rule, usage) {
 		let normalizedUsage = normalizeUsage(usage);
@@ -35723,7 +35752,7 @@ ${locks}`
 		};
 	}
 	function shouldRunPerformanceOnboarding() {
-		return !storedProfile.completed;
+		return storedProfileReadable && !storedProfile.completed;
 	}
 	function recommendPerformanceTier(windowRef = globalThis.window ?? globalThis) {
 		let coarse = !!windowRef.matchMedia?.("(any-pointer: coarse)")?.matches,
@@ -35777,7 +35806,7 @@ ${locks}`
 	}
 	function initializePerformancePolicy() {
 		return (
-			storedProfile.completed || (storedProfile = loadStoredProfile({ fresh: !0 })),
+			storedProfile.completed || refreshStoredProfile({ fresh: !0 }),
 			applyDecorativeMotion(storedProfile.choices.decorativeAnimations),
 			getProfileState()
 		);
@@ -35792,6 +35821,7 @@ ${locks}`
 		COMPLEX_CALCULATION_SETTINGS,
 		DEFAULT_CHOICES,
 		storedProfile,
+		storedProfileReadable,
 		init_performance_profile = __esm({
 			"src/core/performance-profile.js"() {
 				init_shared_storage();
@@ -35824,7 +35854,8 @@ ${locks}`
 						dpsGraph: !1,
 						refreshIntervalMs: 1e3,
 					})));
-				storedProfile = loadStoredProfile();
+				((storedProfile = normalizeStoredProfile(null)), (storedProfileReadable = !1));
+				refreshStoredProfile();
 				Object.assign(runtime.api, {
 					performanceProfiles: {
 						apply: applyPerformanceProfile,
