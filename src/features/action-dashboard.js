@@ -1076,8 +1076,9 @@ function syncProductionDuration(panel, input, totalSeconds) {
     duration = document.createElement("span");
     duration.className = "mwi-production-duration-inline";
   }
-  duration.textContent = `${t("耗时", "Duration")} ${formatDuration(totalSeconds)}`;
-  target.append(duration);
+  const text = `${t("耗时", "Duration")} ${formatDuration(totalSeconds)}`;
+  if (duration.textContent !== text) duration.textContent = text;
+  if (duration.parentElement !== target) target.append(duration);
   return duration;
 }
 
@@ -1085,6 +1086,30 @@ function removeProductionDuration() {
   document
     .querySelectorAll(".mwi-production-duration-inline")
     .forEach((element) => element.remove());
+}
+
+function renderProductionDuration() {
+  if (!runtime.settings.get("actionPanel_totalTime")) {
+    removeProductionDuration();
+    return null;
+  }
+  const context = resolveActiveProductionPanelContext();
+  if (!context?.panel || !isProductionAction(context.actionHrid)) {
+    removeProductionDuration();
+    return null;
+  }
+  const projection = runtime.api.projectActionTiming(
+    context.actionHrid,
+    context.count ?? Infinity,
+    {
+      durationPerAction: getProductionPanelDuration(context.panel),
+    },
+  );
+  return syncProductionDuration(
+    context.panel,
+    context.input,
+    projection.totalSeconds,
+  );
 }
 
 function resolvePanelAction(panel) {
@@ -1153,7 +1178,7 @@ function renderProductionPanel() {
     document
       .querySelectorAll(".mwi-max-action-button")
       .forEach((button) => button.remove());
-    removeProductionDuration();
+    renderProductionDuration();
     return;
   }
   const context = resolveActiveProductionPanelContext();
@@ -1214,9 +1239,9 @@ function renderProductionPanel() {
       item.count ?? 0,
     ]),
   ]);
-  const hasDuration = Boolean(
-    panel.querySelector(".mwi-production-duration-inline"),
-  );
+  const showDuration = runtime.settings.get("actionPanel_totalTime");
+  const duration = panel.querySelector(".mwi-production-duration-inline");
+  const hasDuration = Boolean(duration) === showDuration;
   const needsMaxButton = Boolean(
     input &&
     findInfinityButton(panel, input) &&
@@ -1234,7 +1259,9 @@ function renderProductionPanel() {
     respectInventoryLimit: !Number.isFinite(count),
   });
   syncMaxButton(panel, input, projection.maxCraftable);
-  syncProductionDuration(panel, input, projection.totalSeconds);
+  if (showDuration)
+    syncProductionDuration(panel, input, projection.totalSeconds);
+  else duration?.remove();
   if (existingCard?.dataset.renderSignature === signature) return existingCard;
   let card = panel.querySelector("#mwi-production-summary");
   if (!card) {
@@ -1509,6 +1536,7 @@ runtime.features.register({
 Object.assign(runtime.api, {
   renderActionDashboard,
   renderProductionPanel,
+  renderProductionDuration,
   getProductionPanelDuration,
   parseProductionDurationSeconds,
   parseProductionQuickPresets,

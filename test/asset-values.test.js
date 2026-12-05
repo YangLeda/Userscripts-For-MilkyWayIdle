@@ -195,7 +195,7 @@ test("openable values support expected drops, nesting and cycle guards", () => {
   assert.equal(runtime.api.getAssetValue("/items/cyclic_crate"), 0);
 });
 
-test("keyed dungeon chests subtract their opening and entry keys", () => {
+test("dungeon chests share the opening cost but only normal chests subtract entry keys", () => {
   const originalFairValue = runtime.api.getAssetFairValue;
   const originalNetSellPrice = runtime.api.getAssetNetSellPrice;
   const originalNetSellPriceAtAsk = runtime.api.getAssetNetSellPriceAtAsk;
@@ -287,18 +287,19 @@ test("keyed dungeon chests subtract their opening and entry keys", () => {
   runtime.api.invalidateAssetValueCache();
 
   for (const chestHrid of chestHrids) {
-    assert.equal(runtime.api.getAssetValue(chestHrid), 875);
+    const refined = chestHrid.endsWith("_refinement_chest");
+    assert.equal(runtime.api.getAssetValue(chestHrid), refined ? 900 : 875);
     assert.equal(
       runtime.api.getAssetLiquidationValue(chestHrid, 0, "conservative").value,
-      600,
+      refined ? 620 : 600,
     );
     assert.equal(
       runtime.api.getAssetLiquidationValue(chestHrid, 0, "fair").value,
-      787.5,
+      refined ? 810 : 787.5,
     );
     assert.equal(
       runtime.api.getAssetLiquidationValue(chestHrid, 0, "aggressive").value,
-      1_150,
+      refined ? 1_180 : 1_150,
     );
   }
   assert.equal(

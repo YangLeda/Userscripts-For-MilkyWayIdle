@@ -719,6 +719,38 @@ test("gathering processing tea splits raw drops into recipe outputs", () => {
   assert.equal(result.outputs[1].effectiveCount, 0.25);
   assert.equal(result.primaryRevenuePerAction, 38.4);
 
+  const actionType = "/action_types/foraging";
+  const processing = "/buff_types/processing";
+  runtime.state.actionTypeBuffSources = {
+    personalActionTypeBuffsMap: {
+      [actionType]: [{ typeHrid: processing, flatBoost: 0.1 }],
+    },
+    communityActionTypeBuffsMap: {
+      [actionType]: [{ typeHrid: "/buff_types/gathering", flatBoost: 0.2 }],
+    },
+  };
+  let profile = runtime.api.getActionProductionProfile(
+    "/actions/foraging/cotton",
+  );
+  assert.equal(profile.teaEffects.quantity, 0.2);
+  assert.equal(profile.teaEffects.upgradedProduct, 0.35);
+
+  runtime.state.actionTypeBuffSources = {
+    ...runtime.state.actionTypeBuffSources,
+    consumableActionTypeBuffsMap: {
+      [actionType]: [{ typeHrid: processing, flatBoost: 0.25 }],
+    },
+  };
+  profile = runtime.api.getActionProductionProfile("/actions/foraging/cotton");
+  assert.equal(profile.teaEffects.upgradedProduct, 0.35);
+  assert.equal(profile.teaEffects.drinks.length, 1);
+
+  runtime.state.initData_actionTypeDrinkSlotsMap = { [actionType]: [] };
+  delete runtime.state.actionTypeBuffSources.consumableActionTypeBuffsMap;
+  profile = runtime.api.getActionProductionProfile("/actions/foraging/cotton");
+  assert.equal(profile.teaEffects.upgradedProduct, 0.1);
+  assert.equal(profile.teaEffects.drinks.length, 0);
+
   runtime.state.initData_actionDetailMap = previous.actions;
   runtime.state.initData_itemDetailMap = previous.items;
   runtime.state.initData_actionTypeDrinkSlotsMap = previous.slots;

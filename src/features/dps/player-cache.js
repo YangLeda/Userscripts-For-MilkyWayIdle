@@ -1,7 +1,8 @@
+import { battleStorage } from "../../core/battle-storage.js";
 export const PLAYER_CACHE_LIMIT = 256;
 const KEY = "kikimeter:player-cache:v1";
 
-export function createPlayerCache(storage = globalThis.localStorage) {
+export function createPlayerCache(storage = battleStorage) {
   const entries = new Map();
   const trim = () => {
     while (entries.size > PLAYER_CACHE_LIMIT)

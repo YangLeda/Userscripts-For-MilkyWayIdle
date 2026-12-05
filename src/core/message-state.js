@@ -21,11 +21,12 @@ function applyClientData(payload) {
   runtime.state.initData_guildBuffDetailMap = payload.guildBuffDetailMap;
   runtime.api.invalidateAssetValueCache?.();
 
-  for (const [key, value] of Object.entries(
-    runtime.state.initData_itemDetailMap,
-  )) {
-    runtime.state.itemEnNameToHridMap[value.name] = key;
-  }
+  runtime.state.itemEnNameToHridMap = Object.fromEntries(
+    Object.entries(runtime.state.initData_itemDetailMap ?? {})
+      .filter(([, value]) => value?.name)
+      .map(([key, value]) => [value.name, key]),
+  );
+  runtime.api.resetGameLocalizationCache?.();
 }
 
 const CHARACTER_GUILD_BUFF_KEYS = [
@@ -144,12 +145,18 @@ function applyGuildData(payload, markLoaded = false) {
 }
 
 function applyCharacterData(payload) {
-  runtime.state.currentCharacterId =
+  const characterId =
     payload.character?.id ??
     payload.character?.characterID ??
     payload.characterID ??
     payload.characterSkills?.[0]?.characterID ??
     "";
+  if (String(runtime.state.currentCharacterId) !== String(characterId)) {
+    runtime.state.guildBuffLevels = {};
+    runtime.state.guildDataLoaded = false;
+    runtime.state.guild = null;
+  }
+  runtime.state.currentCharacterId = characterId;
   runtime.state.currentCharacterName =
     payload.character?.name ??
     payload.characterName ??

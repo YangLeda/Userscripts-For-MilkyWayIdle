@@ -15,6 +15,7 @@
 // @match        https://shykai.github.io/MWICombatSimulatorTest/dist/*
 // @match        https://mooneycalc.netlify.app/*
 // @match        https://mooneycalc.vercel.app/*
+// @run-at       document-start
 // @grant        GM_addStyle
 // @grant        GM.xmlHttpRequest
 // @grant        GM_xmlhttpRequest

@@ -52,6 +52,15 @@ test("regular inventory items resolve their market target and enhancement", () =
   });
 });
 
+test("inventory items in native picker dialogs never open the market", () => {
+  const icon = inventory("Equipment", "Milk");
+  const picker = document.createElement("div");
+  picker.className = "Modal_modalContainer__fixture";
+  picker.append(document.body.firstElementChild);
+  document.body.append(picker);
+  assert.equal(inventoryItemTarget(icon), null);
+});
+
 test("non-tradable currency, loot, and scrolls never resolve a market target", () => {
   assert.equal(inventoryItemTarget(inventory("Currencies", "Coin")), null);
   assert.equal(inventoryItemTarget(inventory("Loots", "Chest")), null);

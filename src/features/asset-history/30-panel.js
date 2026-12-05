@@ -56,11 +56,23 @@ function sharePeriod(gapDays) {
 }
 
 export function buildAssetShareMessage(
-  { change, percent, gapDays = 1 },
+  { change, percent, gapDays = 1, mode = "components", zeroBaseline = false },
   templateIndex = Math.floor(Math.random() * ASSET_SHARE_TEMPLATE_COUNT),
 ) {
-  if (!Number.isFinite(change) || !Number.isFinite(percent)) return "";
+  if (!Number.isFinite(change) || (!Number.isFinite(percent) && !zeroBaseline))
+    return "";
   const period = sharePeriod(gapDays);
+  if (mode === "cash" || zeroBaseline) {
+    const label =
+      mode === "cash" ? t("现金变化", "cash balance change") : t("盈亏", "P/L");
+    const rate = Number.isFinite(percent)
+      ? ` (${percent > 0 ? "+" : ""}${percent.toFixed(2)}%)`
+      : t(
+          "（基期为0，不计算涨跌幅）",
+          " (zero baseline; percentage unavailable)",
+        );
+    return `${period}${runtime.config.isZH ? "" : ": "}${label} ${formatNumber(change, true)}${rate}`;
+  }
   const amount = formatNumber(Math.abs(change));
   const percentText = `${Math.abs(percent).toFixed(2)}%`;
   const signedAmount = formatNumber(change, true);
@@ -935,11 +947,13 @@ class AssetHistoryPanel {
         ? (totalChange / previousProfit) * 100
         : null;
     this.shareStats =
-      comparison && Number.isFinite(totalPercent)
+      comparison && Number.isFinite(totalChange)
         ? {
             change: totalChange,
             percent: totalPercent,
             gapDays: comparison.gapDays,
+            mode: this.store.getProfitMode(this.scopeKey),
+            zeroBaseline: previousProfit === 0,
           }
         : null;
     const shareStatus = this.host.querySelector(".mwi-asset-share-status");
@@ -971,12 +985,22 @@ class AssetHistoryPanel {
     });
     const selected = this.store.getProfitCategories(this.scopeKey);
     const selectedChange = (keys) => {
-      const included = keys.filter((key) => selected.includes(key));
-      return included.every(
-        (key) =>
-          Number.isFinite(current[key]) && Number.isFinite(previous[key]),
-      )
-        ? included.reduce((sum, key) => sum + current[key] - previous[key], 0)
+      const included =
+        this.store.getProfitMode(this.scopeKey) === "cash"
+          ? keys
+          : keys.filter((key) => selected.includes(key));
+      const currentValue = this.store.profitValue(
+        current,
+        this.scopeKey,
+        included,
+      );
+      const previousValue = this.store.profitValue(
+        previous,
+        this.scopeKey,
+        included,
+      );
+      return Number.isFinite(currentValue) && Number.isFinite(previousValue)
+        ? currentValue - previousValue
         : null;
     };
     const liquidChange = selectedChange([

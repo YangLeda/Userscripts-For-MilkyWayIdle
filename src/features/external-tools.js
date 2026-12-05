@@ -1,6 +1,68 @@
 import { runtime } from "../core/runtime.js";
 import { waitForProfilePanel } from "./profile-panel.js";
 
+const SIMULATOR_SHRINE_CACHE_KEY = "MWITools_simulator_guild_buffs_v1";
+
+function normalizeSimulatorGuildBuffs(levels, details) {
+  const entries = Array.isArray(levels)
+    ? levels.map((record) => [record?.guildBuffHrid ?? record?.hrid, record])
+    : Object.entries(levels ?? {});
+  const buffs = {};
+  for (const [hrid, record] of entries) {
+    if (
+      typeof hrid !== "string" ||
+      !hrid.startsWith("/guild_buffs/") ||
+      details?.[hrid]?.isCombat === false
+    )
+      continue;
+    const level = Number(
+      typeof record === "object"
+        ? (record?.level ?? record?.currentLevel)
+        : record,
+    );
+    if (Number.isSafeInteger(level) && level > 0) buffs[hrid] = level;
+  }
+  return buffs;
+}
+
+function getSelfSimulatorGuildBuffs(character, client) {
+  const characterId = character.character?.id;
+  const details = client.guildBuffDetailMap;
+  if (
+    characterId != null &&
+    String(characterId) === String(runtime.state.currentCharacterId) &&
+    runtime.state.guildDataLoaded
+  ) {
+    return normalizeSimulatorGuildBuffs(runtime.state.guildBuffLevels, details);
+  }
+  const saved = GM_getValue(SIMULATOR_SHRINE_CACHE_KEY, null);
+  if (saved && saved.characterId === characterId) {
+    return normalizeSimulatorGuildBuffs(saved.buffs, details);
+  }
+  return normalizeSimulatorGuildBuffs(
+    character.characterGuildBuffLevelMap ??
+      character.characterGuildBuffMap ??
+      character.guild?.characterGuildBuffLevelMap ??
+      character.guildBuffLevelMap,
+    details,
+  );
+}
+
+function saveSimulatorGuildBuffs() {
+  const characterId = runtime.state.currentCharacterId;
+  if (characterId == null || characterId === "") return;
+  GM_setValue(SIMULATOR_SHRINE_CACHE_KEY, {
+    characterId,
+    buffs: normalizeSimulatorGuildBuffs(
+      runtime.state.guildBuffLevels,
+      runtime.state.initData_guildBuffDetailMap,
+    ),
+  });
+}
+
+runtime.onMessage("init_character_data", saveSimulatorGuildBuffs);
+runtime.onMessage("guild_updated", saveSimulatorGuildBuffs);
+
 /* 为 https://amvoidguy.github.io/MWICombatSimulatorTest/ 添加导入按钮 */
 // Parts of code regarding group export are by Ratatatata (https://greasyfork.org/en/scripts/507255).
 function addImportButtonForAmvoidguy() {
@@ -157,10 +219,7 @@ async function importDataForAmvoidguy(button) {
 function constructGroupExportObj() {
   const characterObj = JSON.parse(GM_getValue("init_character_data", ""));
   const clientObj = JSON.parse(GM_getValue("init_client_data", ""));
-  let battleObj = null;
-  if (GM_getValue("new_battle", "")) {
-    battleObj = JSON.parse(GM_getValue("new_battle", ""));
-  }
+  const battleObj = runtime.api.getLatestBattleSnapshot?.();
   // console.log(battleObj);
   const storedProfileList = JSON.parse(
     GM_getValue("profile_export_list", "[]"),
@@ -404,6 +463,7 @@ function constructSelfPlayerExportObjFromInitCharacterData(
   for (const house of Object.values(characterObj.characterHouseRoomMap)) {
     playerObj.houseRooms[house.houseRoomHrid] = house.level;
   }
+  playerObj.guildBuffs = getSelfSimulatorGuildBuffs(characterObj, clientObj);
 
   // Achievements
   playerObj.achievements = {};
@@ -635,6 +695,10 @@ function constructPlayerExportObjFromStoredProfile(
   for (const house of Object.values(profile.profile.characterHouseRoomMap)) {
     playerObj.houseRooms[house.houseRoomHrid] = house.level;
   }
+  playerObj.guildBuffs = normalizeSimulatorGuildBuffs(
+    profile.profile.guildBuffLevelMap,
+    clientObj.guildBuffDetailMap,
+  );
 
   // Achievements
   playerObj.achievements = {};
@@ -1187,16 +1251,10 @@ async function addExportButton(obj) {
       }
       profile = profileList[0];
 
-      let battlePlayer = null;
-      if (GM_getValue("new_battle", "")) {
-        const battleObj = JSON.parse(GM_getValue("new_battle", ""));
-        const battlePlayerList = battleObj.players.filter(
-          (item) => item.character.id === playerID,
-        );
-        if (battlePlayerList.length === 1) {
-          battlePlayer = battlePlayerList[0];
-        }
-      }
+      const battleObj = runtime.api.getLatestBattleSnapshot?.();
+      const battlePlayer = battleObj?.players?.find(
+        (item) => item.character?.id === playerID,
+      );
 
       exportString = JSON.stringify(
         constructPlayerExportObjFromStoredProfile(

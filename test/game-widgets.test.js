@@ -58,6 +58,7 @@ test("battle summary keeps encounters and XP while hiding iron-cow revenue", asy
   const summary = document.querySelector("#battle-summary");
   assert.match(summary.textContent, /Encounters\/hour/);
   assert.match(summary.textContent, /Total revenue/);
+  assert.match(summary.textContent, /Raw coins\/hour: 100/);
   assert.match(summary.textContent, /Total exp/);
   assert.equal(marketFetches, 1);
 
@@ -133,4 +134,87 @@ test("task map labels reuse the task page classification without name lookup", (
   const labels = document.querySelectorAll(".script_taskMapIndex");
   assert.equal(labels.length, 1);
   assert.equal(labels[0].textContent.trim(), "Z7");
+});
+
+test("task map lookup continues past actions without fight data", () => {
+  document.body.innerHTML = `
+    <div class="RandomTask_randomTask__test">
+      <div class="RandomTask_name__test">Combat - Rat</div>
+    </div>
+    <div class="RandomTask_randomTask__test">
+      <div class="RandomTask_name__test">Combat - Captain</div>
+    </div>`;
+  registerGameLocaleResources("en", {
+    itemNames: { "/items/coin": "Coin" },
+    actionNames: { "/actions/milking/cow": "Cow" },
+    monsterNames: { "/monsters/rat": "Rat", "/monsters/captain": "Captain" },
+    abilityNames: { "/abilities/strike": "Strike" },
+  });
+  runtime.api.getOriTextFromElement = (element) => element.textContent;
+  runtime.state.initData_actionDetailMap = {
+    dungeon: { hrid: "/actions/combat/dungeon", name: "Dungeon" },
+    rat: { hrid: "/actions/combat/rat", name: "Rat", category: "zone3" },
+    captain: {
+      hrid: "/actions/combat/pirates",
+      name: "Pirates",
+      category: "zone7",
+      combatZoneInfo: {
+        fightInfo: {
+          battlesPerBoss: 10,
+          bossSpawns: [{ combatMonsterHrid: "/monsters/captain" }],
+        },
+      },
+    },
+  };
+  runtime.state.initData_actionCategoryDetailMap = {
+    zone3: { sortIndex: 3 },
+    zone7: { sortIndex: 7 },
+  };
+  runtime.api.handleTaskCard();
+  assert.deepEqual(
+    [...document.querySelectorAll(".script_taskMapIndex")].map((label) =>
+      label.textContent.trim(),
+    ),
+    ["Z3", "Z7"],
+  );
+});
+
+test("item badges follow equip requirements when an inventory icon is reused", () => {
+  document.body.innerHTML = `
+    <div class="Item_itemContainer__test">
+      <div class="Item_item__test Item_clickable__test">
+        <svg><use href="#refined_cape"></use></svg>
+      </div>
+    </div>`;
+  runtime.state.initData_itemDetailMap = {
+    "/items/refined_cape": {
+      itemLevel: 150,
+      equipmentDetail: {
+        levelRequirements: [{ skillHrid: "/skills/melee", level: 60 }],
+      },
+    },
+    "/items/accessory": {
+      itemLevel: 125,
+      equipmentDetail: {
+        levelRequirements: [{ skillHrid: "/skills/attack", level: 20 }],
+      },
+    },
+    "/items/book": { abilityBookDetail: { levelRequirements: [{ level: 7 }] } },
+  };
+  runtime.api.addItemLevels();
+  const badge = document.querySelector(".script_itemLevel");
+  assert.equal(badge.textContent, "60");
+  assert.match(badge.title, /60/);
+  const sprite = document.querySelector("use");
+  sprite.setAttribute("href", "#accessory");
+  runtime.api.addItemLevels();
+  assert.equal(badge.textContent, "20");
+  assert.match(badge.title, /20/);
+  sprite.setAttribute("href", "#book");
+  runtime.api.addItemLevels();
+  assert.equal(badge.textContent, "7");
+  assert.equal(badge.title, "");
+  sprite.setAttribute("href", "#material");
+  runtime.api.addItemLevels();
+  assert.equal(badge.isConnected, false);
 });

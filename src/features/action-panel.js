@@ -29,6 +29,12 @@ function addActionPanelStyles() {
 
 async function handleActionPanel(panel) {
   if (!runtime.settings.settingsMap.actionPanel_totalTime.isTrue) return false;
+  if (
+    !runtime.settings.get("productionSummary") ||
+    runtime.settings.getPreference("productionSummaryMode") === "off"
+  ) {
+    runtime.api.renderProductionDuration?.();
+  }
   const expElement = panel.querySelector(
     'div[class*="SkillActionDetail_expGain"]',
   );
@@ -660,7 +666,7 @@ runtime.features.register({
       targetLevelSelections.clear();
       document
         .querySelectorAll(
-          "#showTotalTime,#quickInputHourButtons,#quickInputCountButtons,#mwi-level-progress,#tillLevel,#expPerHour,#currentEfficiency,#totalProfit,.mwi-native-level-stat",
+          "#showTotalTime,#quickInputHourButtons,#quickInputCountButtons,#mwi-level-progress,#tillLevel,#expPerHour,#currentEfficiency,#totalProfit,.mwi-native-level-stat,.mwi-production-duration-inline",
         )
         .forEach((node) => node.remove());
       document

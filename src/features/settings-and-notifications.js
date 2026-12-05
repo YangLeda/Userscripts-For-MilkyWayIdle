@@ -132,16 +132,38 @@ function persistSettings() {
       runtime.settings.getPreference(id),
     ]),
   );
-  sharedStorage.setItem(
-    SETTINGS_V2_KEY,
-    JSON.stringify({ version: 2, values, preferences }),
+  const encoded = JSON.stringify({ version: 2, values, preferences });
+  sharedStorage.setItem(SETTINGS_V2_KEY, encoded);
+  const saved = JSON.parse(
+    sharedStorage.getItem(SETTINGS_V2_KEY, { fresh: true }) || "null",
   );
+  if (
+    saved?.version !== 2 ||
+    Object.entries(values).some(
+      ([key, value]) => saved.values?.[key] !== value,
+    ) ||
+    Object.entries(preferences).some(
+      ([key, value]) => saved.preferences?.[key] !== value,
+    )
+  ) {
+    throw new Error(
+      runtime.config.isZH
+        ? "设置未能保存，请检查脚本管理器的存储权限。"
+        : "Settings could not be saved. Check your userscript manager storage permissions.",
+    );
+  }
 
   // Keep the legacy shape current so users can safely roll back MWITools.
-  sharedStorage.setItem(
-    "script_settingsMap",
-    JSON.stringify(runtime.settings.settingsMap),
-  );
+  try {
+    sharedStorage.setItem(
+      "script_settingsMap",
+      JSON.stringify(runtime.settings.settingsMap),
+    );
+  } catch (error) {
+    // The current versioned settings are durable; an optional rollback copy must
+    // not report the successfully saved primary settings as a failed change.
+    console.warn("[MWITools] Legacy settings copy could not be updated", error);
+  }
 }
 
 function applyStoredSetting(id, value) {
@@ -291,7 +313,9 @@ function addSettingsStyles() {
     [${SETTINGS_PANEL_ATTRIBUTE}] { width:100%; box-sizing:border-box; }
     [${SETTINGS_TAB_ATTRIBUTE}][aria-selected="true"] { color:var(--color-primary,#fff); }
     .mwi-settings-hero { display:flex; justify-content:space-between; gap:14px; align-items:end; margin-bottom:11px; }
-    .mwi-settings-hero-actions { display:flex; align-items:center; gap:7px; }
+    .mwi-settings-hero-actions { display:flex; align-items:center; gap:7px; min-width:0; }
+    .mwi-settings-reset { flex:none; color:inherit; border:1px solid rgba(255,255,255,.16); border-radius:5px; background:rgba(255,255,255,.07); padding:5px 8px; cursor:pointer; }
+    .mwi-settings-reset:disabled { cursor:wait; opacity:.6; }
     .mwi-settings-close { display:inline-flex; width:30px; height:30px; flex:0 0 30px; align-items:center; justify-content:center; border:0; border-radius:5px; background:rgba(255,255,255,.06); color:var(--color-text-secondary,#aaa); font-size:19px; cursor:pointer; }
     .mwi-settings-close:hover { background:rgba(255,255,255,.12); color:var(--color-text-primary,#fff); }
     .mwi-settings-title { font-size:1.2rem; font-weight:700; letter-spacing:.01em; }
@@ -299,6 +323,7 @@ function addSettingsStyles() {
     .mwi-settings-search { width:min(320px,100%); box-sizing:border-box; border:1px solid rgba(255,255,255,.16); border-radius:5px; background:rgba(0,0,0,.2); color:inherit; padding:7px 9px; }
     .mwi-settings-group { margin:0 0 10px; border:1px solid rgba(255,255,255,.12); border-radius:7px; background:rgba(0,0,0,.13); overflow:hidden; }
     .mwi-settings-group-head { padding:10px 13px 8px; border-bottom:1px solid rgba(255,255,255,.08); }
+    .mwi-settings-group-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
     .mwi-settings-group-title { font-size:1rem; font-weight:700; }
     .mwi-settings-group-summary { color:var(--color-text-secondary,#aaa); font-size:calc(.75rem * var(--mwi-ui-font-scale,1)); margin-top:2px; line-height:1.35; }
     .mwi-settings-grid { display:flex; flex-direction:column; padding:0 10px; }
@@ -853,6 +878,76 @@ function createPerformanceSettingsCard() {
   return card;
 }
 
+async function resetSettingsFromPage(groupId) {
+  await runtime.settings.reset(groupId);
+  if (groupId === null || groupId === "guild") {
+    setGuildCreditRecommendationCount(3);
+  }
+  if (groupId === null || groupId === "market") {
+    setTooltipProfitShortcut(null);
+    runtime.api.procurement?.setSetting?.("pinDrawerEnabled", false);
+  }
+  renderAllSettings();
+}
+
+let settingsResetPending = false;
+
+function createSettingsResetButton(root, groupId = null, groupTitle = "") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "mwi-settings-reset";
+  button.dataset.mwitoolsSettingsReset = groupId ?? "all";
+  button.disabled = settingsResetPending;
+  const isZH = runtime.config.isZH;
+  button.textContent =
+    groupId === null
+      ? isZH
+        ? "重置全部设置"
+        : "Reset all"
+      : isZH
+        ? "重置本类"
+        : "Reset category";
+  if (groupTitle) {
+    button.setAttribute(
+      "aria-label",
+      isZH ? `重置${groupTitle}设置` : `Reset ${groupTitle} settings`,
+    );
+  }
+  button.addEventListener("click", async () => {
+    if (settingsResetPending) return;
+    const scope = groupTitle || (isZH ? "全部" : "all MWITools");
+    if (
+      !window.confirm(
+        isZH
+          ? `将${scope}设置恢复为默认值？记录和规划会保留。`
+          : `Restore default values for ${scope} settings? History and plans will be kept.`,
+      )
+    )
+      return;
+    settingsResetPending = true;
+    const controls = [...document.querySelectorAll(".mwi-settings-reset")];
+    for (const control of controls) control.disabled = true;
+    try {
+      await resetSettingsFromPage(groupId);
+    } catch (error) {
+      console.error("[MWITools] Settings reset failed", error);
+      window.alert(
+        isZH
+          ? "设置重置未完成，请重试。"
+          : "Settings reset did not finish. Please try again.",
+      );
+    } finally {
+      settingsResetPending = false;
+      for (const control of document.querySelectorAll(".mwi-settings-reset"))
+        control.disabled = false;
+      root
+        .querySelector(`[data-mwitools-settings-reset="${groupId ?? "all"}"]`)
+        ?.focus();
+    }
+  });
+  return button;
+}
+
 function renderSettings(root) {
   if (!root) return;
   cleanupSettingsRoot(root);
@@ -878,7 +973,7 @@ function renderSettings(root) {
     : "Search settings";
   const heroActions = document.createElement("div");
   heroActions.className = "mwi-settings-hero-actions";
-  heroActions.append(search);
+  heroActions.append(search, createSettingsResetButton(root));
   if (root.hasAttribute(SETTINGS_ROOT_ATTRIBUTE)) {
     const close = document.createElement("button");
     close.type = "button";
@@ -910,7 +1005,13 @@ function renderSettings(root) {
     const groupSummary = document.createElement("div");
     groupSummary.className = "mwi-settings-group-summary";
     groupSummary.textContent = localizedText(group.summary);
-    head.append(groupTitle, groupSummary);
+    const titleRow = document.createElement("div");
+    titleRow.className = "mwi-settings-group-title-row";
+    titleRow.append(
+      groupTitle,
+      createSettingsResetButton(root, groupId, groupTitle.textContent),
+    );
+    head.append(titleRow, groupSummary);
     const grid = document.createElement("div");
     grid.className = "mwi-settings-grid";
     if (groupId === "general") {

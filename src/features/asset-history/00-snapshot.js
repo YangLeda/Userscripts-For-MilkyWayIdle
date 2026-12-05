@@ -93,6 +93,8 @@ export async function getAssetSnapshot() {
   let equipment = 0;
   let inventory = 0;
   let nonTradableTokens = 0;
+  let guildTokenValue = 0;
+  let cashValue = 0;
   let equipmentAsk = 0;
   let equipmentBid = 0;
   let inventoryAsk = 0;
@@ -127,8 +129,11 @@ export async function getAssetSnapshot() {
       equipmentBid += count * bidPrice;
     } else if (runtime.api.isNonTradableTokenAsset(item.itemHrid)) {
       nonTradableTokens += count * fairValue;
+      if (item.itemHrid === "/items/guild_token")
+        guildTokenValue += count * fairValue;
     } else {
       inventory += count * fairValue;
+      if (item.itemHrid === "/items/coin") cashValue += count;
       inventoryAsk += count * askPrice;
       inventoryBid += count * bidPrice;
     }
@@ -146,6 +151,8 @@ export async function getAssetSnapshot() {
     houses: finiteOrNull(scores?.assets?.allHouses * 1_000_000),
     abilities: finiteOrNull(scores?.assets?.allAbilities * 1_000_000),
     nonTradableTokens,
+    guildTokenValue,
+    cashValue,
     shrine,
   };
   values.liquid = sumKnown([

@@ -1,3 +1,4 @@
+import { battleStorage } from "../core/battle-storage.js";
 import { sharedStorage } from "../core/shared-storage.js";
 import { runtime } from "../core/runtime.js";
 
@@ -56,7 +57,7 @@ runtime.onMessage("battle_unit_fetched", (payload) => {
 });
 
 runtime.onMessage("new_battle", (_payload, message) => {
-  if (typeof message === "string") GM_setValue("new_battle", message);
+  if (typeof message === "string") battleStorage.setItem("new_battle", message);
 });
 
 runtime.onMessage("items_updated", () => {
@@ -110,4 +111,14 @@ runtime.onMessage("profile_shared", (payload) => {
   runtime.api.addExportButton(payload);
   if (runtime.settings.settingsMap.profileBuildScore.isTrue)
     runtime.api.showBuildScoreOnProfile(payload);
+});
+
+Object.assign(runtime.api, {
+  getLatestBattleSnapshot: () =>
+    JSON.parse(battleStorage.getItem("new_battle") || "null"),
+  setLatestBattleSnapshot: (value) =>
+    value == null
+      ? battleStorage.removeItem("new_battle")
+      : battleStorage.setItem("new_battle", JSON.stringify(value)),
+  getBattleStorageStatus: () => battleStorage.status(),
 });

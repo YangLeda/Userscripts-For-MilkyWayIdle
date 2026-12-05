@@ -182,16 +182,21 @@ function renderActiveIndicator() {
     indicator = document.createElement("button");
     indicator.id = ACTIVE_INDICATOR_ID;
     indicator.type = "button";
-    indicator.addEventListener("click", () =>
-      cancelTrain(t("用户取消", "Cancelled by user")),
-    );
+    indicator.addEventListener("click", () => {
+      if (!activeTrain) return;
+      goToCurrentStep();
+      showTrainDetail(activeTrain, activeTrain.index);
+    });
     document.body.appendChild(indicator);
   }
   const copy = runtime.config.isZH
-    ? `🚂 正在进行火车 (${activeTrain.index + 1}/${activeTrain.steps.length}) · 点击退出`
-    : `🚂 Train in progress (${activeTrain.index + 1}/${activeTrain.steps.length}) · Click to cancel`;
+    ? `🚂 正在进行火车 (${activeTrain.index + 1}/${activeTrain.steps.length}) · 返回当前站`
+    : `🚂 Train in progress (${activeTrain.index + 1}/${activeTrain.steps.length}) · Return to current stop`;
   if (indicator.textContent !== copy) indicator.textContent = copy;
-  indicator.title = t("点击退出当前火车", "Click to cancel the current train");
+  indicator.title = t(
+    "返回当前站并查看详情",
+    "Return to the current stop and view details",
+  );
 }
 
 export function showTrainDetail(plan, currentIndex = null) {
@@ -228,6 +233,14 @@ export function showTrainDetail(plan, currentIndex = null) {
   const close = createButton(t("关闭", "Close"), "detail", closeDetail);
   close.classList.add("mwi-train-detail-close");
   box.appendChild(close);
+  if (activeTrain && currentIndex !== null) {
+    box.appendChild(
+      createButton(t("取消火车", "Cancel train"), "cancel", () => {
+        cancelTrain(t("用户取消", "Cancelled by user"));
+        closeDetail();
+      }),
+    );
+  }
   modal.appendChild(box);
   modal.addEventListener("click", (event) => {
     if (event.target === modal) closeDetail();

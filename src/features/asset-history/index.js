@@ -47,6 +47,9 @@ const assetHistoryApi = {
   getSevenDayAverage(dayKey = getUtc8DayKey(), scopeKey = currentScopeKey()) {
     return assetHistoryStore.sevenDayAverage(dayKey, scopeKey);
   },
+  getProfitMode(scopeKey = currentScopeKey()) {
+    return assetHistoryStore.getProfitMode(scopeKey);
+  },
   updateDay(dayKey, values, scopeKey = currentScopeKey()) {
     return assetHistoryStore.updateDay(dayKey, values, scopeKey);
   },

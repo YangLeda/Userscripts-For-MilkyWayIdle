@@ -47,6 +47,46 @@ function installBrowserGlobals(dom) {
   if (!globalThis.CSS) globalThis.CSS = { escape: (value) => String(value) };
 }
 
+test("details refresh preserves scroll while viewing the fifth player", async (t) => {
+  const dom = new JSDOM(
+    "<!doctype html><body><div id='details'></div></body>",
+    {
+      url: "https://www.milkywayidle.com/",
+    },
+  );
+  installBrowserGlobals(dom);
+  t.after(() => dom.window.close());
+  const bundled = await build({
+    bundle: true,
+    entryPoints: ["src/features/dps/50-graph-components.js"],
+    format: "esm",
+    loader: { ".png": "dataurl" },
+    platform: "node",
+    write: false,
+  });
+  const moduleUrl =
+    "data:text/javascript;base64," +
+    Buffer.from(bundled.outputFiles[0].text).toString("base64");
+  const { renderDetailsRows } = await import(moduleUrl);
+  const container = document.querySelector("#details");
+  const rows = Array.from({ length: 5 }, (_, index) => ({
+    name: `Player ${index + 1}`,
+    value: 500 - index * 25,
+    pct: 20,
+    ps: 30,
+  }));
+  const nativeReplaceChildren = container.replaceChildren.bind(container);
+  container.replaceChildren = (...children) => {
+    nativeReplaceChildren(...children);
+    container.scrollTop = 0;
+  };
+  renderDetailsRows(container, rows);
+  container.scrollTop = 104;
+  renderDetailsRows(container, rows);
+  assert.equal(container.scrollTop, 104);
+  assert.equal(container.lastElementChild.dataset.player, "Player 5");
+});
+
 test("DPS feature reuses settings and cleans repeated enable-disable cycles", async (t) => {
   const dom = new JSDOM(
     '<!doctype html><html><head></head><body><div class="Header_communityBuffs__test"></div><svg><use href="/static/media/abilities_sprite.test.svg#steady_shot"></use></svg><svg><use href="/static/media/combat_monsters_sprite.test.svg#training_rat"></use></svg></body></html>',

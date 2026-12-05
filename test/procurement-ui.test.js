@@ -26,7 +26,7 @@ await import("../src/core/action-projection.js");
 await import("../src/core/procurement.js");
 await import("../src/core/planning.js");
 await import("../src/features/action-dashboard.js");
-await import("../src/features/procurement.js");
+const { sortProductionPlans } = await import("../src/features/procurement.js");
 const { registerGameLocaleResources } =
   await import("../src/core/game-localization.js");
 registerGameLocaleResources("zh", {
@@ -106,6 +106,19 @@ test("procurement owns a standalone three-tab shell outside global settings", as
   );
   assert.doesNotMatch(host.shadowRoot.textContent, /[\u3400-\u9fff]/);
   assert.match(host.shadowRoot.textContent, /Expand after adding/);
+  const threshold = host.shadowRoot.querySelector(
+    '[data-procurement-setting="safetyThreshold"]',
+  );
+  const previousThreshold =
+    runtime.api.procurement.getSettings().safetyThreshold;
+  threshold.focus();
+  threshold.value = "17";
+  for (let i = 0; i < 4; i++) runtime.api.renderProcurementShell();
+  assert.equal(host.shadowRoot.activeElement, threshold);
+  assert.equal(threshold.value, "17");
+  threshold.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  assert.equal(runtime.api.procurement.getSettings().safetyThreshold, 17);
+  runtime.api.procurement.setSetting("safetyThreshold", previousThreshold);
   host.shadowRoot.querySelector('.tab[data-tab="cart"]').click();
   assert.equal(host.shadowRoot.querySelector(".setting-section"), null);
   assert.equal(host.shadowRoot.querySelectorAll(".cart-row").length, 1);
@@ -655,6 +668,8 @@ test("production refresh reads live inventory and recalculates cart projects", (
     },
   };
   runtime.api.renderProductionProcurement();
+  runtime.api.renderProductionProcurement();
+  assert.equal(procurement.getInventoryCount("/items/nail"), 10);
   const refresh = document.querySelector(
     "#mwitools-procurement-inventory-refresh",
   );
@@ -678,6 +693,74 @@ test("production refresh reads live inventory and recalculates cart projects", (
   delete panel.__reactFiber$inventoryRefreshFixture;
   procurement.removePlan(plan.id);
   procurement.clearCart({ includeStarred: true });
+});
+
+test("pinning the drawer keeps it open through outside clicks and fulfilment", () => {
+  const procurement = runtime.api.procurement;
+  const shadow = document.querySelector(
+    "#mwitools-procurement-host",
+  ).shadowRoot;
+  const pin = shadow.querySelector(".pin");
+  pin.click();
+  try {
+    assert.equal(pin.getAttribute("aria-pressed"), "true");
+    assert.equal(shadow.querySelector(".drawer").dataset.open, "true");
+    document.body.dispatchEvent(
+      new dom.window.Event("pointerdown", {
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    procurement.emit("all:fulfilled");
+    assert.equal(shadow.querySelector(".drawer").dataset.open, "true");
+    shadow.querySelector(".close").click();
+    assert.equal(procurement.getSettings().pinDrawerEnabled, false);
+    assert.equal(shadow.querySelector(".drawer").dataset.open, "false");
+  } finally {
+    procurement.setSetting("pinDrawerEnabled", false);
+  }
+});
+
+test("project rows group each tea and coffee family by chain depth", () => {
+  const previous = runtime.api.trainPlanning;
+  runtime.api.trainPlanning = {
+    trainChainRoot: (hrid) => hrid.replace(/\/(?:strong|super)_/, "/"),
+    trainChainDepth: (hrid) =>
+      /\/super_/.test(hrid) ? 2 : Number(/\/strong_/.test(hrid)),
+  };
+  try {
+    const itemHrids = [
+      "super_crafting_tea",
+      "board",
+      "strong_crafting_coffee",
+      "crafting_tea",
+      "nail",
+      "crafting_coffee",
+      "strong_crafting_tea",
+    ];
+    const plans = itemHrids.map((item) => ({
+      id: item,
+      outputItemHrid: `/items/${item}`,
+    }));
+    assert.deepEqual(
+      sortProductionPlans(plans).map(({ id }) => id),
+      [
+        "crafting_tea",
+        "strong_crafting_tea",
+        "super_crafting_tea",
+        "board",
+        "crafting_coffee",
+        "strong_crafting_coffee",
+        "nail",
+      ],
+    );
+    assert.deepEqual(
+      plans.map(({ id }) => id),
+      itemHrids,
+    );
+  } finally {
+    runtime.api.trainPlanning = previous;
+  }
 });
 
 test("enhancing procurement uses the visible panel, live count, and net shortages", async () => {
@@ -1000,7 +1083,7 @@ test("house materials use DOM requirements and add only net shortages", async ()
 
   summary.querySelector("button").click();
   await Promise.resolve();
-  assert.equal(runtime.api.procurement.getCartItem("/items/board").quantity, 7);
+  assert.equal(runtime.api.procurement.getCartItem("/items/board").quantity, 9);
   assert.equal(
     runtime.api.procurement.getCartItem("/items/board").source,
     "housing",
@@ -1147,6 +1230,46 @@ test("shopping item clicks prefer and force the game's floating market modal", (
     },
   ]);
   gameRoot.remove();
+});
+
+test("inventory market opening stays on the current market page", () => {
+  const calls = [];
+  const host = {
+    state: { navTarget: "marketplace" },
+    handleGoToMarketplace(itemHrid, enhancementLevel) {
+      calls.push({ itemHrid, enhancementLevel });
+    },
+    handleCloseMarketplaceModal() {},
+    setState(update) {
+      calls.push(update);
+      Object.assign(this.state, update);
+    },
+  };
+  const gameRoot = document.createElement("div");
+  gameRoot.id = "root";
+  gameRoot._reactRootContainer = { current: { stateNode: host } };
+  document.body.append(gameRoot);
+  try {
+    for (const enhancementLevel of [0, 7]) {
+      assert.equal(
+        runtime.api.openProcurementMarketplace(
+          "/items/board",
+          enhancementLevel,
+          {
+            preferCurrentPage: true,
+          },
+        ),
+        true,
+      );
+    }
+    assert.deepEqual(calls, [
+      { itemHrid: "/items/board", enhancementLevel: 0 },
+      { itemHrid: "/items/board", enhancementLevel: 7 },
+    ]);
+    assert.equal(host.state.navTarget, "marketplace");
+  } finally {
+    gameRoot.remove();
+  }
 });
 
 test("rapid shopping-item switches ignore stale floating-modal callbacks", () => {

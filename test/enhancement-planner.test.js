@@ -73,8 +73,8 @@ function prices(overrides = {}) {
 }
 
 test("fixed profile derives all requested equipment, house and tea buffs", () => {
-  assert.equal(ENHANCEMENT_PROFILE.playerLevel, 140);
-  assert.equal(ENHANCEMENT_PROFILE.tool.enhancementLevel, 14);
+  assert.equal(ENHANCEMENT_PROFILE.playerLevel, 148);
+  assert.equal(ENHANCEMENT_PROFILE.tool.enhancementLevel, 18);
   assert.equal(ENHANCEMENT_PROFILE.ultraTeaLevel, 8);
   const stats = getEnhancementProfileStats({
     itemLevel: 100,
@@ -82,15 +82,15 @@ test("fixed profile derives all requested equipment, house and tea buffs", () =>
     bonusMultiplierTable: MULTIPLIERS,
   });
 
-  assert.equal(stats.effectiveLevel, 148);
-  assert.equal(stats.toolSuccess, 0.063084);
+  assert.equal(stats.effectiveLevel, 156);
+  assert.ok(Math.abs(stats.toolSuccess - 0.07602) < 1e-12);
   assert.equal(stats.gloveSpeed, 0.129);
   assert.equal(stats.topSpeed, 0.129);
   assert.equal(stats.bottomsSpeed, 0.129);
   assert.equal(stats.capeSpeed, 0.0928);
   assert.equal(stats.blessedChance, 0.01);
-  assert.ok(Math.abs(stats.successBonus - 0.091084) < 1e-12);
-  assert.ok(Math.abs(stats.speedBonus - 1.0998) < 1e-12);
+  assert.ok(Math.abs(stats.successBonus - 0.10802) < 1e-12);
+  assert.ok(Math.abs(stats.speedBonus - 1.1798) < 1e-12);
 });
 
 test("normal flow matches the reference Markov expectation", () => {

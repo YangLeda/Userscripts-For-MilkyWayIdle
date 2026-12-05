@@ -1,7 +1,7 @@
 import { compactCombatFragments } from "./combat-fragments.js";
 
 export const DPS_HISTORY_KEY = "kikimeter:history:v2";
-export const MAX_DPS_HISTORY_BYTES = 1_000_000;
+export const MAX_DPS_HISTORY_BYTES = 500_000;
 
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const id = (entry) =>
@@ -26,7 +26,9 @@ export function boundDpsHistory(entries) {
       ? new globalThis.TextEncoder().encode(raw).length
       : new Blob([raw]).size;
   for (const entry of [...entries].sort(
-    (a, b) => timestamp(b) - timestamp(a),
+    (a, b) =>
+      Number(b.favorite === true) - Number(a.favorite === true) ||
+      timestamp(b) - timestamp(a),
   )) {
     const key = id(entry);
     if (!entry || typeof entry !== "object" || !key || seen.has(key)) continue;
@@ -43,7 +45,7 @@ export function boundDpsHistory(entries) {
     if (entry.favorite !== true) counts.set(type, count + 1);
     result.push(boundedEntry);
   }
-  return result;
+  return result.sort((a, b) => timestamp(b) - timestamp(a));
 }
 
 // Apply only this tab's edits. Missing current IDs were removed elsewhere and
@@ -83,7 +85,5 @@ export function mergeDpsHistory(current, before, incoming, removedThrough = 0) {
     }
     merged.set(key, value);
   }
-  return boundDpsHistory(
-    [...merged.values()].sort((a, b) => timestamp(b) - timestamp(a)),
-  );
+  return [...merged.values()].sort((a, b) => timestamp(b) - timestamp(a));
 }

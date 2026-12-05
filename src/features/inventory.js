@@ -10,9 +10,15 @@ import {
 
 let inventoryRefreshTimer = null;
 let inventoryDisplayVersion = 0;
+let inventoryHistoryRevision = 0;
 const frozenInventoryDisplays = new Map();
 const frozenInventoryDisplayPromises = new Map();
 const INVENTORY_SUMMARY_STYLE_ID = "mwitools-inventory-summary-style";
+const INVENTORY_SUMMARY_SETTINGS = [
+  ["combat", "showInventoryCombatScore"],
+  ["skilling", "showInventorySkillingScore"],
+  ["assets", "showInventoryTotalAssets"],
+];
 
 function addInventorySummaryStyles() {
   if (document.getElementById(INVENTORY_SUMMARY_STYLE_ID)) return;
@@ -28,6 +34,9 @@ function addInventorySummaryStyles() {
       line-height: 1.2;
       text-align: left;
     }
+    #script_inventory_summary[data-empty="true"],
+    #script_inventory_summary .mwi-summary-card[hidden] { display:none!important; }
+    .mwi-summary-seven-average { display:block; margin-top:3px; font-size:.72rem; color:var(--color-text-secondary,#aeb5c0); }
     #script_inv_sort_controls { display: block !important; }
     #script_inv_sort_controls button {
       margin: 0 2px;
@@ -341,8 +350,11 @@ function inventoryTodayProfitHtml(values) {
 
 function currentInventoryRenderVersion() {
   const display = frozenInventoryDisplays.get(inventoryDisplayKey());
+  const flags = INVENTORY_SUMMARY_SETTINGS.map(([, setting]) =>
+    Number(runtime.settings.get?.(setting) !== false),
+  ).join("");
   return display
-    ? `${display.version}:${runtime.config.isZH ? "zh" : "en"}`
+    ? `${display.version}:${runtime.config.isZH ? "zh" : "en"}:${flags}:${inventoryHistoryRevision}`
     : "";
 }
 
@@ -524,13 +536,16 @@ function addInventoryCategoryValues(
       : (categoryValues.get(categoryHrid) ?? 0);
     grid.dataset.mwitoolsInventoryCategory = "true";
     heading.classList.add("mwi-inventory-category-heading");
-    heading.querySelector(":scope > .mwi-inventory-category-value")?.remove();
-
-    const value = document.createElement("span");
-    value.className = "mwi-inventory-category-value";
-    value.title = `${runtime.config.isZH ? "分类价值" : "Category value"}: ${runtime.api.formatExactNumber(total, 0)}`;
-    value.textContent = `${runtime.config.isZH ? "价值" : "Value"} ${runtime.api.numberFormatter(total)}`;
-    heading.appendChild(value);
+    let value = heading.querySelector(":scope > .mwi-inventory-category-value");
+    if (!value) {
+      value = document.createElement("span");
+      value.className = "mwi-inventory-category-value";
+      heading.appendChild(value);
+    }
+    const title = `${runtime.config.isZH ? "分类价值" : "Category value"}: ${runtime.api.formatExactNumber(total, 0)}`;
+    const text = `${runtime.config.isZH ? "价值" : "Value"} ${runtime.api.numberFormatter(total)}`;
+    if (value.title !== title) value.title = title;
+    if (value.textContent !== text) value.textContent = text;
   }
 }
 
@@ -585,6 +600,10 @@ async function calculateNetworth(options = {}) {
   );
   if (!targetNodes.length) return;
   const snapshot = display?.snapshot;
+  const sevenDayAverage =
+    showWorth && runtime.settings.get?.("showInventoryTotalAssets") !== false
+      ? runtime.api.assetHistory?.getSevenDayAverage?.()
+      : null;
   addInventorySummaryStyles();
 
   const addInventorySummary = (invElem) => {
@@ -649,7 +668,7 @@ async function calculateNetworth(options = {}) {
               <span class="mwi-summary-chevron" aria-hidden="true"></span>
               <span class="mwi-summary-heading">
                 <span class="mwi-summary-label">${runtime.config.isZH ? "总资产：" : "Total assets: "}</span>
-                <span class="mwi-summary-value">${numberHtml(values.total)}${inventoryTodayProfitHtml(values)}</span>
+                <span class="mwi-summary-value">${numberHtml(values.total)}${inventoryTodayProfitHtml(values)}<span class="mwi-summary-seven-average">${runtime.config.isZH ? "近7日平均：" : "7-day average: "}${Number.isFinite(sevenDayAverage) ? numberHtml(sevenDayAverage) : "—"}</span></span>
               </span>
             </button>
             <div class="mwi-summary-details" id="netWorthDetails" style="display: none;" hidden>
@@ -686,6 +705,15 @@ async function calculateNetworth(options = {}) {
     // 监听点击事件，控制折叠和展开
     const summary = invElem.parentElement.querySelector(
       "#script_inventory_summary",
+    );
+    for (const [kind, setting] of INVENTORY_SUMMARY_SETTINGS) {
+      summary.querySelector(`.mwi-summary-card--${kind}`).hidden =
+        runtime.settings.get?.(setting) === false;
+    }
+    summary.dataset.empty = String(
+      [...summary.querySelectorAll(".mwi-summary-card")].every(
+        (card) => card.hidden,
+      ),
     );
     const toggleScores = summary.querySelector("#toggleScores");
     const ScoreDetails = summary.querySelector("#buildScores");
@@ -750,7 +778,7 @@ async function calculateNetworth(options = {}) {
     for (const node of targetNodes) {
       if (showWorth) {
         node.classList.add("script_buildScore_added");
-        const renderVersion = `${display.version}:${runtime.config.isZH ? "zh" : "en"}`;
+        const renderVersion = currentInventoryRenderVersion();
         const summary = node.parentElement?.querySelector(
           "#script_inventory_summary",
         );
@@ -854,9 +882,13 @@ function currentAssetShareStats() {
     return null;
   const change = currentValue - previousValue;
   const percent = previousValue ? (change / previousValue) * 100 : null;
-  return Number.isFinite(percent)
-    ? { change, percent, gapDays: comparison.gapDays }
-    : null;
+  return {
+    change,
+    percent,
+    gapDays: comparison.gapDays,
+    mode: runtime.api.assetHistory?.getProfitMode?.() ?? "components",
+    zeroBaseline: previousValue === 0,
+  };
 }
 
 function syncInventoryShareButton(invElem) {
@@ -1407,7 +1439,13 @@ Object.assign(runtime.api, {
   addGuildCreditConversionsSortButton,
 });
 
-runtime.api.assetHistory?.subscribe?.(() => scheduleNetworthRefresh());
+runtime.api.assetHistory?.subscribe?.(() => {
+  inventoryHistoryRevision += 1;
+  scheduleNetworthRefresh();
+});
+for (const [, setting] of INVENTORY_SUMMARY_SETTINGS) {
+  runtime.settings.onChange?.(setting, () => scheduleNetworthRefresh());
+}
 
 // Mark updates can reorder existing React nodes without recreating the grid.
 runtime.onMessage("item_marks_updated", () => {

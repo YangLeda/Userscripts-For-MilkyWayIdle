@@ -333,8 +333,9 @@ test("projects share inventory and remove their generated shopping quantities", 
     chain.leaves,
   );
   assert.ok(plan?.id);
-  assert.equal(procurement.getLockedDetails("/items/log").total, 6);
-  assert.equal(procurement.getEffectiveInventory("/items/log"), 5);
+  assert.equal(procurement.getLockedDetails("/items/log").total, 5);
+  assert.equal(procurement.getEffectiveInventory("/items/log"), 0);
+  assert.equal(procurement.getEffectiveInventory("/items/log", 0, plan.id), 5);
 
   const first = procurement.addProjectRequirementsToCart(plan.id);
   const second = procurement.addProjectRequirementsToCart(plan.id);
@@ -353,7 +354,7 @@ test("projects share inventory and remove their generated shopping quantities", 
   assert.deepEqual(procurement.getCartItems(), []);
 });
 
-test("projects disappear after their shopping rows are fulfilled or cleared", () => {
+test("fulfilled and cleared shopping rows leave production goals active", () => {
   for (const plan of procurement.getPlans()) procurement.removePlan(plan.id);
   procurement.clearCart({ includeStarred: true });
   const purchased = procurement.createPlan("/actions/crafting/board", 10, [
@@ -372,8 +373,10 @@ test("projects disappear after their shopping rows are fulfilled or cleared", ()
   procurement.confirmMarketPurchase("/items/log", 5);
   assert.equal(
     procurement.getPlans().some((plan) => plan.id === purchased.id),
-    false,
+    true,
   );
+  assert.equal(procurement.getCartItem("/items/log"), null);
+  assert.equal(procurement.getProjectReservedInventory("/items/log"), 5);
 
   const cleared = procurement.createPlan("/actions/crafting/final", 3, [
     {
@@ -393,8 +396,15 @@ test("projects disappear after their shopping rows are fulfilled or cleared", ()
   procurement.clearCart({ includeStarred: true });
   assert.equal(
     procurement.getPlans().some((plan) => plan.id === cleared.id),
-    false,
+    true,
   );
+  assert.deepEqual(procurement.getCartItems(), []);
+  procurement.updatePlan(purchased.id, { status: "completed" });
+  assert.equal(
+    procurement.getPlans().find(({ id }) => id === purchased.id).status,
+    "completed",
+  );
+  for (const plan of procurement.getPlans()) procurement.removePlan(plan.id);
 });
 
 test("confirmed purchases suppress the matching inventory delta only once", () => {
@@ -422,6 +432,47 @@ test("confirmed purchases suppress the matching inventory delta only once", () =
     },
   ]);
   assert.equal(procurement.getCartItem("/items/board").quantity, 4);
+});
+
+test("only completed production releases a project's actual inventory reservation", () => {
+  const character = "completion-regression";
+  const stack = {
+    id: "planned-logs",
+    itemHrid: "/items/log",
+    itemLocationHrid: "/item_locations/inventory",
+    count: 4,
+  };
+  procurement.loadCharacterData(character, [stack]);
+  const plan = procurement.createPlan("/actions/crafting/board", 2, [
+    { itemHrid: stack.itemHrid, suggested: 4, purchasable: true },
+  ]);
+  procurement.addProjectRequirementsToCart(plan.id);
+  assert.equal(procurement.getProjectReservedInventory(stack.itemHrid), 4);
+  assert.equal(procurement.getCartItem(stack.itemHrid), null);
+  const complete = (currentCount, count, isDone) => {
+    runtime.dispatchMessage({
+      type: "action_completed",
+      endCharacterAction: {
+        actionHrid: plan.actionHrid,
+        currentCount,
+        isDone,
+      },
+      endCharacterItems: [{ ...stack, count }],
+    });
+  };
+  complete(1, 2, false);
+  assert.equal(procurement.getInventoryCount(stack.itemHrid), 2);
+  assert.equal(procurement.getProjectReservedInventory(stack.itemHrid), 2);
+  assert.equal(procurement.getPlans()[0].status, "active");
+  complete(2, 0, true);
+  assert.equal(procurement.getInventoryCount(stack.itemHrid), 0);
+  assert.equal(procurement.getProjectReservedInventory(stack.itemHrid), 0);
+  assert.equal(procurement.getPlans()[0].status, "completed");
+  procurement.loadCharacterData(character, []);
+  assert.equal(procurement.getPlans()[0].status, "completed");
+  procurement.updatePlan(plan.id, { status: "active" });
+  assert.equal(procurement.getPlans()[0].status, "active");
+  assert.equal(procurement.getPlans()[0].progress, 0);
 });
 
 test("zero-count updates remove depleted stacks even when their stable id is omitted", () => {
@@ -690,11 +741,19 @@ test("two demands of 80 and 70 share 100 inventory and 20 manual purchases", () 
   const one = create(80),
     two = create(70);
   procurement.addProjectRequirementsToCart(one.id);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 20);
+  assert.equal(procurement.getProjectReservedInventory("/items/log"), 100);
+  procurement.addProjectRequirementsToCart(two.id);
   assert.equal(procurement.getCartItem("/items/log").quantity, 50);
   assert.equal(procurement.getCartAllocationSummary("/items/log").manual, 20);
   assert.equal(procurement.getCartAllocationSummary("/items/log").project, 30);
+  assert.deepEqual(
+    procurement.getCartAllocationSummary("/items/log").projects,
+    { [two.id]: 30 },
+  );
   procurement.addProjectRequirementsToCart(two.id);
   assert.equal(procurement.getCartItem("/items/log").quantity, 50);
   procurement.removePlan(two.id);
   assert.equal(procurement.getCartItem("/items/log").quantity, 20);
+  assert.equal(procurement.getProjectReservedInventory("/items/log"), 80);
 });

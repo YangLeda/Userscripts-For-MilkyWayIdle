@@ -6,6 +6,8 @@ const ITEM_SELECTOR = 'div[class*="Item_itemContainer"]';
 export function inventoryItemTarget(target) {
   const item = target?.closest?.(ITEM_SELECTOR);
   if (!item?.closest(INVENTORY_SELECTOR)) return null;
+  if (item.closest('[class*="Modal_modalContainer"],[role="dialog"]'))
+    return null;
   const category = item.closest(
     'div:has(> button[class*="Inventory_categoryButton"],> div[class*="Inventory_label"])',
   );
@@ -43,7 +45,9 @@ runtime.features.register({
         if (typeof open !== "function") return;
         event.preventDefault();
         event.stopPropagation();
-        open(target.itemHrid, target.enhancementLevel);
+        open(target.itemHrid, target.enhancementLevel, {
+          preferCurrentPage: true,
+        });
       },
       true,
     );

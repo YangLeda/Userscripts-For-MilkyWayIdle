@@ -21,7 +21,7 @@ const OPTIONAL_TOKEN_ASSET_HRIDS = new Set([
 ]);
 const ENHANCED_EQUIPMENT_MAX_MARKET_DEVIATION = 0.2;
 const MAX_ACQUISITION_DEPTH = 12;
-const DUNGEON_CHEST_HRID_PATTERN = /^\/items\/(.+?)(?:_refinement)?_chest$/;
+const DUNGEON_CHEST_HRID_PATTERN = /^\/items\/(.+)_chest$/;
 
 const assetValueCache = new Map();
 const assetLiquidationCache = new Map();
@@ -66,7 +66,7 @@ function getItemDetails(itemHrid) {
 
 function getDungeonEntryKeyItemHrid(itemHrid) {
   const match = DUNGEON_CHEST_HRID_PATTERN.exec(String(itemHrid ?? ""));
-  if (!match) return null;
+  if (!match || match[1].endsWith("_refinement")) return null;
   const entryKeyItemHrid = `/items/${match[1]}_entry_key`;
   return getItemDetails(entryKeyItemHrid) ? entryKeyItemHrid : null;
 }

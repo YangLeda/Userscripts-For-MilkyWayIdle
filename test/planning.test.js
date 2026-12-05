@@ -137,7 +137,7 @@ test("projects aggregate inventory and cart coverage by source", () => {
     project: 250,
     projects: { [one.id]: 50, [two.id]: 200 },
   });
-  assert.equal(procurement.getProjectReservedInventory("/items/log"), 0);
+  assert.equal(procurement.getProjectReservedInventory("/items/log"), 50);
 });
 
 test("planning keeps project and manual cart quantities separate", () => {
@@ -152,7 +152,7 @@ test("planning keeps project and manual cart quantities separate", () => {
   );
   assert.equal(log.required, 1000);
   assert.equal(log.owned, 50);
-  assert.equal(log.projectInventory, 0);
+  assert.equal(log.projectInventory, 50);
   assert.equal(log.cart.project, 250);
   assert.equal(log.addableShortage, 1000);
 
@@ -233,6 +233,41 @@ test("planning goals and policies remain isolated by character", () => {
   procurement.loadCharacterData("planning-recursion");
   assert.equal(planning.getGoals().length, 2);
   assert.equal(planning.getPolicy("/items/board"), "acquire");
+});
+
+test("deleting a house goal clears only that goal and its planning allocation", () => {
+  const character = "planning-house-removal";
+  procurement.loadCharacterData(character, []);
+  const home = planning.upsertGoal({
+    id: "saved-house-goal",
+    kind: "house",
+    targetHrid: "/house_rooms/workshop",
+    target: 1,
+    policy: "buy",
+  });
+  const item = planning.upsertGoal({
+    kind: "item",
+    targetHrid: "/items/log",
+    target: 2,
+    policy: "buy",
+  });
+  planning.setNodePolicy(home.id, "/items/board", "buy");
+  planning.calculate();
+  planning.addShortagesToCart();
+  procurement.addToCart({ itemHrid: "/items/board", quantity: 1 });
+  assert.ok(procurement.getCartAllocationSummary("/items/board").planning > 0);
+  assert.equal(planning.removeGoal(home.id), true);
+  procurement.loadCharacterData(character, []);
+  assert.deepEqual(
+    planning.getGoals().map(({ id }) => id),
+    [item.id],
+  );
+  assert.equal(planning.getNodePolicy(home.id, "/items/board"), "chain");
+  assert.equal(
+    procurement.getCartAllocationSummary("/items/board").planning,
+    0,
+  );
+  assert.equal(procurement.getCartAllocationSummary("/items/board").manual, 1);
 });
 
 test("released allocations are removed without increasing manual demand", () => {

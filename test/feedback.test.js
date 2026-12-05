@@ -435,12 +435,11 @@ test("26.4.23 announces memory fixes as an important update", () => {
   assert.equal(release.publishedAt, "2026-10-19");
   assert.match(release.title.zh, /重要更新/);
   assert.match(release.title.en, /important update/);
-  assert.equal(release.body.zh.length, 5);
-  assert.equal(release.body.en.length, 5);
-  assert.match(release.body.zh[0], /DPS.*删除标记.*256.*重连/);
-  assert.match(release.body.en[0], /DPS.*tombstones.*256.*reconnect/);
-  assert.match(release.body.zh[1], /后台战斗.*消息.*堆积/);
-  assert.match(release.body.en[1], /Background combat.*backlog/);
+  assert.equal(release.body.zh.length, release.body.en.length);
+  assert.match(release.body.zh.join("\n"), /DPS.*500 KB.*收藏.*重连/);
+  assert.match(release.body.en.join("\n"), /DPS.*500 KB.*favorites.*reconnect/);
+  assert.match(release.body.zh.join("\n"), /后台战斗.*消息.*堆积/);
+  assert.match(release.body.en.join("\n"), /Background combat.*backlog/);
 });
 
 test("announcement history preserves each release separately through 26.4.23", () => {

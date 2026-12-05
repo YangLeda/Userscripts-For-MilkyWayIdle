@@ -89,6 +89,37 @@ test("a plugin state failure cannot interrupt the game's getter or later frames"
   }
 });
 
+test("the startup hook buffers game frames and drains them after feature handlers are ready", async () => {
+  runtime.api.pauseGameMessages();
+  const received = [];
+  const makeEvent = (value, url) => {
+    const data = JSON.stringify({ type: "startup_buffer_test", value });
+    const event = new MessageEvent("message", { data });
+    Object.defineProperty(event, "currentTarget", {
+      value: { url, send() {} },
+    });
+    assert.equal(event.data, data);
+    assert.equal(event.data, data);
+  };
+  let unsubscribe;
+  try {
+    makeEvent(1, "wss://api.milkywayidlecn.com/ws");
+    makeEvent(2, "wss://api-test.milkywayidle.com/ws");
+    makeEvent(3, "wss://unrelated.example/ws");
+    await Promise.resolve();
+    unsubscribe = runtime.onMessage("startup_buffer_test", ({ value }) =>
+      received.push(value),
+    );
+    assert.deepEqual(received, []);
+    runtime.api.resumeGameMessages();
+    await Promise.resolve();
+    assert.deepEqual(received, [1, 2]);
+  } finally {
+    unsubscribe?.();
+    runtime.api.resumeGameMessages();
+  }
+});
+
 test("bursts preserve frame order and yield between microtask batches", async () => {
   const received = [];
   let halfway = 0;

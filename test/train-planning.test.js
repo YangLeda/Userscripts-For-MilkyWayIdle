@@ -301,7 +301,7 @@ test("default train navigation accepts a GamePage instance without navTarget", (
   document.body.replaceChildren();
 });
 
-test("active train stays globally visible and can be cancelled from any page", () => {
+test("active train reopens the current stop and can be cancelled separately", () => {
   document.body.innerHTML = '<main data-page="unrelated"></main>';
   const plan = {
     cycle: false,
@@ -322,10 +322,25 @@ test("active train stays globally visible and can be cancelled from any page", (
       },
     ],
   };
-  assert.equal(train.startTrain(plan, { navigateAction: () => true }), true);
+  const visited = [];
+  const navigateAction = (hrid) => {
+    visited.push(hrid);
+    return true;
+  };
+  assert.equal(train.startTrain(plan, { navigateAction }), true);
   const indicator = document.querySelector("#mwi-train-active-indicator");
   assert.match(indicator.textContent, /Train in progress \(1\/2\)/);
   indicator.click();
+  assert.equal(train.getTrainState().index, 0);
+  assert.deepEqual(visited, [
+    "/actions/crafting/board",
+    "/actions/crafting/board",
+  ]);
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.match(dialog.textContent, /Train details/);
+  [...dialog.querySelectorAll("button")]
+    .find((button) => button.textContent === "Cancel train")
+    .click();
   assert.equal(train.getTrainState(), null);
   assert.equal(document.querySelector("#mwi-train-active-indicator"), null);
   document.body.replaceChildren();

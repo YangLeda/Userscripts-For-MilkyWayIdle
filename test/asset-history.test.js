@@ -40,6 +40,7 @@ function completeValues(totalOffset = 0) {
     houses: 400,
     abilities: 500,
     nonTradableTokens: 600,
+    guildTokenValue: 0,
     shrine: 700,
   };
 }
@@ -280,6 +281,8 @@ test("snapshot service calculates seven categories, totals, and taxed listings",
     houses: 2_000_000,
     abilities: 3_000_000,
     nonTradableTokens: 120,
+    guildTokenValue: 0,
+    cashValue: 50,
     shrine: 400,
     liquid: 352,
     fixed: 5_000_520,
@@ -803,4 +806,66 @@ test("daily profit categories persist per character without rewriting snapshots"
     store.getProfitCategories("production:other-character").length,
     7,
   );
+});
+
+test("profit excludes only guild tokens and can compare wallet coins independently", () => {
+  const store = new AssetHistoryStore(localStorage);
+  const scope = "production:profit-basis";
+  const start = {
+    ...completeValues(),
+    inventory: 200,
+    cashValue: 150,
+    guildTokenValue: 50,
+  };
+  const end = {
+    ...start,
+    inventory: 300,
+    cashValue: 180,
+    nonTradableTokens: 700,
+    guildTokenValue: 150,
+  };
+  store.record(snapshot("2026-09-10T12:00:00.000Z", start), scope);
+  store.record(snapshot("2026-09-17T12:00:00.000Z", end), scope);
+  const [, recent] = store.list(scope).at(-1);
+  assert.equal(recent.values.total, 3_000);
+  assert.equal(
+    store.profitValue(end, scope) - store.profitValue(start, scope),
+    100,
+  );
+  assert.equal(store.sevenDayAverage("2026-09-17", scope), 100 / 7);
+  assert.equal(
+    store.profitValue({ ...end, guildTokenValue: null }, scope),
+    null,
+  );
+  assert.equal(
+    store.profitValue({ ...end, guildTokenValue: null }, scope, ["inventory"]),
+    300,
+  );
+
+  store.setProfitMode("cash", scope);
+  assert.equal(store.sevenDayAverage("2026-09-17", scope), 30 / 7);
+  assert.equal(store.profitValue({ ...end, cashValue: null }, scope), null);
+  assert.equal(
+    new AssetHistoryStore(localStorage).getProfitMode(scope),
+    "cash",
+  );
+  assert.equal(store.getProfitMode("production:other-character"), "components");
+
+  const backup = store.exportBackup();
+  store.setProfitMode("components", scope);
+  store.importBackup(backup, { mode: "replace", scopeKey: scope });
+  assert.equal(store.getProfitMode(scope), "cash");
+  assert.equal(store.sevenDayAverage("2026-09-17", scope), 30 / 7);
+
+  const { cashValue, guildTokenValue, ...edited } = end;
+  assert.equal(cashValue, 180);
+  assert.equal(guildTokenValue, 150);
+  const updated = store.updateDay(
+    "2026-09-17",
+    { ...edited, inventory: 350 },
+    scope,
+  );
+  assert.equal(updated.cashValue, null);
+  assert.equal(updated.guildTokenValue, 150);
+  assert.equal(store.sevenDayAverage("2026-09-17", scope), null);
 });

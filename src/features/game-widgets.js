@@ -286,34 +286,19 @@ function addItemLevels() {
     const itemAbilityLevel =
       itemDetail?.abilityBookDetail?.levelRequirements?.[0]?.level;
 
-    if (!itemLevel && !itemAbilityLevel)
-      div.querySelector(".script_itemLevel")?.remove();
+    let badgeText = "";
+    let badgeTitle = "";
+    let badgeClass = "script_itemLevel";
     if (itemDetail?.equipmentDetail && itemLevel && itemLevel > 0) {
-      if (!div.querySelector("div.script_itemLevel")) {
-        div.style.position = "relative";
-        div.insertAdjacentHTML(
-          "beforeend",
-          `<div class="script_itemLevel" style="z-index: 1; position: absolute; top: 2px; right: 2px; text-align: right; color: ${runtime.config.SCRIPT_COLOR_MAIN};">${itemLevel}</div>`,
-        );
-      }
-      const badge = div.querySelector(".script_itemLevel");
-      if (badge) {
-        badge.textContent = String(itemLevel);
-        badge.title = requirements
-          .map(
-            (entry) =>
-              `${runtime.api.skillName?.(entry.skillHrid) ?? entry.skillHrid?.split("/").at(-1)}: ${entry.level}`,
-          )
-          .join("\n");
-      }
+      badgeText = String(itemLevel);
+      badgeTitle = requirements
+        .map(
+          (entry) =>
+            `${runtime.api.skillName?.(entry.skillHrid) ?? entry.skillHrid?.split("/").at(-1)}: ${entry.level}`,
+        )
+        .join("\n");
     } else if (itemAbilityLevel && itemAbilityLevel > 0) {
-      if (!div.querySelector("div.script_itemLevel")) {
-        div.style.position = "relative";
-        div.insertAdjacentHTML(
-          "beforeend",
-          `<div class="script_itemLevel" style="z-index: 1; position: absolute; top: 2px; right: 2px; text-align: right; color: ${runtime.config.SCRIPT_COLOR_MAIN};">${itemAbilityLevel}</div>`,
-        );
-      }
+      badgeText = String(itemAbilityLevel);
     } else if (
       runtime.settings.settingsMap.showsKeyInfoInIcon.isTrue &&
       (itemHrid.includes("_key_fragment") || itemHrid.includes("_key"))
@@ -345,15 +330,30 @@ function addItemLevels() {
       map.set("/items/enchanted_chest_key", "7.8.9.11");
       map.set("/items/pirate_chest_key", "6.9.10.11");
 
-      if (!div.querySelector("div.script_key")) {
-        div.style.position = "relative";
-        div.insertAdjacentHTML(
-          "beforeend",
-          `<div class="script_key" style="z-index: 1; position: absolute; top: 2px; right: 2px; text-align: right; color: ${runtime.config.SCRIPT_COLOR_MAIN};">${map.get(
-            itemHrid,
-          )}</div>`,
-        );
-      }
+      badgeText = map.get(itemHrid) ?? "";
+      badgeClass = "script_key";
+    }
+
+    const currentBadge = div.querySelector(".script_itemLevel,.script_key");
+    if (!badgeText) {
+      currentBadge?.remove();
+      continue;
+    }
+    const badge = currentBadge ?? document.createElement("div");
+    badge.className = badgeClass;
+    if (badge.textContent !== badgeText) badge.textContent = badgeText;
+    badge.title = badgeTitle;
+    if (!currentBadge) {
+      div.style.position = "relative";
+      Object.assign(badge.style, {
+        zIndex: "1",
+        position: "absolute",
+        top: "2px",
+        right: "2px",
+        textAlign: "right",
+        color: runtime.config.SCRIPT_COLOR_MAIN,
+      });
+      div.append(badge);
     }
   }
 }
@@ -609,16 +609,20 @@ function handleTaskCard() {
         ) {
           actionObj = action;
           break;
-        } else if (action.combatZoneInfo.fightInfo.battlesPerBoss === 10) {
-          if (
-            actionHrid?.replaceAll("/actions/combat/", "/monsters/") ===
-              action.combatZoneInfo.fightInfo.bossSpawns[0].combatMonsterHrid ||
-            "/monsters/" + monsterName.toLowerCase().replaceAll(" ", "_") ===
-              action.combatZoneInfo.fightInfo.bossSpawns[0].combatMonsterHrid
-          ) {
-            actionObj = action;
-            break;
-          }
+        }
+        const fightInfo = action.combatZoneInfo?.fightInfo;
+        if (
+          fightInfo?.battlesPerBoss === 10 &&
+          fightInfo.bossSpawns?.some(
+            ({ combatMonsterHrid }) =>
+              combatMonsterHrid ===
+                actionHrid.replaceAll("/actions/combat/", "/monsters/") ||
+              combatMonsterHrid ===
+                "/monsters/" + monsterName.toLowerCase().replaceAll(" ", "_"),
+          )
+        ) {
+          actionObj = action;
+          break;
         }
       }
     }

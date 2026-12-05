@@ -110,6 +110,53 @@ test("inventory total assets expose signed today P/L only with a prior record", 
   runtime.api.assetHistory = originalHistory;
 });
 
+test("inventory summary cards are independently optional and show the profit average", async () => {
+  const originalHistory = runtime.api.assetHistory;
+  const previousShowWorth = runtime.settings.settingsMap.invWorth.isTrue;
+  const cards = [
+    ["combat", "showInventoryCombatScore"],
+    ["skilling", "showInventorySkillingScore"],
+    ["assets", "showInventoryTotalAssets"],
+  ];
+  const previous = cards.map(
+    ([, setting]) => runtime.settings.settingsMap[setting].isTrue,
+  );
+  runtime.api.assetHistory = { getSevenDayAverage: () => 2_000 };
+  runtime.settings.settingsMap.invWorth.isTrue = true;
+  try {
+    for (let mask = 0; mask < 8; mask += 1) {
+      for (const [index, [, setting]] of cards.entries()) {
+        runtime.settings.settingsMap[setting].isTrue = Boolean(
+          mask & (1 << index),
+        );
+      }
+      await runtime.api.calculateNetworth();
+      const summary = document.querySelector("#script_inventory_summary");
+      assert.equal(summary.dataset.empty, String(mask === 0));
+      for (const [index, [kind]] of cards.entries()) {
+        assert.equal(
+          summary.querySelector(`.mwi-summary-card--${kind}`).hidden,
+          !(mask & (1 << index)),
+        );
+      }
+      if (mask & 4) {
+        assert.match(
+          summary.querySelector(".mwi-summary-seven-average").textContent,
+          /2K/,
+        );
+      }
+    }
+  } finally {
+    runtime.api.assetHistory = originalHistory;
+    for (const [index, [, setting]] of cards.entries()) {
+      runtime.settings.settingsMap[setting].isTrue = previous[index];
+    }
+    runtime.settings.settingsMap.invWorth.isTrue = previousShowWorth;
+    document.querySelector("#script_inventory_summary")?.remove();
+    document.querySelector("#mwitools-inventory-summary-style")?.remove();
+  }
+});
+
 test("inventory sorting uses derived values when an item has no order-book price", () => {
   const originalGetAssetValue = runtime.api.getAssetValue;
   const originalGetFairValue = runtime.api.getFairValue;

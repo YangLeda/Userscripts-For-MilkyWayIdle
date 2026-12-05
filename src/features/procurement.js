@@ -24,10 +24,6 @@ let marketSessionDone = new Map();
 let marketSessionActive = false;
 let marketSessionRequiresModal = false;
 let marketSessionStartedAt = 0;
-let autoInventoryRefreshHost = null;
-let autoInventoryRefreshDone = false;
-let autoInventoryRefreshInProgress = false;
-let autoInventoryRefreshRetry = null;
 let marketSessionModalSeen = false;
 let marketSessionHost = null;
 let marketSessionRestoreNavTarget = "";
@@ -255,6 +251,9 @@ function rememberBodyScroll(body, tab = body?.dataset.tab) {
 function renderShell() {
   if (!shadow) return;
   const settings = procurement.getSettings();
+  shadow
+    .querySelector(".pin")
+    ?.setAttribute("aria-pressed", String(Boolean(settings.pinDrawerEnabled)));
   const items = procurement.getCartItems();
   const activeCount = items.filter((item) => item.quantity > 0).length;
   const handle = shadow.querySelector(".handle");
@@ -614,8 +613,35 @@ function installHoldRepeat(button, callback) {
   button.addEventListener("pointercancel", stopForPointer);
 }
 
+export function sortProductionPlans(plans) {
+  const groups = new Map();
+  for (const [index, plan] of plans.entries()) {
+    const output =
+      plan.outputItemHrid ??
+      runtime.api.getExpectedOutputs?.(
+        runtime.state.initData_actionDetailMap?.[plan.actionHrid],
+      )?.[0]?.itemHrid;
+    const isTeaOrCoffee = /_(?:tea|coffee)$/.test(output ?? "");
+    const family = isTeaOrCoffee
+      ? (runtime.api.trainPlanning?.trainChainRoot(output) ?? output)
+      : `other:${index}`;
+    if (!groups.has(family)) groups.set(family, []);
+    groups.get(family).push({
+      plan,
+      depth: isTeaOrCoffee
+        ? (runtime.api.trainPlanning?.trainChainDepth(output) ?? 0)
+        : 0,
+    });
+  }
+  return [...groups.values()].flatMap((group) =>
+    group
+      .sort((left, right) => left.depth - right.depth)
+      .map(({ plan }) => plan),
+  );
+}
+
 function renderPlans(body) {
-  const plans = procurement.getPlans();
+  const plans = sortProductionPlans(procurement.getPlans());
   body.replaceChildren();
   const footer = prepareFooter("plans");
   if (!plans.length) {
@@ -1005,7 +1031,7 @@ function createShell(scope) {
     <button class="handle" aria-label="${t("购物车（可拖动）", "Shopping cart (drag to move)")}" aria-expanded="false">${CART_ICON}<span class="handle-badge"></span></button>
     <aside class="drawer" data-open="false" aria-label="${t("购物车", "Shopping cart")}">
       <div class="resize"></div>
-      <header class="header"><div class="title">${t("购物车", "Shopping Cart")}</div><span class="head-count"></span><button class="close" aria-label="${t("收起", "Collapse")}">»</button></header>
+      <header class="header"><div class="title">${t("购物车", "Shopping Cart")}</div><span class="head-count"></span><button class="pin" aria-label="${t("固定展开购物车", "Keep shopping cart open")}" aria-pressed="false">📌</button><button class="close" aria-label="${t("收起", "Collapse")}">»</button></header>
       <nav class="tabs"><button class="tab" data-tab="cart">${t("清单", "Cart")}</button><button class="tab" data-tab="plans">${t("项目", "Projects")}</button><button class="tab" data-tab="settings">${t("设置", "Settings")}</button></nav>
       <main class="body"></main>
       <footer class="panel-footer"></footer>
@@ -1014,6 +1040,20 @@ function createShell(scope) {
   document.body.appendChild(shell);
   const handle = shadow.querySelector(".handle");
   const drawer = shadow.querySelector(".drawer");
+  drawerOpen = Boolean(procurement.getSettings().pinDrawerEnabled);
+  shadow.querySelector(".pin").addEventListener("click", () => {
+    const pinned = !procurement.getSettings().pinDrawerEnabled;
+    if (pinned) drawerOpen = true;
+    procurement.setSetting("pinDrawerEnabled", pinned);
+  });
+  const closeDrawer = () => {
+    stopActiveHoldRepeat();
+    drawerOpen = false;
+    if (procurement.getSettings().pinDrawerEnabled) {
+      procurement.setSetting("pinDrawerEnabled", false);
+    }
+    renderShell();
+  };
   let dragStart = null;
   handle.addEventListener("pointerdown", (event) => {
     dragStart = { y: event.clientY, top: handle.getBoundingClientRect().top };
@@ -1030,16 +1070,14 @@ function createShell(scope) {
     dragStart = null;
     procurement.setSetting("handleY", parseFloat(handle.style.top));
     if (!moved) {
-      drawerOpen = !drawerOpen;
-      if (!drawerOpen) stopActiveHoldRepeat();
-      renderShell();
+      if (drawerOpen) closeDrawer();
+      else {
+        drawerOpen = true;
+        renderShell();
+      }
     }
   });
-  shadow.querySelector(".close").addEventListener("click", () => {
-    stopActiveHoldRepeat();
-    drawerOpen = false;
-    renderShell();
-  });
+  shadow.querySelector(".close").addEventListener("click", closeDrawer);
   for (const tab of shadow.querySelectorAll(".tab")) {
     tab.addEventListener("click", () => {
       stopActiveHoldRepeat();
@@ -1071,13 +1109,16 @@ function createShell(scope) {
   scope.event(window, "resize", renderShell);
   scope.event(document, "keydown", (event) => {
     if (event.key === "Escape" && drawerOpen) {
-      stopActiveHoldRepeat();
-      drawerOpen = false;
-      renderShell();
+      closeDrawer();
     }
   });
   scope.event(document, "pointerdown", (event) => {
-    if (!drawerOpen || event.composedPath().includes(shell)) return;
+    if (
+      !drawerOpen ||
+      procurement.getSettings().pinDrawerEnabled ||
+      event.composedPath().includes(shell)
+    )
+      return;
     stopActiveHoldRepeat();
     drawerOpen = false;
     renderShell();
@@ -1475,16 +1516,6 @@ function resolveInventoryRefreshHost(panel) {
   return activeModal ? { host: activeModal, sourcePanel: modalPanel } : null;
 }
 
-function resetAutoInventoryRefresh() {
-  autoInventoryRefreshHost = null;
-  autoInventoryRefreshDone = false;
-  autoInventoryRefreshInProgress = false;
-  if (autoInventoryRefreshRetry !== null) {
-    clearTimeout(autoInventoryRefreshRetry);
-    autoInventoryRefreshRetry = null;
-  }
-}
-
 function refreshInventorySnapshot(sourcePanel, { silent = false } = {}) {
   const liveItems = resolveLiveCharacterItems(sourcePanel);
   if (liveItems === null) {
@@ -1516,37 +1547,10 @@ function refreshInventorySnapshot(sourcePanel, { silent = false } = {}) {
   return result;
 }
 
-function maybeAutoRefreshInventory(host, sourcePanel) {
-  if (autoInventoryRefreshHost !== host) {
-    resetAutoInventoryRefresh();
-    autoInventoryRefreshHost = host;
-  }
-  if (
-    autoInventoryRefreshDone ||
-    autoInventoryRefreshInProgress ||
-    autoInventoryRefreshRetry !== null
-  )
-    return;
-  autoInventoryRefreshInProgress = true;
-  autoInventoryRefreshDone =
-    refreshInventorySnapshot(sourcePanel, { silent: true }) !== null;
-  autoInventoryRefreshInProgress = false;
-  if (autoInventoryRefreshDone) return;
-  autoInventoryRefreshRetry = setTimeout(() => {
-    autoInventoryRefreshRetry = null;
-    if (autoInventoryRefreshHost !== host || !host.isConnected) return;
-    autoInventoryRefreshInProgress = true;
-    autoInventoryRefreshDone =
-      refreshInventorySnapshot(sourcePanel, { silent: true }) !== null;
-    autoInventoryRefreshInProgress = false;
-  }, 180);
-}
-
 function ensureInventoryRefreshButton(panel) {
   const resolved = resolveInventoryRefreshHost(panel);
   if (!resolved) {
     removeInventoryRefreshButtons();
-    resetAutoInventoryRefresh();
     return null;
   }
   const { host, sourcePanel } = resolved;
@@ -1564,7 +1568,6 @@ function ensureInventoryRefreshButton(panel) {
   );
   let button = host.querySelector(`#${PRODUCTION_REFRESH_ID}`);
   if (button) {
-    maybeAutoRefreshInventory(host, sourcePanel);
     return button;
   }
   button = document.createElement("button");
@@ -1588,7 +1591,6 @@ function ensureInventoryRefreshButton(panel) {
     if (button.isConnected) button.disabled = false;
   });
   host.append(button);
-  maybeAutoRefreshInventory(host, sourcePanel);
   return button;
 }
 
@@ -1619,7 +1621,6 @@ function renderProductionProcurement() {
   const context = resolveActionPanel();
   if (!context) {
     removeInventoryRefreshButtons();
-    resetAutoInventoryRefresh();
     const houseModal = findActiveHouseModal();
     if (!houseModal) {
       clearProductionUi();
@@ -1783,13 +1784,26 @@ function renderProductionProcurement() {
     summaryState.innerHTML = missing.length
       ? `${t("缺少", "Missing")} <strong>${missing.length}</strong> ${materialNoun(missing.length)} · ${t("建议准备已包含安全余量", "Suggested amounts include a safety margin")}`
       : t("材料充足", "Materials ready");
+    const canCreateProject =
+      !isEnhancing &&
+      settings.createPlansByDefault &&
+      scopedMaterials.some(
+        (material) => material.purchasable && material.suggested > 0,
+      ) &&
+      !procurement.hasMatchingPlan(
+        context.actionHrid,
+        context.count,
+        scopedMaterials,
+      );
     root.hidden = Boolean(
       !missing.length && runtime.settings.get("hideReadyProductionShortage"),
     );
-    add.disabled = addable.length === 0;
+    add.disabled = !canCreateProject && addable.length === 0;
     add.textContent = addable.length
       ? t("加入购物清单", "Add to shopping list")
-      : t("已在清单中", "Already listed");
+      : canCreateProject
+        ? t("建立制作项目", "Create production project")
+        : t("已在清单中", "Already listed");
   };
   chainModeInput?.addEventListener("change", updateSummary);
   add.addEventListener("click", () => {
@@ -1814,7 +1828,9 @@ function renderProductionProcurement() {
             `已加入 ${result.added} 种材料`,
             `Added ${result.added} ${materialNoun(result.added)}`,
           )
-        : t("没有新的缺料", "No new shortages"),
+        : project && !project.reused
+          ? t("已建立制作项目", "Production project created")
+          : t("没有新的缺料", "No new shortages"),
     );
   });
   summary.append(add);
@@ -2228,7 +2244,11 @@ function scheduleMarketUiUpdates(revision) {
   }
 }
 
-function openMarketplace(itemHrid, enhancementLevel = 0) {
+function openMarketplace(
+  itemHrid,
+  enhancementLevel = 0,
+  { preferCurrentPage = false } = {},
+) {
   if (marketFeaturesSuppressed()) return false;
   const resolved = resolveMarketplaceHandler();
   if (!resolved) {
@@ -2251,6 +2271,19 @@ function openMarketplace(itemHrid, enhancementLevel = 0) {
   ];
   const revision = ++marketNavigationRevision;
   let lastError = null;
+  if (preferCurrentPage && resolved.host.state?.navTarget === "marketplace") {
+    // Inventory navigation should use the market page already being viewed.
+    // The cart continues to use its separate floating-market session.
+    clearMarketUi({ closeModal: false });
+    try {
+      resolved.fn.call(resolved.host, target, level);
+      return true;
+    } catch (error) {
+      console.warn("[MWITools] Current market-page navigation failed", error);
+      showToast(t("市场跳转失败", "Marketplace navigation failed"));
+      return false;
+    }
+  }
   if (resolved.floating) {
     try {
       const newSession =
@@ -2306,7 +2339,10 @@ function openMarketplace(itemHrid, enhancementLevel = 0) {
       } else {
         showFloatingModal();
       }
-      if (window.matchMedia?.("(max-width:760px)").matches) {
+      if (
+        window.matchMedia?.("(max-width:760px)").matches &&
+        !procurement.getSettings().pinDrawerEnabled
+      ) {
         drawerOpen = false;
         renderShell();
       }
@@ -2323,7 +2359,10 @@ function openMarketplace(itemHrid, enhancementLevel = 0) {
       fulfilledNextKey = "";
       currentMarketTarget = target;
       currentMarketLevel = level;
-      if (window.matchMedia?.("(max-width:760px)").matches) {
+      if (
+        window.matchMedia?.("(max-width:760px)").matches &&
+        !procurement.getSettings().pinDrawerEnabled
+      ) {
         drawerOpen = false;
         renderShell();
       }
@@ -2755,6 +2794,7 @@ function subscribeProcurement(scope) {
   scope.add(procurement.on("inventory:change", rerender));
   scope.add(
     procurement.on("settings:change", ({ id, value }) => {
+      if (id === "pinDrawerEnabled" && value) drawerOpen = true;
       if (id === "badgesEnabled" && !value) clearProductionUi();
       if (id === "locateEnabled" && !value) {
         document
@@ -2805,7 +2845,10 @@ function subscribeProcurement(scope) {
   scope.add(
     procurement.on("all:fulfilled", () => {
       clearMarketUi();
-      if (procurement.getSettings().autoCollapseEnabled) {
+      if (
+        procurement.getSettings().autoCollapseEnabled &&
+        !procurement.getSettings().pinDrawerEnabled
+      ) {
         drawerOpen = false;
         renderShell();
       }
@@ -2937,7 +2980,6 @@ runtime.features.register({
       renderScheduler.cancel();
       stopActiveHoldRepeat();
       removeInventoryRefreshButtons();
-      resetAutoInventoryRefresh();
       clearProductionUi();
       clearMarketUi();
       document.getElementById(STYLE_ID)?.remove();

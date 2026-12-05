@@ -697,14 +697,10 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
         0,
         Math.ceil(requiredAfterSupply - EPSILON),
       );
-      const addableShortage = Math.max(
-        0,
-        Math.ceil(
-          requiredAfterSupply +
-            procurement.getLockedDetails(entry.itemHrid, 0).total -
-            cart.total -
-            EPSILON,
-        ),
+      const addableShortage = getAddableShortage(
+        entry.itemHrid,
+        requiredAfterSupply,
+        cart.planning,
       );
       const detail = runtime.state.initData_itemDetailMap?.[entry.itemHrid];
       return {
@@ -822,15 +818,25 @@ function setPolicy(itemHrid, policy) {
   return true;
 }
 
-function reconcilePlanningCart(result = lastResult) {
+function getAddableShortage(itemHrid, requiredAfterSupply, listed) {
+  return Math.max(
+    0,
+    Math.ceil(
+      requiredAfterSupply -
+        procurement.getPlanningCartCoverage(itemHrid) -
+        listed -
+        EPSILON,
+    ),
+  );
+}
+
+function reconcilePlanningCart(result) {
+  if (!result && lastResult) result = calculateFresh();
   if (!result) return null;
   const allowed = new Map(
     result.materials.map((material) => [
       procurement.itemKey(material.itemHrid, 0),
-      Math.ceil(
-        material.requiredAfterSupply +
-          procurement.getLockedDetails(material.itemHrid, 0).total,
-      ),
+      getAddableShortage(material.itemHrid, material.requiredAfterSupply, 0),
     ]),
   );
   for (const row of procurement.getCartItems()) {
@@ -842,14 +848,8 @@ function reconcilePlanningCart(result = lastResult) {
     const excess = Math.max(
       0,
       summary.planning -
-        Math.max(
-          0,
-          (allowed.get(
-            procurement.itemKey(row.itemHrid, row.enhancementLevel),
-          ) ?? 0) -
-            summary.manual -
-            summary.project,
-        ),
+        (allowed.get(procurement.itemKey(row.itemHrid, row.enhancementLevel)) ??
+          0),
     );
     if (excess > 0) {
       procurement.removeCartAllocation(
@@ -868,14 +868,10 @@ function refreshResultCartState(result) {
   for (const material of result.materials) {
     const cart = procurement.getCartAllocationSummary(material.itemHrid, 0);
     material.cart = cart;
-    material.addableShortage = Math.max(
-      0,
-      Math.ceil(
-        material.requiredAfterSupply +
-          procurement.getLockedDetails(material.itemHrid, 0).total -
-          cart.total -
-          EPSILON,
-      ),
+    material.addableShortage = getAddableShortage(
+      material.itemHrid,
+      material.requiredAfterSupply,
+      cart.planning,
     );
     material.remainingShortage = Math.max(
       0,
@@ -917,14 +913,10 @@ function addShortagesToCart(materials = lastResult?.materials ?? []) {
         const cart = procurement.getCartAllocationSummary(material.itemHrid, 0);
         return {
           ...material,
-          currentShortage: Math.max(
-            0,
-            Math.ceil(
-              material.requiredAfterSupply +
-                procurement.getLockedDetails(material.itemHrid, 0).total -
-                cart.total -
-                EPSILON,
-            ),
+          currentShortage: getAddableShortage(
+            material.itemHrid,
+            material.requiredAfterSupply,
+            cart.planning,
           ),
         };
       })

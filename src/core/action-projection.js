@@ -138,11 +138,16 @@ function getExpectedOutputs(detail) {
   }));
 }
 
+let processingProductSource = null;
+let processingProductIndex = null;
+
 function getProcessingProductMap() {
+  const source = runtime.state.initData_actionDetailMap;
+  if (processingProductIndex && processingProductSource === source) {
+    return processingProductIndex;
+  }
   const result = new Map();
-  for (const [actionHrid, detail] of Object.entries(
-    runtime.state.initData_actionDetailMap ?? {},
-  )) {
+  for (const [actionHrid, detail] of Object.entries(source ?? {})) {
     if (!/(?:fabric|lumber|cheese)$/.test(actionHrid)) continue;
     const input = asArray(detail?.inputItems)[0];
     const output = asArray(detail?.outputItems)[0];
@@ -159,6 +164,8 @@ function getProcessingProductMap() {
       inputCount: 2,
     });
   }
+  processingProductSource = source;
+  processingProductIndex = result;
   return result;
 }
 
@@ -357,6 +364,37 @@ function getEffectiveTeaEffects(actionHrid, options = {}) {
     }
     drinkDetails.push({ itemHrid: drink.itemHrid });
   }
+  const sources = runtime.state.actionTypeBuffSources ?? {};
+  const consumableMap = sources.consumableActionTypeBuffsMap;
+  const consumables =
+    consumableMap == null ? null : asArray(consumableMap[detail.type]);
+  const pouchLevel = Number(options.guzzlingPouchLevel);
+  const hasPouchOverride = Number.isFinite(pouchLevel) && pouchLevel >= 0;
+  const otherBuffs = Object.entries(sources)
+    .filter(([source]) => source !== "consumableActionTypeBuffsMap")
+    .flatMap(([, map]) => asArray(map?.[detail.type]));
+  const effectiveBuff = (types, teaBase) => {
+    const sum = (buffs) =>
+      buffs.reduce(
+        (total, buff) =>
+          types.includes(buff?.typeHrid)
+            ? total +
+              (Number(buff.flatBoost) || 0) +
+              (Number(buff.ratioBoost) || 0)
+            : total,
+        0,
+      );
+    let consumed = consumables
+      ? sum(consumables)
+      : teaBase * concentrationMultiplier;
+    // A planning override replaces only the equipped tea contribution.
+    if (consumables && hasPouchOverride) {
+      consumed =
+        Math.max(0, consumed - teaBase * getDrinkConcentrationMultiplier()) +
+        teaBase * concentrationMultiplier;
+    }
+    return consumed + sum(otherBuffs);
+  };
   return {
     concentrationMultiplier,
     drinks: drinkDetails,
@@ -364,12 +402,15 @@ function getEffectiveTeaEffects(actionHrid, options = {}) {
     extraExp: base.extraExp * concentrationMultiplier,
     lessResource: Math.min(
       1,
-      Math.max(0, base.lessResource * concentrationMultiplier),
+      Math.max(0, effectiveBuff([BUFF_TYPES.artisan], base.lessResource)),
     ),
-    quantity: Math.max(0, base.quantity * concentrationMultiplier),
+    quantity: Math.max(
+      0,
+      effectiveBuff([BUFF_TYPES.gathering, BUFF_TYPES.gourmet], base.quantity),
+    ),
     upgradedProduct: Math.max(
       0,
-      base.upgradedProduct * concentrationMultiplier,
+      effectiveBuff(["/buff_types/processing"], base.upgradedProduct),
     ),
   };
 }

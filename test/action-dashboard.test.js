@@ -356,6 +356,12 @@ test("disabled production summaries cannot be recreated by direct or quick-count
   runtime.settings.settingsMap.productionSummary.isTrue = false;
   runtime.api.renderProductionPanel();
   assert.equal(document.querySelector("#mwi-production-summary"), null);
+  const elapsed = document.querySelector(".mwi-production-duration-inline");
+  assert.ok(elapsed, "entered-count estimate should not depend on the summary");
+  const firstText = elapsed.textContent;
+  input.value = "20";
+  runtime.api.renderProductionPanel();
+  assert.notEqual(elapsed.textContent, firstText);
   assert.equal(document.querySelector(".mwi-max-action-button"), null);
 
   runtime.api.renderProductionQuickInputs();
