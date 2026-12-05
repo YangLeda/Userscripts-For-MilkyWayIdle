@@ -230,10 +230,21 @@ runtime.settings.onPreferenceChange?.("hoverFontScale", applyVisualSettings);
 function readSettings() {
   let loadedV2 = false;
   let storedPreferences = null;
+  let storageReadFailed = false;
+  const readStartupValue = (key) => {
+    try {
+      return sharedStorage.getItem(key);
+    } catch {
+      try {
+        return sharedStorage.getItem(key, { fresh: true });
+      } catch (error) {
+        storageReadFailed = true;
+        throw error;
+      }
+    }
+  };
   try {
-    const storedV2 = JSON.parse(
-      sharedStorage.getItem(SETTINGS_V2_KEY) || "null",
-    );
+    const storedV2 = JSON.parse(readStartupValue(SETTINGS_V2_KEY) || "null");
     if (storedV2?.version === 2 && storedV2.values) {
       for (const [id, value] of Object.entries(storedV2.values)) {
         applyStoredSetting(id, value);
@@ -253,7 +264,7 @@ function readSettings() {
   if (!loadedV2) {
     try {
       const legacy = JSON.parse(
-        sharedStorage.getItem("script_settingsMap") || "null",
+        readStartupValue("script_settingsMap") || "null",
       );
       for (const option of Object.values(legacy ?? {})) {
         if (!option?.id) continue;
@@ -287,13 +298,25 @@ function readSettings() {
 
   // Reset the briefly repurposed back-equipment option once. Valuing plain
   // back gear by a protection mirror is opt-in, so later choices stick.
-  const correctBackMirror = !sharedStorage.getItem(
-    BACK_MIRROR_DEFAULT_CORRECTION_KEY,
-  );
+  let correctBackMirror = false;
+  if (!storageReadFailed) {
+    try {
+      correctBackMirror = !readStartupValue(BACK_MIRROR_DEFAULT_CORRECTION_KEY);
+    } catch (error) {
+      console.warn(
+        runtime.config.isZH
+          ? "[MWITools] 启动时未能读取设置迁移状态。"
+          : "[MWITools] Could not read the settings migration state on startup.",
+        error,
+      );
+    }
+  }
   if (correctBackMirror) {
     runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = false;
   }
   applyVisualSettings();
+  // Keep fallback values in memory until the saved settings can be read.
+  if (storageReadFailed) return;
   try {
     persistSettings();
     if (correctBackMirror) {

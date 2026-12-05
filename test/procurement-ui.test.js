@@ -1129,6 +1129,48 @@ test("house materials use DOM requirements and add only net shortages", async ()
   modal.remove();
 });
 
+test("repeated house dialog DOM updates share the outstanding procurement retries", async (t) => {
+  await runtime.features.handleCharacterData({ characterID: "ui-character" });
+  await runtime.features.restart("procurementAssistant");
+  const modal = document.createElement("div");
+  modal.className = "HousePanel_modalContent__fixture";
+  const retries = [];
+  const realSetTimeout = globalThis.setTimeout;
+  // Measure the cart's own recovery timers, independently of the production
+  // dashboard's separate recovery schedule.
+  t.mock.method(runtime.api, "scheduleProductionUiRecovery", () => {});
+  t.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    if (![80, 220, 450].includes(delay)) {
+      return realSetTimeout(callback, delay, ...args);
+    }
+    retries.push({ delay, callback });
+    return {};
+  });
+  document.body.append(modal);
+  try {
+    for (let i = 0; i < 24; i++) {
+      modal.replaceChildren(document.createElement("span"));
+      // Model separate observer deliveries before any retry timer fires.
+      await Promise.resolve();
+    }
+    assert.deepEqual(
+      retries.map(({ delay }) => delay),
+      [80, 220, 450],
+    );
+
+    retries.shift().callback();
+    modal.replaceChildren(document.createElement("span"));
+    await Promise.resolve();
+    assert.deepEqual(
+      retries.map(({ delay }) => delay),
+      [220, 450, 80],
+    );
+  } finally {
+    modal.remove();
+    for (const { callback } of retries) callback();
+  }
+});
+
 test("a manually opened marketplace does not show the shopping navigation bar", () => {
   runtime.api.procurement.addToCart({
     itemHrid: "/items/nail",

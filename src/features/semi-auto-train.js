@@ -558,20 +558,16 @@ function setInput(input, value) {
   return true;
 }
 
-function clearTrainListeners() {
+function clearTrainStepListeners() {
   if (!activeTrain) return;
   clearTrainShopHighlight();
-  if (activeTrain.queueButton && activeTrain.queueListener) {
-    activeTrain.queueButton.removeEventListener(
-      "click",
-      activeTrain.queueListener,
-      true,
-    );
-  }
-  activeTrain.queueButton = null;
-  activeTrain.queueListener = null;
   activeTrain.inventoryUnsubscribe?.();
   activeTrain.inventoryUnsubscribe = null;
+}
+
+function clearTrainListeners() {
+  clearTrainStepListeners();
+  document.removeEventListener("click", watchQueueSubmission, true);
 }
 
 function resetTrainTimeout() {
@@ -600,15 +596,22 @@ function queueSubmissionHost(panel) {
   );
 }
 
-function isNativeQueueSubmission(event, host) {
+function watchQueueSubmission(event) {
   const button = event.target?.closest?.("button");
-  return Boolean(
-    button &&
-    host.contains(button) &&
-    !button.closest(`.${CONTROL_CLASS}`) &&
-    !button.disabled &&
-    button.getAttribute("aria-disabled") !== "true",
-  );
+  if (
+    !button ||
+    button.closest(`.${CONTROL_CLASS}`) ||
+    button.disabled ||
+    button.getAttribute("aria-disabled") === "true"
+  ) {
+    return;
+  }
+  const panel = button.closest(PANEL_SELECTOR);
+  if (!panel || !queueSubmissionHost(panel)?.contains(button)) return;
+  const input = panel.querySelector(INPUT_SELECTOR);
+  if (!visible(input)) return;
+  const actionHrid = runtime.api.resolveProductionAction?.(panel);
+  if (actionHrid) notifyCurrentTrainStepQueued({ panel, input, actionHrid });
 }
 
 function activeStepCount(context) {
@@ -729,7 +732,7 @@ export function setTrainAutoCart(enabled, context = panelContext()) {
 function advanceTrain() {
   if (!activeTrain) return;
   clearQueueConfirmation();
-  clearTrainListeners();
+  clearTrainStepListeners();
   if (activeTrain.index >= activeTrain.steps.length - 1) {
     finishTrain();
     return;
@@ -844,17 +847,6 @@ function wirePanel(context) {
       );
     }
   }
-  const submissionHost = queueSubmissionHost(context.panel);
-  if (submissionHost && submissionHost !== activeTrain.queueButton) {
-    clearTrainListeners();
-    activeTrain.queueButton = submissionHost;
-    activeTrain.queueListener = (event) => {
-      if (isNativeQueueSubmission(event, submissionHost)) {
-        notifyCurrentTrainStepQueued(context);
-      }
-    };
-    submissionHost.addEventListener("click", activeTrain.queueListener, true);
-  }
   maybeAutoAddCurrentStep(context);
   resetTrainTimeout();
 }
@@ -959,8 +951,6 @@ export function startTrain(plan, options = {}) {
     index: 0,
     cartStepIndexes: new Set(),
     allOutputHrids: new Set(allSteps.map((step) => step.outputHrid)),
-    queueButton: null,
-    queueListener: null,
     inventoryUnsubscribe: null,
     timeout: null,
     readyActionHrid: "",
@@ -970,6 +960,8 @@ export function startTrain(plan, options = {}) {
     navigateAction: options.navigateAction,
     navigateShop: options.navigateShop,
   };
+  // The native loadout selector can replace the action panel before a rescan.
+  document.addEventListener("click", watchQueueSubmission, true);
   renderActiveIndicator();
   goToCurrentStep();
   return true;

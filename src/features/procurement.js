@@ -2888,6 +2888,7 @@ runtime.features.register({
       updateMarketUi();
     });
     const scheduleRender = () => renderScheduler.schedule();
+    const pendingRetryDelays = new Set();
     const MutationObserverRef =
       globalThis.MutationObserver ?? document.defaultView?.MutationObserver;
     const observer = new MutationObserverRef((records) => {
@@ -2941,9 +2942,15 @@ runtime.features.register({
       if (relevant) {
         runtime.api.scheduleProductionUiRecovery?.();
         scheduleRender();
-        scope.timeout(scheduleRender, 80);
-        scope.timeout(scheduleRender, 220);
-        scope.timeout(scheduleRender, 450);
+        // A pending retry will render the latest DOM even if it changed again.
+        for (const delay of [80, 220, 450]) {
+          if (pendingRetryDelays.has(delay)) continue;
+          pendingRetryDelays.add(delay);
+          scope.timeout(() => {
+            pendingRetryDelays.delete(delay);
+            scheduleRender();
+          }, delay);
+        }
       }
     });
     scope.observer(observer, document.body, {

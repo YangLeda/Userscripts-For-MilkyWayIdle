@@ -623,6 +623,76 @@ test("English and localized native queue buttons wait for the server to accept t
   document.body.replaceChildren();
 });
 
+test("a loadout redraw cannot detach queue confirmation from the train", async () => {
+  const originalResolver = runtime.api.resolveProductionAction;
+  const originalQueue = runtime.state.currentActionsHridList;
+  const actionHrid = "/actions/crafting/board";
+  const nextActionHrid = "/actions/crafting/final";
+  runtime.api.resolveProductionAction = () => actionHrid;
+  runtime.state.currentActionsHridList = [];
+  document.body.innerHTML = `
+      <div class="SkillActionDetail_regularComponent__test">
+        <div class="SkillActionDetail_maxActionCountInput__test"><input value="1"></div>
+        <div class="SkillActionDetail_buttonsContainer__test">
+          <button type="button">Add to Queue</button>
+        </div>
+      </div>`;
+  const navigated = [];
+  try {
+    assert.equal(
+      train.startTrain(
+        {
+          steps: [
+            { kind: "craft", actionHrid, outputHrid: "/items/board", count: 1 },
+            {
+              kind: "upgrade",
+              actionHrid: nextActionHrid,
+              outputHrid: "/items/final",
+              count: 1,
+            },
+          ],
+        },
+        {
+          navigateAction(hrid) {
+            navigated.push(hrid);
+            return true;
+          },
+        },
+      ),
+      true,
+    );
+    await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+    const originalPanel = document.querySelector(
+      ".SkillActionDetail_regularComponent__test",
+    );
+    const replacementPanel = originalPanel.cloneNode(true);
+    originalPanel.replaceWith(replacementPanel);
+    const button = replacementPanel.querySelector(
+      ".SkillActionDetail_buttonsContainer__test > button",
+    );
+    button.addEventListener("click", () =>
+      serverUpdatedQueue({
+        id: "accepted-after-loadout-redraw",
+        actionHrid,
+        maxCount: 1,
+      }),
+    );
+    button.click();
+    assert.equal(
+      runtime.state.currentActionsHridList[0]?.id,
+      "accepted-after-loadout-redraw",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(train.getTrainState().index, 1);
+    assert.deepEqual(navigated, [actionHrid, nextActionHrid]);
+  } finally {
+    train.cancelTrain();
+    runtime.api.resolveProductionAction = originalResolver;
+    runtime.state.currentActionsHridList = originalQueue;
+    document.body.replaceChildren();
+  }
+});
+
 test("shop stops advance only after the expected inventory arrives", async () => {
   const navigated = [];
   const plan = planning.createTrainPlan("/items/final", {

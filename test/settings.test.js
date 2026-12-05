@@ -384,6 +384,42 @@ test("startup continues with loaded settings if normalization cannot be saved", 
   }
 });
 
+test("startup preserves unreadable settings and reloads them once storage recovers", (t) => {
+  const key = "MWITools_settings_v2";
+  const previous = localStorage.getItem(key);
+  const encoded = JSON.stringify({
+    version: 2,
+    values: { useOrangeAsMainColor: false },
+    preferences: { uiFontScale: "largest" },
+  });
+  localStorage.setItem(key, encoded);
+  const getItem = sharedStorage.getItem;
+  let failuresRemaining = Infinity;
+  const get = t.mock.method(sharedStorage, "getItem", (name, options) => {
+    if (name === key && failuresRemaining > 0) {
+      failuresRemaining -= 1;
+      throw new Error("storage temporarily unreadable");
+    }
+    return getItem.call(sharedStorage, name, options);
+  });
+  t.mock.method(console, "warn", () => {});
+
+  try {
+    assert.doesNotThrow(() => runtime.api.readSettings());
+    assert.equal(localStorage.getItem(key), encoded);
+
+    failuresRemaining = 1;
+    runtime.api.readSettings();
+    assert.equal(runtime.settings.get("useOrangeAsMainColor"), false);
+    assert.equal(runtime.settings.getPreference("uiFontScale"), "largest");
+  } finally {
+    get.mock.restore();
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+    runtime.api.readSettings();
+  }
+});
+
 test("the settings catalog exposes every persisted setting and enum preference", () => {
   const catalog = Object.values(runtime.settings.catalog);
   assert.deepEqual(

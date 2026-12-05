@@ -25959,51 +25959,58 @@ ${locks}`
 								(renderShell(), renderProductionProcurement(), updateMarketUi());
 							}),
 							scheduleRender = () => renderScheduler.schedule(),
+							pendingRetryDelays = /* @__PURE__ */ new Set(),
 							MutationObserverRef = globalThis.MutationObserver ?? document.defaultView?.MutationObserver,
 							observer = new MutationObserverRef((records) => {
-								records.some((record) => {
-									let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement,
-										changed = [...record.addedNodes, ...record.removedNodes].filter((node) => node?.nodeType === 1);
-									return [...record.removedNodes].some(
-										(node) =>
-											node?.nodeType === 1 &&
-											(node.matches?.(
-												`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`,
-											) ||
-												node.querySelector?.(
-													`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`,
-												)),
-									) ||
-										changed.some(
+								if (
+									records.some((record) => {
+										let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement,
+											changed = [...record.addedNodes, ...record.removedNodes].filter((node) => node?.nodeType === 1);
+										return [...record.removedNodes].some(
 											(node) =>
-												node.matches?.(
-													'.mwi-production-extensions,div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]',
+												node?.nodeType === 1 &&
+												(node.matches?.(
+													`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`,
 												) ||
-												node.querySelector?.(
-													'.mwi-production-extensions,div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]',
-												),
-										)
-										? !0
-										: target?.closest?.(OWNED_PROCUREMENT_SELECTOR) ||
-											  (changed.length &&
-													changed.every(
-														(node) =>
-															node.matches?.(OWNED_PROCUREMENT_SELECTOR) || node.closest?.(OWNED_PROCUREMENT_SELECTOR),
-													))
-											? !1
-											: target?.closest?.(PROCUREMENT_SURFACE_SELECTOR)
-												? !0
-												: changed.some(
-														(node) =>
-															node.matches?.(PROCUREMENT_SURFACE_SELECTOR) ||
-															node.querySelector?.(PROCUREMENT_SURFACE_SELECTOR),
-													);
-								}) &&
-									(runtime.api.scheduleProductionUiRecovery?.(),
-									scheduleRender(),
-									scope.timeout(scheduleRender, 80),
-									scope.timeout(scheduleRender, 220),
-									scope.timeout(scheduleRender, 450));
+													node.querySelector?.(
+														`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`,
+													)),
+										) ||
+											changed.some(
+												(node) =>
+													node.matches?.(
+														'.mwi-production-extensions,div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]',
+													) ||
+													node.querySelector?.(
+														'.mwi-production-extensions,div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]',
+													),
+											)
+											? !0
+											: target?.closest?.(OWNED_PROCUREMENT_SELECTOR) ||
+												  (changed.length &&
+														changed.every(
+															(node) =>
+																node.matches?.(OWNED_PROCUREMENT_SELECTOR) ||
+																node.closest?.(OWNED_PROCUREMENT_SELECTOR),
+														))
+												? !1
+												: target?.closest?.(PROCUREMENT_SURFACE_SELECTOR)
+													? !0
+													: changed.some(
+															(node) =>
+																node.matches?.(PROCUREMENT_SURFACE_SELECTOR) ||
+																node.querySelector?.(PROCUREMENT_SURFACE_SELECTOR),
+														);
+									})
+								) {
+									(runtime.api.scheduleProductionUiRecovery?.(), scheduleRender());
+									for (let delay of [80, 220, 450])
+										pendingRetryDelays.has(delay) ||
+											(pendingRetryDelays.add(delay),
+											scope.timeout(() => {
+												(pendingRetryDelays.delete(delay), scheduleRender());
+											}, delay));
+								}
 							});
 						scope.observer(observer, document.body, {
 							childList: !0,
@@ -26455,16 +26462,12 @@ ${locks}`
 			!0
 		);
 	}
-	function clearTrainListeners() {
+	function clearTrainStepListeners() {
 		activeTrain &&
-			(clearTrainShopHighlight(),
-			activeTrain.queueButton &&
-				activeTrain.queueListener &&
-				activeTrain.queueButton.removeEventListener("click", activeTrain.queueListener, !0),
-			(activeTrain.queueButton = null),
-			(activeTrain.queueListener = null),
-			activeTrain.inventoryUnsubscribe?.(),
-			(activeTrain.inventoryUnsubscribe = null));
+			(clearTrainShopHighlight(), activeTrain.inventoryUnsubscribe?.(), (activeTrain.inventoryUnsubscribe = null));
+	}
+	function clearTrainListeners() {
+		(clearTrainStepListeners(), document.removeEventListener("click", watchQueueSubmission, !0));
 	}
 	function resetTrainTimeout() {
 		if (activeTrain) {
@@ -26489,15 +26492,21 @@ ${locks}`
 			)
 		);
 	}
-	function isNativeQueueSubmission(event, host) {
+	function watchQueueSubmission(event) {
 		let button = event.target?.closest?.("button");
-		return !!(
-			button &&
-			host.contains(button) &&
-			!button.closest(`.${CONTROL_CLASS}`) &&
-			!button.disabled &&
-			button.getAttribute("aria-disabled") !== "true"
-		);
+		if (
+			!button ||
+			button.closest(`.${CONTROL_CLASS}`) ||
+			button.disabled ||
+			button.getAttribute("aria-disabled") === "true"
+		)
+			return;
+		let panel = button.closest(PANEL_SELECTOR);
+		if (!panel || !queueSubmissionHost(panel)?.contains(button)) return;
+		let input = panel.querySelector(INPUT_SELECTOR);
+		if (!visible(input)) return;
+		let actionHrid = runtime.api.resolveProductionAction?.(panel);
+		actionHrid && notifyCurrentTrainStepQueued({ panel, input, actionHrid });
 	}
 	function activeStepCount(context) {
 		let step = activeTrain?.steps?.[activeTrain.index];
@@ -26580,7 +26589,7 @@ ${locks}`
 	}
 	function advanceTrain() {
 		if (activeTrain) {
-			if ((clearQueueConfirmation(), clearTrainListeners(), activeTrain.index >= activeTrain.steps.length - 1)) {
+			if ((clearQueueConfirmation(), clearTrainStepListeners(), activeTrain.index >= activeTrain.steps.length - 1)) {
 				finishTrain();
 				return;
 			}
@@ -26641,29 +26650,21 @@ ${locks}`
 	function wirePanel(context) {
 		if (!activeTrain) return;
 		let step = activeTrain.steps[activeTrain.index];
-		if (step.kind === "shop" || context.actionHrid !== step.actionHrid) return;
-		activeTrain.readyActionHrid !== step.actionHrid &&
-			((activeTrain.readyActionHrid = step.actionHrid),
-			Number.isFinite(step.count) &&
-				step.count > 0 &&
-				setTimeout(() => {
-					if (activeTrain?.steps?.[activeTrain.index] !== step) return;
-					let latest = panelContext();
-					latest?.actionHrid === step.actionHrid && setInput(latest.input, step.count);
-				}, 100),
-			activeTrain.index === activeTrain.steps.length - 1 &&
-				!activeTrain.arrivalShown &&
-				((activeTrain.arrivalShown = !0),
-				showToast2(t10("火车已到终点，请手动加入队列", "Final stop reached; add it to the queue manually"))));
-		let submissionHost = queueSubmissionHost(context.panel);
-		(submissionHost &&
-			submissionHost !== activeTrain.queueButton &&
-			(clearTrainListeners(),
-			(activeTrain.queueButton = submissionHost),
-			(activeTrain.queueListener = (event) => {
-				isNativeQueueSubmission(event, submissionHost) && notifyCurrentTrainStepQueued(context);
-			}),
-			submissionHost.addEventListener("click", activeTrain.queueListener, !0)),
+		step.kind === "shop" ||
+			context.actionHrid !== step.actionHrid ||
+			(activeTrain.readyActionHrid !== step.actionHrid &&
+				((activeTrain.readyActionHrid = step.actionHrid),
+				Number.isFinite(step.count) &&
+					step.count > 0 &&
+					setTimeout(() => {
+						if (activeTrain?.steps?.[activeTrain.index] !== step) return;
+						let latest = panelContext();
+						latest?.actionHrid === step.actionHrid && setInput(latest.input, step.count);
+					}, 100),
+				activeTrain.index === activeTrain.steps.length - 1 &&
+					!activeTrain.arrivalShown &&
+					((activeTrain.arrivalShown = !0),
+					showToast2(t10("火车已到终点，请手动加入队列", "Final stop reached; add it to the queue manually")))),
 			maybeAutoAddCurrentStep(context),
 			resetTrainTimeout());
 	}
@@ -26736,8 +26737,6 @@ ${locks}`
 					index: 0,
 					cartStepIndexes: /* @__PURE__ */ new Set(),
 					allOutputHrids: new Set(allSteps.map((step) => step.outputHrid)),
-					queueButton: null,
-					queueListener: null,
 					inventoryUnsubscribe: null,
 					timeout: null,
 					readyActionHrid: "",
@@ -26747,6 +26746,7 @@ ${locks}`
 					navigateAction: options.navigateAction,
 					navigateShop: options.navigateShop,
 				}),
+				document.addEventListener("click", watchQueueSubmission, !0),
 				renderActiveIndicator(),
 				goToCurrentStep(),
 				!0)
@@ -30729,11 +30729,11 @@ ${locks}`
 									"后台战斗：消息处理不再依赖后台会变慢的定时器，避免挂机战斗时待处理消息持续堆积；保留消息顺序与完整性。",
 									"内存：人物资料面板未出现或已关闭时，着装评分与导出按钮共用有超时的等待，停止无限递归和长期轮询；较新的资料请求取代旧请求。意见中心复用页头入口，避免页头重建后保留旧页面；不再向控制台输出完整初始化数据。",
 									"任务：收到完整任务列表时移除旧任务标记。仅启用战斗任务地图编号时，普通怪物和首领任务也能显示编号。开启任务火车会同时启用所需的半自动火车和采购功能。",
-									"采购与规划：共用材料的项目独立管理并按顺序预留实际库存，材料购齐后项目仍保留到完成或删除。仓库扫描改为手动刷新。购物车可以固定展开，运行中的火车可返回当前站。收到游戏确认入队后，火车才会换站。房屋目标的删除入口更容易点击。",
+									"采购与规划：共用材料的项目独立管理并按顺序预留实际库存，材料购齐后项目仍保留到完成或删除。仓库扫描改为手动刷新。购物车可以固定展开，运行中的火车可返回当前站。切换配装重建生产面板后，火车仍会等游戏确认入队再换站。房屋目标的删除入口更容易点击，房屋需求面板频繁重绘时会合并重复的延迟刷新。",
 									"生产与队列：生产摘要使用游戏提供的采集和加工加成。预估耗时读取游戏的持续时间，支持葡语小数逗号。点金预计耗时按材料等级计算效率。关闭摘要后，输入行动次数仍可查看预计耗时。队列耗时另起一行，前序行动无限或耗时未知时，后面的行动仍能显示自身耗时。",
 									"库存与市场：减少物品识别和库存估值刷新开销。饰品和精炼装备的等级徽标使用实际穿戴要求。市场内双击库存装备直接定位对应物品和强化等级。",
 									"资产与盈亏：标准强化基础等级调整为 148，星辰强化器调整为 +18。精炼宝箱只扣开箱钥匙。公会代币仍可计入资产，其变化不计入利润。新增现金变化口径、库存近 7 日日均和三张评分／资产卡的独立开关。登录后资产数据到齐时会自动补上今日浮动。",
-									"设置与导出：支持重置全部或单类设置，保留既有记录和规划。引导完成状态保存并读回后才重新载入。导出至 shykai 战斗模拟器时会带上可用的神龛等级。",
+									"设置与导出：支持重置全部或单类设置，保留既有记录和规划。启动时会重试暂时不可读的设置，引导显示前会重新读取完成状态。引导完成状态保存并读回后才重新载入。导出至 shykai 战斗模拟器时会带上可用的神龛等级。",
 									"意见中心：关闭功能或切换角色后停止后续轮询，晚到的响应不再更新旧面板或其他角色的入口。",
 								]),
 								en: Object.freeze([
@@ -30742,11 +30742,11 @@ ${locks}`
 									"Background combat: Message processing no longer relies on timers that can slow down in background tabs, preventing a growing backlog during idle combat while preserving every message in order.",
 									"Memory: Gear scores and export buttons now share a timed wait when the profile panel is missing or closed, avoiding endless promise recursion and polling. Newer profile requests supersede older ones. The feedback center reuses its header launcher so rebuilt headers can be released, and full initialization payloads are no longer printed to the console.",
 									"Tasks: Full task snapshots remove obsolete task markers. Normal and boss tasks can display zone numbers with only that setting enabled. Turning on task trains also enables the required semi-automatic train and procurement features.",
-									"Shopping and planning: Projects with shared materials remain separate and reserve actual stock in order. Projects stay active after shopping is complete until completed or removed. Warehouse scans run on manual refresh. The cart can stay pinned open, and active trains can return to the current stop. Trains advance once the game confirms the action joined the queue. House goal removal is easier to reach.",
+									"Shopping and planning: Projects with shared materials remain separate and reserve actual stock in order. Projects stay active after shopping is complete until completed or removed. Warehouse scans run on manual refresh. The cart can stay pinned open, and active trains can return to the current stop. Trains wait for the game's queue confirmation even when changing loadouts rebuilds the production panel. House goal removal is easier to reach, and repeated refreshes are combined when a house requirements panel redraws.",
 									"Production and queues: Production summaries include gathering and processing buffs supplied by the game. Estimates read the game's duration and recognize Portuguese decimal commas. Coinify estimates use the material level to calculate efficiency. Count-based estimates stay available with the summary off. Timing has its own queue row, and each action keeps its duration after an infinite or unknown earlier action.",
 									"Inventory and market: Item lookup and inventory valuation refreshes do less work. Accessory and refined equipment badges show their actual equip requirements. Double-clicking a piece of equipment from inventory while in the market selects that item and enhancement level in place.",
 									"Assets and profit: The enhancement baseline uses level 148 and a +18 Celestial Enhancer. Refined chests deduct only the opening key. Guild tokens may still count toward assets, while changes in their value are excluded from profit. Added a cash change view, a seven-day average on the inventory page, and individual switches for the three score and asset cards. Today's change appears once all asset data arrives after login.",
-									"Settings and export: Reset all settings or a single category while keeping records and plans. Setup reloads only after verifying that its completion was saved. Exports to shykai's combat simulator include available shrine levels.",
+									"Settings and export: Reset all settings or a single category while keeping records and plans. Startup retries temporarily unreadable settings, and setup checks completion again before opening. Setup reloads only after verifying that its completion was saved. Exports to shykai's combat simulator include available shrine levels.",
 									"Feedback center: Disabling the feature or switching characters stops further polling; late responses cannot update a destroyed panel or another character’s launcher.",
 								]),
 							}),
@@ -34329,9 +34329,21 @@ ${locks}`
 	}
 	function readSettings() {
 		let loadedV2 = !1,
-			storedPreferences = null;
+			storedPreferences = null,
+			storageReadFailed = !1,
+			readStartupValue = (key) => {
+				try {
+					return sharedStorage.getItem(key);
+				} catch {
+					try {
+						return sharedStorage.getItem(key, { fresh: !0 });
+					} catch (error) {
+						throw ((storageReadFailed = !0), error);
+					}
+				}
+			};
 		try {
-			let storedV2 = JSON.parse(sharedStorage.getItem(SETTINGS_V2_KEY) || "null");
+			let storedV2 = JSON.parse(readStartupValue(SETTINGS_V2_KEY) || "null");
 			if (storedV2?.version === 2 && storedV2.values) {
 				for (let [id2, value] of Object.entries(storedV2.values)) applyStoredSetting(id2, value);
 				((storedPreferences = storedV2.preferences ?? null), (loadedV2 = !0));
@@ -34344,7 +34356,7 @@ ${locks}`
 		}
 		if (!loadedV2)
 			try {
-				let legacy = JSON.parse(sharedStorage.getItem("script_settingsMap") || "null");
+				let legacy = JSON.parse(readStartupValue("script_settingsMap") || "null");
 				for (let option of Object.values(legacy ?? {})) option?.id && applyStoredSetting(option.id, option.isTrue);
 			} catch (error) {
 				console.warn(
@@ -34361,19 +34373,33 @@ ${locks}`
 		}
 		runtime.settings.settingsMap.productionSummary.isTrue =
 			runtime.settings.getPreference("productionSummaryMode") !== "off";
-		let correctBackMirror = !sharedStorage.getItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY);
-		(correctBackMirror && (runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = !1),
-			applyVisualSettings());
-		try {
-			(persistSettings(), correctBackMirror && sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1"));
-		} catch (error) {
-			console.warn(
-				runtime.config.isZH
-					? "[MWITools] 启动时未能更新设置存储，将继续使用当前设置。"
-					: "[MWITools] Could not update stored settings on startup; continuing with the current settings.",
-				error,
-			);
-		}
+		let correctBackMirror = !1;
+		if (!storageReadFailed)
+			try {
+				correctBackMirror = !readStartupValue(BACK_MIRROR_DEFAULT_CORRECTION_KEY);
+			} catch (error) {
+				console.warn(
+					runtime.config.isZH
+						? "[MWITools] 启动时未能读取设置迁移状态。"
+						: "[MWITools] Could not read the settings migration state on startup.",
+					error,
+				);
+			}
+		if (
+			(correctBackMirror && (runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = !1),
+			applyVisualSettings(),
+			!storageReadFailed)
+		)
+			try {
+				(persistSettings(), correctBackMirror && sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1"));
+			} catch (error) {
+				console.warn(
+					runtime.config.isZH
+						? "[MWITools] 启动时未能更新设置存储，将继续使用当前设置。"
+						: "[MWITools] Could not update stored settings on startup; continuing with the current settings.",
+					error,
+				);
+			}
 	}
 	function addSettingsStyles() {
 		if (document.getElementById(SETTINGS_STYLE_ID)) return;
@@ -35510,6 +35536,13 @@ ${locks}`
 		});
 
 	// src/core/performance-profile.js
+	function detectExistingSettings() {
+		try {
+			return !!(sharedStorage.getItem("MWITools_settings_v2") || sharedStorage.getItem("script_settingsMap"));
+		} catch {
+			return !0;
+		}
+	}
 	function normalizeUsage(value) {
 		return USAGES.includes(value) ? value : "balanced";
 	}
@@ -35546,9 +35579,11 @@ ${locks}`
 			choices: normalizeChoices(profile.choices),
 		};
 	}
-	function loadStoredProfile() {
+	function loadStoredProfile({ fresh = !1 } = {}) {
 		try {
-			return normalizeStoredProfile(JSON.parse(sharedStorage?.getItem(PERFORMANCE_PROFILE_STORAGE_KEY) || "null"));
+			return normalizeStoredProfile(
+				JSON.parse(sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, { fresh }) || "null"),
+			);
 		} catch {
 			return normalizeStoredProfile(null);
 		}
@@ -35741,7 +35776,11 @@ ${locks}`
 		);
 	}
 	function initializePerformancePolicy() {
-		return (applyDecorativeMotion(storedProfile.choices.decorativeAnimations), getProfileState());
+		return (
+			storedProfile.completed || (storedProfile = loadStoredProfile({ fresh: !0 })),
+			applyDecorativeMotion(storedProfile.choices.decorativeAnimations),
+			getProfileState()
+		);
 	}
 	var PERFORMANCE_PROFILE_STORAGE_KEY,
 		PERFORMANCE_PROFILE_VERSION,
@@ -35761,10 +35800,8 @@ ${locks}`
 					(PERFORMANCE_PROFILE_VERSION = 1),
 					(USAGES = Object.freeze(["life", "combat", "balanced"])),
 					(TIERS = Object.freeze(["smooth", "standard", "full", "custom"])),
-					(REFRESH_INTERVALS = Object.freeze([1e3, 2e3])),
-					(EXISTING_SETTINGS_AT_LOAD = !!(
-						sharedStorage?.getItem("MWITools_settings_v2") || sharedStorage?.getItem("script_settingsMap")
-					)),
+					(REFRESH_INTERVALS = Object.freeze([1e3, 2e3])));
+				((EXISTING_SETTINGS_AT_LOAD = detectExistingSettings()),
 					(LEADERBOARD_SETTINGS = Object.freeze(["leaderboardOverlay", "leaderboardXpRate"])),
 					(COMPLEX_CALCULATION_SETTINGS = Object.freeze([
 						"actionBarProfit",
