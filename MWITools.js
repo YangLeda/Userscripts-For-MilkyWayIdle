@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWITools
 // @namespace    http://tampermonkey.net/
-// @version      26.4.23
+// @version      26.4.24
 // @updateURL    https://update.greasyfork.org/scripts/494467/MWITools.meta.js
 // @downloadURL  https://update.greasyfork.org/scripts/494467/MWITools.user.js
 // @description  Tools for MilkyWayIdle. Includes a feedback center, action projections, market insights, asset history, DPS/HPS statistics, inventory tools, tasks, and guild utilities.
@@ -30736,6 +30736,37 @@ ${locks}`
 				((STORAGE_KEY = "MWITools_opinion_center_seen_announcements_v1"),
 					(ANNOUNCEMENTS = Object.freeze([
 						Object.freeze({
+							id: "26.4.24",
+							version: "26.4.24",
+							publishedAt: "2026-12-06",
+							title: Object.freeze({
+								zh: "26.4.24 更新公告",
+								en: "Version 26.4.24 update",
+							}),
+							body: Object.freeze({
+								zh: Object.freeze([
+									"DPS：正式服与测试服共享 500 KB 战斗存储上限，定期清理并优先保留收藏。访问旧站点时迁移记录，手动采集有上限，早期重连片段会合并并保留累计数据。",
+									"战斗界面：队员的 DPS 或 HPS 视图跨波保留。光环更清楚且可隐藏，怪物提示不再显示采集利润。",
+									"任务：普通怪和首领的地图编号可独立使用。任务火车自动开启所需功能。从任务页打开行动后，手动输入的次数会保留。",
+									"采购与规划：项目按顺序预留库存，购齐后保留项目。仓库手动刷新，购物车可固定打开，火车可返回当前站。切配装后仍等游戏确认入队再换站。房屋目标更易删除，重绘时合并刷新。空数量的缺料提示保持原位。",
+									"生产与队列：摘要使用游戏的采集和加工加成。耗时读取游戏时长，支持葡语小数逗号和点金材料等级。关闭摘要仍可按次数查看耗时。队列单列耗时，前序无限或未知时仍显示后续行动自身的耗时。",
+									"库存与市场：减少识别和估值开销。饰品和精炼装备显示实际穿戴等级。市场内双击库存装备可定位物品及强化等级。",
+									"资产与盈亏：标准强化采用 148 级和 +18 星辰强化器。精炼宝箱只扣钥匙。公会代币可计资产，变动不计利润。新增现金变化、库存近 7 日日均及三张评分／资产卡开关。登录后自动补齐今日浮动。",
+									"设置与导出：全量或分类重置设置会保留记录和规划。启动会重试读取设置，仅在确认未完成时打开引导，读回已保存状态后才重新载入。公会兑换偏好暂时不可读时仍可载入设置。导出至 shykai 模拟器包含可用的神龛等级。",
+								]),
+								en: Object.freeze([
+									"DPS: Live and test share a 500 KB combat storage limit with periodic cleanup that favors favorites. Older data migrates when you visit its site. Manual captures are capped, and merged reconnect fragments preserve cumulative stats.",
+									"Combat display: Each teammate's DPS or HPS view stays selected across waves. Aura icons are clearer and can be hidden. Monster tooltips omit gathering profit.",
+									"Tasks: Normal and boss zone numbers work independently. Task trains enable their required features. Counts entered manually after opening an action from a task are kept.",
+									"Shopping and planning: Projects reserve stock in order and stay after shopping. Refresh stock manually, pin the cart, or return to the current train stop. Trains wait for queue confirmation after loadout changes. House goals are easier to remove, redraws combine refreshes, and the shortage prompt stays in place with an empty count.",
+									"Production and queues: Summaries use game gathering and processing buffs. Estimates use game durations, Portuguese decimal commas, and material levels for Coinify. Count estimates work with summaries off. Queue durations have their own row and remain visible after infinite or unknown earlier actions.",
+									"Inventory and market: Item lookup and valuation cost less. Accessory and refined gear badges show equip levels. Double-click inventory gear in the market to select its item and enhancement.",
+									"Assets and profit: The baseline uses level 148 and a +18 Celestial Enhancer. Refined chests deduct only keys. Guild tokens can count as assets while their changes are excluded from profit. Added cash change, seven-day inventory averages, and three score and asset card switches. Today's change fills in after login.",
+									"Settings and export: Full or category resets keep records and plans. Startup retries settings reads, opens setup when confirmed incomplete, and checks the saved completion before reloading. An unreadable guild credit preference leaves settings usable. shykai exports include available shrine levels.",
+								]),
+							}),
+						}),
+						Object.freeze({
 							id: "26.4.23",
 							version: "26.4.23",
 							publishedAt: "2026-10-19",
@@ -30745,29 +30776,17 @@ ${locks}`
 							}),
 							body: Object.freeze({
 								zh: Object.freeze([
-									"DPS：同一脚本档案的正式服与测试服共享 500 KB 战斗存储上限。记录更新时和页面活跃期间会清理旧数据，优先保留收藏。旧站点副本在访问对应站点时迁移。手动采集有大小限制，频繁重连的较早片段会合并并保留累计统计。",
-									"战斗界面：每位队员的 DPS 或 HPS 视图会保留到下一波。光环图标更清楚，可在设置中隐藏光环。怪物悬浮窗不再误显示采集利润。",
+									"DPS：战斗历史改为有上限的快照，迁移校验后分批清理旧字段和删除标记，支持新旧备份导入；旧版游戏标签请刷新后继续记录。职业、武器缓存最多保留 256 人，不再反复写共享设置；手动采集增加条数与总大小限制，关闭 DPS 后释放。频繁重连的较早片段自动合并，保留累计统计。",
 									"后台战斗：消息处理不再依赖后台会变慢的定时器，避免挂机战斗时待处理消息持续堆积；保留消息顺序与完整性。",
 									"内存：人物资料面板未出现或已关闭时，着装评分与导出按钮共用有超时的等待，停止无限递归和长期轮询；较新的资料请求取代旧请求。意见中心复用页头入口，避免页头重建后保留旧页面；不再向控制台输出完整初始化数据。",
-									"任务：收到完整任务列表时移除旧任务标记。仅启用战斗任务地图编号时，普通怪物和首领任务也能显示编号。开启任务火车会同时启用所需的半自动火车和采购功能。从任务页打开行动后，手动输入的次数会保留。",
-									"采购与规划：共用材料的项目独立管理并按顺序预留实际库存，材料购齐后项目仍保留到完成或删除。仓库扫描改为手动刷新。购物车可以固定展开，运行中的火车可返回当前站。切换配装重建生产面板后，火车仍会等游戏确认入队再换站。房屋目标的删除入口更容易点击，房屋需求面板频繁重绘时会合并重复的延迟刷新。生产数量为空时，缺料提示会保留在原位。",
-									"生产与队列：生产摘要使用游戏提供的采集和加工加成。预估耗时读取游戏的持续时间，支持葡语小数逗号。点金预计耗时按材料等级计算效率。关闭摘要后，输入行动次数仍可查看预计耗时。队列耗时另起一行，前序行动无限或耗时未知时，后面的行动仍能显示自身耗时。",
-									"库存与市场：减少物品识别和库存估值刷新开销。饰品和精炼装备的等级徽标使用实际穿戴要求。市场内双击库存装备直接定位对应物品和强化等级。",
-									"资产与盈亏：标准强化基础等级调整为 148，星辰强化器调整为 +18。精炼宝箱只扣开箱钥匙。公会代币仍可计入资产，其变化不计入利润。新增现金变化口径、库存近 7 日日均和三张评分／资产卡的独立开关。登录后资产数据到齐时会自动补上今日浮动。",
-									"设置与导出：支持重置全部或单类设置，保留既有记录和规划。启动时会重试暂时不可读的设置，确认引导尚未完成后才打开。公会兑换偏好暂时读不到时，设置模块仍可载入。引导完成状态保存并读回后才重新载入。导出至 shykai 战斗模拟器时会带上可用的神龛等级。",
+									"任务：收到完整任务列表时移除已消失的旧任务 ID，避免已知任务集合长期累积，保留当前新任务标记。",
 									"意见中心：关闭功能或切换角色后停止后续轮询，晚到的响应不再更新旧面板或其他角色的入口。",
 								]),
 								en: Object.freeze([
-									"DPS: Live and test servers share one 500 KB combat storage budget per userscript profile. Combat data is cleaned up as it changes and while the page is active, with favorites kept first. Older site copies migrate when you visit their sites. Manual captures are size-limited, and older reconnect fragments are combined while preserving cumulative stats.",
-									"Combat display: Each teammate's DPS or HPS view stays selected across waves. Aura icons are clearer and can be hidden in settings. Monster tooltips no longer show gathering profit.",
+									"DPS: Battle history now uses bounded snapshots; migration verifies them before deleting legacy fields and tombstones in batches, with support for old and new backup imports. Refresh older game tabs to continue recording. Class and weapon caches keep at most 256 players without repeatedly writing shared settings. Manual captures have message and size limits and are released when DPS is disabled. Earlier reconnect fragments are combined while preserving cumulative statistics.",
 									"Background combat: Message processing no longer relies on timers that can slow down in background tabs, preventing a growing backlog during idle combat while preserving every message in order.",
 									"Memory: Gear scores and export buttons now share a timed wait when the profile panel is missing or closed, avoiding endless promise recursion and polling. Newer profile requests supersede older ones. The feedback center reuses its header launcher so rebuilt headers can be released, and full initialization payloads are no longer printed to the console.",
-									"Tasks: Full task snapshots remove obsolete task markers. Normal and boss tasks can display zone numbers with only that setting enabled. Turning on task trains also enables the required semi-automatic train and procurement features. Counts entered manually after opening an action from a task are kept.",
-									"Shopping and planning: Projects with shared materials remain separate and reserve actual stock in order. Projects stay active after shopping is complete until completed or removed. Warehouse scans run on manual refresh. The cart can stay pinned open, and active trains can return to the current stop. Trains wait for the game's queue confirmation even when changing loadouts rebuilds the production panel. House goal removal is easier to reach, and repeated refreshes are combined when a house requirements panel redraws. The production shortage prompt stays in place while the count is empty.",
-									"Production and queues: Production summaries include gathering and processing buffs supplied by the game. Estimates read the game's duration and recognize Portuguese decimal commas. Coinify estimates use the material level to calculate efficiency. Count-based estimates stay available with the summary off. Timing has its own queue row, and each action keeps its duration after an infinite or unknown earlier action.",
-									"Inventory and market: Item lookup and inventory valuation refreshes do less work. Accessory and refined equipment badges show their actual equip requirements. Double-clicking a piece of equipment from inventory while in the market selects that item and enhancement level in place.",
-									"Assets and profit: The enhancement baseline uses level 148 and a +18 Celestial Enhancer. Refined chests deduct only the opening key. Guild tokens may still count toward assets, while changes in their value are excluded from profit. Added a cash change view, a seven-day average on the inventory page, and individual switches for the three score and asset cards. Today's change appears once all asset data arrives after login.",
-									"Settings and export: Reset all settings or a single category while keeping records and plans. Startup retries temporarily unreadable settings and opens setup only when it can confirm setup is incomplete. Settings can still load while the guild credit preference is temporarily unavailable. Setup reloads only after verifying that its completion was saved. Exports to shykai's combat simulator include available shrine levels.",
+									"Tasks: Full task snapshots discard missing old task IDs, preventing the known-task set from accumulating while retaining current NEW markers.",
 									"Feedback center: Disabling the feature or switching characters stops further polling; late responses cannot update a destroyed panel or another character’s launcher.",
 								]),
 							}),
@@ -36599,7 +36618,7 @@ ${locks}`
 		return typeof value == "string" ? value : (value?.[runtime.config.isZH ? "zh" : "en"] ?? value?.en ?? "");
 	}
 	function currentVersion() {
-		return String(globalThis.GM_info?.script?.version ?? "26.4.23");
+		return String(globalThis.GM_info?.script?.version ?? "26.4.24");
 	}
 	function isTestBuild() {
 		let info = globalThis.GM_info?.script;

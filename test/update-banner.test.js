@@ -106,11 +106,14 @@ test("latest version alone does not trigger an important update", () => {
   );
 });
 
-test("release 26.4.23 marks memory fixes as an important update", () => {
+test("the latest version retains the 26.4.23 important update threshold", () => {
   const releaseManifest = JSON.parse(
     readFileSync(new URL("../release-manifest.json", import.meta.url), "utf8"),
   );
-  assert.equal(releaseManifest.latestVersion, "26.4.23");
+  const { version } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(releaseManifest.latestVersion, version);
   assert.equal(releaseManifest.importantVersion, "26.4.23");
   assert.match(releaseManifest.title.zh, /26\.4\.23 重要更新/);
   assert.match(releaseManifest.title.en, /Important MWITools 26\.4\.23 update/);
