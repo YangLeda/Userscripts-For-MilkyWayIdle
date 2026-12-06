@@ -95,6 +95,201 @@ test("reused action panels refresh experience and duration without slot multipli
   await runtime.api.handleActionPanel(panel);
 });
 
+test("switching to Holy Gauntlets replaces the previous recipe XP rate", async () => {
+  const panel = document.querySelector(
+    '[class*="SkillActionDetail_regularComponent"]',
+  );
+  const name = panel.querySelector('[class*="SkillActionDetail_name"]');
+  const exp = panel.querySelector('[class*="SkillActionDetail_expGain"]');
+  const duration = panel.querySelector('[class*="SkillActionDetail_value"]');
+  const previous = {
+    name: name.textContent,
+    exp: exp.textContent,
+    duration: duration.textContent,
+    actions: runtime.state.initData_actionDetailMap,
+    skills: runtime.state.initData_characterSkills,
+  };
+  const gauntletHrid = "/actions/cheesesmithing/holy_gauntlets";
+  const bootsHrid = "/actions/cheesesmithing/holy_boots";
+  const smithingAction = {
+    type: "/action_types/cheesesmithing",
+    levelRequirement: { skillHrid: "/skills/cheesesmithing", level: 80 },
+    experienceGain: { skillHrid: "/skills/cheesesmithing" },
+  };
+  runtime.state.initData_actionDetailMap = {
+    ...previous.actions,
+    [gauntletHrid]: {
+      ...smithingAction,
+      hrid: gauntletHrid,
+      name: "Holy Gauntlets",
+    },
+    [bootsHrid]: { ...smithingAction, hrid: bootsHrid, name: "Holy Boots" },
+  };
+  runtime.state.initData_characterSkills = [
+    ...previous.skills,
+    { skillHrid: "/skills/cheesesmithing", level: 80, experience: 80_000 },
+  ];
+  try {
+    name.textContent = "Holy Boots";
+    exp.textContent = "108";
+    duration.textContent = "57.75s";
+    assert.equal(await runtime.api.handleActionPanel(panel), true);
+    assert.equal(panel.querySelector("#expPerHour").textContent, "6.73K");
+
+    name.textContent = "Holy Gauntlets";
+    exp.textContent = "1,302.7";
+    assert.equal(await runtime.api.handleActionPanel(panel), true);
+    assert.equal(panel.querySelector("#expPerHour").textContent, "81.21K");
+  } finally {
+    name.textContent = previous.name;
+    exp.textContent = previous.exp;
+    duration.textContent = previous.duration;
+    runtime.state.initData_actionDetailMap = previous.actions;
+    runtime.state.initData_characterSkills = previous.skills;
+    await runtime.api.handleActionPanel(panel);
+  }
+});
+
+test("Arcane Tree's decimal-comma XP is not tenfold in hourly or target estimates", async () => {
+  const panel = document.querySelector(
+    '[class*="SkillActionDetail_regularComponent"]',
+  );
+  const name = panel.querySelector('[class*="SkillActionDetail_name"]');
+  const exp = panel.querySelector('[class*="SkillActionDetail_expGain"]');
+  const duration = panel.querySelector('[class*="SkillActionDetail_value"]');
+  const previous = {
+    name: name.textContent,
+    exp: exp.textContent,
+    duration: duration.textContent,
+    actions: runtime.state.initData_actionDetailMap,
+    skills: runtime.state.initData_characterSkills,
+    buffs: runtime.state.actionTypeBuffSources,
+    levels: runtime.state.initData_levelExperienceTable,
+  };
+  const hrid = "/actions/woodcutting/arcane_tree";
+  runtime.state.initData_actionDetailMap = {
+    ...previous.actions,
+    [hrid]: {
+      hrid,
+      name: "Arcane Tree",
+      type: "/action_types/woodcutting",
+      function: "/action_functions/gathering",
+      levelRequirement: { skillHrid: "/skills/woodcutting", level: 103 },
+      experienceGain: { skillHrid: "/skills/woodcutting" },
+    },
+  };
+  runtime.state.initData_characterSkills = [
+    ...previous.skills,
+    { skillHrid: "/skills/woodcutting", level: 103, experience: 15_237_607 },
+  ];
+  runtime.state.initData_levelExperienceTable = [...previous.levels];
+  runtime.state.initData_levelExperienceTable[103] = 14_514_400;
+  runtime.state.initData_levelExperienceTable[104] = 16_242_080;
+  runtime.state.initData_levelExperienceTable[105] = 18_095_702;
+  runtime.state.actionTypeBuffSources = {
+    equipmentActionTypeBuffsMap: {
+      "/action_types/woodcutting": [
+        { typeHrid: "/buff_types/efficiency", flatBoost: 0.54 },
+      ],
+    },
+  };
+  try {
+    name.textContent = "Arcane Tree";
+    exp.textContent = "90,3";
+    duration.textContent = "13,39s";
+    assert.equal(await runtime.api.handleActionPanel(panel), true);
+    assert.equal(panel.querySelector("#expPerHour").textContent, "37.39K");
+    const target = panel.querySelector("#tillLevelInput");
+    target.value = "105";
+    target.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.match(
+      panel.querySelector("#tillLevelNumber").textContent,
+      /31\.65K/,
+    );
+  } finally {
+    name.textContent = previous.name;
+    exp.textContent = previous.exp;
+    duration.textContent = previous.duration;
+    runtime.state.initData_actionDetailMap = previous.actions;
+    runtime.state.initData_characterSkills = previous.skills;
+    runtime.state.actionTypeBuffSources = previous.buffs;
+    runtime.state.initData_levelExperienceTable = previous.levels;
+    const input = panel.querySelector(
+      '[class*="SkillActionDetail_maxActionCountInput"] input',
+    );
+    input.value = "300";
+    await runtime.api.handleActionPanel(panel);
+  }
+});
+
+test("coinification uses selected item level for bulk action efficiency and ETA", () => {
+  const previous = {
+    actions: runtime.state.initData_actionDetailMap,
+    skills: runtime.state.initData_characterSkills,
+    items: runtime.state.initData_itemDetailMap,
+    inventory: runtime.state.initData_characterItems,
+    buffs: runtime.state.actionTypeBuffSources,
+  };
+  const actionHrid = "/actions/alchemy/coinify";
+  const itemHrid = "/items/pirate_essence";
+  runtime.state.initData_actionDetailMap = {
+    [actionHrid]: {
+      hrid: actionHrid,
+      type: "/action_types/alchemy",
+      function: "/action_functions/alchemy",
+      baseTimeCost: 20_000_000_000,
+      levelRequirement: { skillHrid: "/skills/alchemy", level: 1 },
+    },
+  };
+  runtime.state.initData_characterSkills = [
+    { skillHrid: "/skills/alchemy", level: 150 },
+  ];
+  runtime.state.initData_itemDetailMap = {
+    [itemHrid]: { itemLevel: 95, alchemyDetail: { bulkMultiplier: 5 } },
+  };
+  runtime.state.initData_characterItems = [
+    {
+      itemHrid,
+      hash: "pirate-essence",
+      itemLocationHrid: "/item_locations/inventory",
+      count: 550_000,
+    },
+  ];
+  runtime.state.actionTypeBuffSources = {
+    equipmentActionTypeBuffsMap: {
+      "/action_types/alchemy": [
+        { typeHrid: "/buff_types/efficiency", flatBoost: 0.9052 },
+        { typeHrid: "/buff_types/alchemy_level", flatBoost: 6.46 },
+      ],
+    },
+  };
+  try {
+    const details = runtime.api.getActionEfficiencyDetails(actionHrid, {
+      primaryItemHrid: itemHrid,
+    });
+    assert.equal(details.requiredLevel, 95);
+    assert.ok(Math.abs(details.levelEfficiency - 61.46) < 1e-9);
+    const timing = runtime.api.projectAction(
+      { actionHrid, hasMaxCount: false, primaryItemHash: "pirate-essence" },
+      undefined,
+      { durationPerAction: 7.88 },
+    );
+    assert.equal(timing.effectiveCount, 110_000);
+    assert.ok(Math.abs(timing.efficiencyPercent - 151.98) < 1e-9);
+    assert.ok(Math.abs(timing.totalSeconds - 343_993.52) < 1e-7);
+    assert.equal(
+      runtime.api.getActionEfficiencyDetails(actionHrid).levelEfficiency,
+      0,
+    );
+  } finally {
+    runtime.state.initData_actionDetailMap = previous.actions;
+    runtime.state.initData_characterSkills = previous.skills;
+    runtime.state.initData_itemDetailMap = previous.items;
+    runtime.state.initData_characterItems = previous.inventory;
+    runtime.state.actionTypeBuffSources = previous.buffs;
+  }
+});
+
 test("production details add target-level and working quick-input controls", async () => {
   const panel = document.querySelector(
     'div[class*="SkillActionDetail_regularComponent"]',

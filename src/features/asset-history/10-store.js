@@ -1,4 +1,7 @@
-import { sharedStorage } from "../../core/shared-storage.js";
+import {
+  readSharedBackupItem,
+  sharedStorage,
+} from "../../core/shared-storage.js";
 import { runtime } from "../../core/runtime.js";
 import { ASSET_COMPONENT_KEYS } from "./00-snapshot.js";
 
@@ -110,6 +113,7 @@ function normalizePreferences(input = {}) {
 function normalizeRole(role = {}) {
   return {
     ...role,
+    profitMode: role.profitMode === "cash" ? "cash" : "components",
     profitCategories: Array.isArray(role.profitCategories)
       ? [...new Set(role.profitCategories)].filter((key) =>
           ASSET_COMPONENT_KEYS.includes(key),
@@ -187,6 +191,22 @@ export function normalizeAssetValues(input = {}, options = {}) {
       : options.preserveTotal
         ? finiteOrNull(input.total)
         : null;
+  // Optional subsets are not additional asset components. Missing legacy
+  // details stay unknown; they must never be reconstructed from today's bag.
+  for (const [key, parent] of [
+    ["guildTokenValue", "nonTradableTokens"],
+    ["cashValue", "inventory"],
+  ]) {
+    if (!Object.hasOwn(input, key)) continue;
+    const value = finiteOrNull(input[key]);
+    values[key] =
+      value !== null &&
+      value >= 0 &&
+      Number.isFinite(values[parent]) &&
+      value <= values[parent]
+        ? value
+        : null;
+  }
   return values;
 }
 
@@ -417,6 +437,18 @@ export class AssetHistoryStore {
     return this.getRole(scopeKey).profitCategories ?? [...ASSET_COMPONENT_KEYS];
   }
 
+  getProfitMode(scopeKey = this.scopeKey()) {
+    return this.getRole(scopeKey).profitMode;
+  }
+
+  setProfitMode(mode, scopeKey = this.scopeKey()) {
+    return this.commit({ reason: "profitMode", scopeKey }, () => {
+      this.getRole(scopeKey).profitMode =
+        mode === "cash" ? "cash" : "components";
+      return true;
+    });
+  }
+
   setProfitCategories(categories, scopeKey = this.scopeKey()) {
     const selected = [...new Set(categories)].filter((key) =>
       ASSET_COMPONENT_KEYS.includes(key),
@@ -427,10 +459,26 @@ export class AssetHistoryStore {
     });
   }
 
-  profitValue(values, scopeKey = this.scopeKey()) {
-    const keys = this.getProfitCategories(scopeKey);
+  profitValue(values, scopeKey = this.scopeKey(), categories = null) {
+    if (this.getProfitMode(scopeKey) === "cash") {
+      if (categories && !categories.includes("inventory")) return 0;
+      return Number.isFinite(values?.cashValue) ? values.cashValue : null;
+    }
+    const keys = categories ?? this.getProfitCategories(scopeKey);
     if (!keys.every((key) => Number.isFinite(values?.[key]))) return null;
-    return keys.reduce((sum, key) => sum + values[key], 0);
+    let total = keys.reduce((sum, key) => sum + values[key], 0);
+    if (keys.includes("nonTradableTokens")) {
+      const guildTokens =
+        values.nonTradableTokens === 0 ? 0 : values.guildTokenValue;
+      if (
+        !Number.isFinite(guildTokens) ||
+        guildTokens < 0 ||
+        guildTokens > values.nonTradableTokens
+      )
+        return null;
+      total -= guildTokens;
+    }
+    return total;
   }
 
   profitEntries(scopeKey = this.scopeKey()) {
@@ -632,6 +680,19 @@ export class AssetHistoryStore {
       throw new TypeError("Every asset component needs a finite value");
     }
     return this.commit({ reason: "update", scopeKey, dayKey }, () => {
+      const previous = this.getRole(scopeKey).days[dayKey]?.values;
+      for (const [key, parent] of [
+        ["guildTokenValue", "nonTradableTokens"],
+        ["cashValue", "inventory"],
+      ]) {
+        if (
+          !Object.hasOwn(componentValues, key) &&
+          Object.hasOwn(previous ?? {}, key)
+        ) {
+          values[key] =
+            values[parent] === previous[parent] ? previous[key] : null;
+        }
+      }
       this.getRole(scopeKey).days[dayKey] = {
         recordedAt: new Date().toISOString(),
         values,
@@ -846,6 +907,13 @@ export class AssetHistoryStore {
   }
 
   importBackup(backup, { mode = "merge", scopeKey = this.scopeKey() } = {}) {
+    if (backup?.__mwitools_backup__ === true) {
+      const data = readSharedBackupItem(backup, ASSET_HISTORY_STORAGE_KEY);
+      return this.importBackup(
+        { [ASSET_HISTORY_BACKUP_MARKER]: true, data },
+        { mode, scopeKey },
+      );
+    }
     if (backup?.[ASSET_HISTORY_BACKUP_MARKER] === true) {
       const migrated = migrateStoredData(backup.data);
       if (mode === "full") {
@@ -856,7 +924,22 @@ export class AssetHistoryStore {
           0,
         );
       }
-      const incomingRole = normalizeRole(migrated.roles?.[scopeKey]);
+      // Early CN builds used a separate market environment as the role prefix.
+      const productionPrefix = "production:";
+      const chinaScope = scopeKey.startsWith(productionPrefix)
+        ? `china:${scopeKey.slice(productionPrefix.length)}`
+        : null;
+      const incomingScope = [scopeKey, chinaScope].find(
+        (key) => key && Object.hasOwn(migrated.roles, key),
+      );
+      if (!incomingScope) {
+        throw new Error(
+          runtime.config.isZH
+            ? "备份中没有当前角色的资产历史。"
+            : "The backup does not contain asset history for this character.",
+        );
+      }
+      const incomingRole = normalizeRole(migrated.roles[incomingScope]);
       const role = this.getRole(scopeKey);
       role.days =
         mode === "replace"
@@ -872,6 +955,12 @@ export class AssetHistoryStore {
           : { ...incomingRole.achievements, ...role.achievements };
       if (incomingRole.goalTarget) role.goalTarget = incomingRole.goalTarget;
       role.tagVisibility = incomingRole.tagVisibility;
+      if (Array.isArray(incomingRole.profitCategories))
+        role.profitCategories = incomingRole.profitCategories;
+      if (
+        Object.hasOwn(backup.data?.roles?.[incomingScope] ?? {}, "profitMode")
+      )
+        role.profitMode = incomingRole.profitMode;
       this.data.preferences = normalizePreferences({
         ...this.data.preferences,
         ...migrated.preferences,

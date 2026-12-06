@@ -35,7 +35,34 @@ await import("../src/core/action-projection.js");
 await import("../src/core/asset-values.js");
 await import("../src/features/settings-and-notifications.js");
 await import("../src/features/production-profit-panel.js");
-await import("../src/features/item-tooltips.js");
+const { resolveGatheringActionFromElement } =
+  await import("../src/features/item-tooltips.js");
+
+test("combat tooltips cannot inherit a gathering action from React ancestors", () => {
+  const actionMap = runtime.state.initData_actionDetailMap;
+  const gatheringHrid = "/actions/milking/test_cow";
+  runtime.state.initData_actionDetailMap = {
+    [gatheringHrid]: { hrid: gatheringHrid, type: "/action_types/milking" },
+  };
+  try {
+    const tooltip = document.createElement("div");
+    tooltip.className = "MuiTooltip-popper";
+    tooltip.dataset.actionHrid = "/actions/combat/rat";
+    tooltip.__reactFiber$test = {
+      memoizedProps: { selectedAction: { actionHrid: gatheringHrid } },
+      return: {
+        memoizedState: { selectedAction: { actionHrid: gatheringHrid } },
+      },
+    };
+    assert.equal(resolveGatheringActionFromElement(tooltip), "");
+    delete tooltip.dataset.actionHrid;
+    assert.equal(resolveGatheringActionFromElement(tooltip), "");
+    tooltip.__reactFiber$test.memoizedProps = { actionHrid: gatheringHrid };
+    assert.equal(resolveGatheringActionFromElement(tooltip), gatheringHrid);
+  } finally {
+    runtime.state.initData_actionDetailMap = actionMap;
+  }
+});
 
 const ITEM = {
   chest: "/items/test_dungeon_chest",
@@ -262,7 +289,7 @@ test("loot projection weights drops and includes best token redemptions", () => 
   assert.deepEqual(chest.missing, [ITEM.junk]);
 });
 
-test("dungeon and refinement chests also subtract their matching entry key", () => {
+test("only the normal dungeon chest subtracts the entry key", () => {
   const dungeonChestHrids = [
     "/items/chimerical_chest",
     "/items/chimerical_refinement_chest",
@@ -289,12 +316,13 @@ test("dungeon and refinement chests also subtract their matching entry key", () 
   });
 
   for (const chestHrid of dungeonChestHrids) {
+    const refined = chestHrid.endsWith("_refinement_chest");
     const chest = runtime.api.projectLootChest(chestHrid);
-    assert.equal(chest.entryKeyItemHrid, entryKeyItemHrid);
+    assert.equal(chest.entryKeyItemHrid, refined ? null : entryKeyItemHrid);
     assert.equal(chest.chestKeyCost, 300);
-    assert.equal(chest.entryKeyCost, 50);
-    assert.equal(chest.keyCost, 350);
-    assert.equal(chest.netValue, 650);
+    assert.equal(chest.entryKeyCost, refined ? 0 : 50);
+    assert.equal(chest.keyCost, refined ? 300 : 350);
+    assert.equal(chest.netValue, refined ? 700 : 650);
     assert.equal(chest.complete, true);
   }
 

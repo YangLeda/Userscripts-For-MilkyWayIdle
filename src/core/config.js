@@ -119,6 +119,27 @@ let settingsMap = {
       : "Below inventory search bar: Inventory and gear score summary.",
     isTrue: true,
   },
+  showInventoryCombatScore: {
+    id: "showInventoryCombatScore",
+    desc: isZH
+      ? "库存显示战斗着装评分"
+      : "Show combat gear score in Inventory.",
+    isTrue: true,
+  },
+  showInventorySkillingScore: {
+    id: "showInventorySkillingScore",
+    desc: isZH
+      ? "库存显示生活着装评分"
+      : "Show skilling gear score in Inventory.",
+    isTrue: true,
+  },
+  showInventoryTotalAssets: {
+    id: "showInventoryTotalAssets",
+    desc: isZH
+      ? "库存显示总资产及盈亏"
+      : "Show total assets and P/L in Inventory.",
+    isTrue: true,
+  },
   includeCowbellsInAssets: {
     id: "includeCowbellsInAssets",
     desc: isZH ? "总资产计入牛铃" : "Include cowbells in total assets.",
@@ -337,6 +358,11 @@ let settingsMap = {
       : "Show buff and debuff icons with countdowns below combat units.",
     isTrue: true,
   },
+  battleBuffShowAuras: {
+    id: "battleBuffShowAuras",
+    desc: isZH ? "战斗状态条显示光环" : "Show auras in battle status bars.",
+    isTrue: true,
+  },
   actionBarProfit: {
     id: "actionBarProfit",
     desc: isZH ? "动作栏显示净利润" : "Show net profit in the action bar.",
@@ -497,6 +523,15 @@ let settingsMap = {
     isTrue: false,
   },
 };
+
+const defaultSettingValues = Object.freeze(
+  Object.fromEntries(
+    Object.entries(settingsMap).map(([id, { isTrue }]) => [
+      id,
+      Boolean(isTrue),
+    ]),
+  ),
+);
 
 const settingsGroups = {
   general: {
@@ -755,6 +790,30 @@ const catalogRows = [
     "Assets & gear scores",
     "在库存上方显示战斗评分、生活评分以及流动和固定资产明细。",
     "Show combat and skilling scores plus current and fixed asset details above inventory.",
+  ],
+  [
+    "showInventoryCombatScore",
+    "inventory",
+    "库存战斗评分",
+    "Inventory combat score",
+    "独立显示或隐藏库存上方的战斗评分，不改变评分计算。",
+    "Show or hide Inventory combat scores without changing the calculation.",
+  ],
+  [
+    "showInventorySkillingScore",
+    "inventory",
+    "库存生活评分",
+    "Inventory skilling score",
+    "独立显示或隐藏库存上方的生活评分。",
+    "Show or hide Inventory skilling scores independently.",
+  ],
+  [
+    "showInventoryTotalAssets",
+    "inventory",
+    "库存总资产与盈亏",
+    "Inventory assets and P/L",
+    "独立显示或隐藏库存上方的总资产、明细与盈亏。",
+    "Show or hide Inventory total assets, details, and P/L independently.",
   ],
   [
     "includeCowbellsInAssets",
@@ -1045,6 +1104,14 @@ const catalogRows = [
     "Show buff and debuff icons with countdown rings below each combat unit.",
   ],
   [
+    "battleBuffShowAuras",
+    "combat",
+    "战斗状态条显示光环",
+    "Show battle auras",
+    "关闭后隐藏光环，仍显示其他增益和减益；不会停止状态跟踪。",
+    "Hide aura icons while retaining other buffs and debuffs and tracking all effects.",
+  ],
+  [
     "mapIndex",
     "combat",
     "战斗地图编号",
@@ -1232,7 +1299,6 @@ const settingParents = {
   taskClaimCollector: "taskInsights",
   taskMergeActions: "taskInsights",
   taskNewBadge: "taskInsights",
-  taskTrainPlanner: "semiAutoTrain",
   leaderboardBadgeGlint: "leaderboardOverlay",
 };
 
@@ -1355,6 +1421,16 @@ function shouldSuppressMarketFeatures() {
 
 async function setSetting(id, value, options = {}) {
   if (!settingsMap[id]) return false;
+  if (
+    value &&
+    !options.automatic &&
+    ["taskTrainPlanner", "semiAutoTrain"].includes(id)
+  ) {
+    const values = { procurementAssistant: true, semiAutoTrain: true };
+    if (id === "taskTrainPlanner") values.taskTrainPlanner = true;
+    await applySettingsBatch({ values }, options);
+    return true;
+  }
   if (id === "adaptIronCowMarketFeatures" && !options.automatic)
     sharedStorage.setItem("MWITools_ironCowChoice", value ? "on" : "off");
   const normalized = Boolean(value);
@@ -1479,6 +1555,31 @@ function onSettingChange(id, listener) {
   return () => listeners.delete(listener);
 }
 
+async function resetSettings(groupId = null) {
+  if (groupId !== null && !Object.hasOwn(settingsGroups, groupId)) {
+    throw new TypeError(`Unknown MWITools settings group: ${groupId}`);
+  }
+  const values = {};
+  const preferences = {};
+  for (const definition of Object.values(settingsCatalog)) {
+    if (groupId !== null && definition.group !== groupId) continue;
+    const id = definition.id;
+    if (Object.hasOwn(defaultSettingValues, id))
+      values[id] = defaultSettingValues[id];
+    const preference = definition.control?.preference;
+    if (preference && Object.hasOwn(preferenceDefinitions, preference)) {
+      preferences[preference] = preferenceDefinitions[preference].defaultValue;
+    }
+  }
+  if (Object.hasOwn(values, "adaptIronCowMarketFeatures")) {
+    sharedStorage.setItem(
+      "MWITools_ironCowChoice",
+      values.adaptIronCowMarketFeatures ? "on" : "off",
+    );
+  }
+  return applySettingsBatch({ values, preferences });
+}
+
 Object.defineProperties(runtime.config, {
   THOUSAND_SEPERATOR: {
     enumerable: true,
@@ -1579,6 +1680,7 @@ Object.assign(runtime.settings, {
   get: getSetting,
   set: setSetting,
   applyBatch: applySettingsBatch,
+  reset: resetSettings,
   onChange: onSettingChange,
   getPreference,
   setPreference,

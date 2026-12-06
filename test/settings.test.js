@@ -35,6 +35,7 @@ localStorage.setItem(
 );
 
 const { runtime } = await import("../src/core/runtime.js");
+const { sharedStorage } = await import("../src/core/shared-storage.js");
 await import("../src/core/config.js");
 await import("../src/core/state.js");
 await import("../src/core/message-state.js");
@@ -163,6 +164,26 @@ test("setting changes persist the versioned and rollback-compatible shapes", asy
       .isTrue,
     true,
   );
+});
+
+test("settings report a rejected write and retain the current in-memory choice", async () => {
+  const before = runtime.settings.get("notifiEmptyAction");
+  const originalSet = sharedStorage.setItem;
+  const persisted = localStorage.getItem("MWITools_settings_v2");
+  sharedStorage.setItem = (key, value) => {
+    if (key !== "MWITools_settings_v2") originalSet(key, value);
+  };
+  try {
+    await assert.rejects(
+      runtime.settings.set("notifiEmptyAction", !before),
+      /设置未能保存|Settings could not be saved/,
+    );
+    assert.equal(runtime.settings.get("notifiEmptyAction"), !before);
+    assert.equal(localStorage.getItem("MWITools_settings_v2"), persisted);
+  } finally {
+    sharedStorage.setItem = originalSet;
+    await runtime.settings.set("notifiEmptyAction", before);
+  }
 });
 
 test("legacy disabled production summaries migrate to off mode", () => {
@@ -312,6 +333,31 @@ test("guild credit recommendation count defaults to three and clamps to one thro
   else delete runtime.api.renderGuildCreditRecommendations;
 });
 
+test("a temporarily unreadable guild credit preference does not prevent settings from loading", async (t) => {
+  const key = "MWITools_guild_credit_recommendation_count_v1";
+  const previous = localStorage.getItem(key);
+  const api = { ...runtime.api };
+  const getItem = sharedStorage.getItem;
+  const blocked = t.mock.method(sharedStorage, "getItem", (name, options) => {
+    if (name === key) throw new Error("storage temporarily unreadable");
+    return getItem.call(sharedStorage, name, options);
+  });
+  t.mock.method(runtime.features, "register", () => {});
+  t.mock.method(runtime.settings, "onPreferenceChange", () => {});
+  localStorage.setItem(key, "6");
+  try {
+    await import("../src/features/settings-and-notifications.js?unreadable-guild-count");
+    assert.equal(runtime.api.getGuildCreditRecommendationCount(), 3);
+    assert.equal(localStorage.getItem(key), "6");
+    blocked.mock.restore();
+    assert.equal(runtime.api.getGuildCreditRecommendationCount(), 6);
+  } finally {
+    Object.assign(runtime.api, api);
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+  }
+});
+
 test("back mirror valuation resets to disabled once and then preserves user choice", () => {
   const correctionKey = "MWITools_back_mirror_default_disabled_v2";
   localStorage.removeItem(correctionKey);
@@ -330,6 +376,73 @@ test("back mirror valuation resets to disabled once and then preserves user choi
     runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue,
     true,
   );
+});
+
+test("startup continues with loaded settings if normalization cannot be saved", (t) => {
+  const key = "MWITools_settings_v2";
+  const marker = "MWITools_back_mirror_default_disabled_v2";
+  const previous = localStorage.getItem(key);
+  localStorage.removeItem(marker);
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      version: 2,
+      values: { useOrangeAsMainColor: false },
+      preferences: { uiFontScale: "large" },
+    }),
+  );
+  const warn = t.mock.method(console, "warn", () => {});
+  const set = t.mock.method(sharedStorage, "setItem", () => {
+    throw new Error("test storage is read-only");
+  });
+  try {
+    assert.doesNotThrow(() => runtime.api.readSettings());
+    assert.equal(runtime.settings.get("useOrangeAsMainColor"), false);
+    assert.equal(runtime.settings.getPreference("uiFontScale"), "large");
+    assert.equal(localStorage.getItem(marker), null);
+    assert.equal(warn.mock.callCount(), 1);
+  } finally {
+    set.mock.restore();
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+    runtime.api.readSettings();
+  }
+});
+
+test("startup preserves unreadable settings and reloads them once storage recovers", (t) => {
+  const key = "MWITools_settings_v2";
+  const previous = localStorage.getItem(key);
+  const encoded = JSON.stringify({
+    version: 2,
+    values: { useOrangeAsMainColor: false },
+    preferences: { uiFontScale: "largest" },
+  });
+  localStorage.setItem(key, encoded);
+  const getItem = sharedStorage.getItem;
+  let failuresRemaining = Infinity;
+  const get = t.mock.method(sharedStorage, "getItem", (name, options) => {
+    if (name === key && failuresRemaining > 0) {
+      failuresRemaining -= 1;
+      throw new Error("storage temporarily unreadable");
+    }
+    return getItem.call(sharedStorage, name, options);
+  });
+  t.mock.method(console, "warn", () => {});
+
+  try {
+    assert.doesNotThrow(() => runtime.api.readSettings());
+    assert.equal(localStorage.getItem(key), encoded);
+
+    failuresRemaining = 1;
+    runtime.api.readSettings();
+    assert.equal(runtime.settings.get("useOrangeAsMainColor"), false);
+    assert.equal(runtime.settings.getPreference("uiFontScale"), "largest");
+  } finally {
+    get.mock.restore();
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+    runtime.api.readSettings();
+  }
 });
 
 test("the settings catalog exposes every persisted setting and enum preference", () => {
@@ -393,6 +506,15 @@ test("card settings render every visible setting with nested children and search
     true,
   );
   assert.equal(root.querySelectorAll(".mwi-settings-group").length, 10);
+  assert.equal(
+    root.querySelectorAll("[data-mwitools-settings-reset]").length,
+    11,
+  );
+  const originalConfirm = window.confirm;
+  window.confirm = () => false;
+  root.querySelector('[data-mwitools-settings-reset="all"]').click();
+  window.confirm = originalConfirm;
+  assert.ok(root.querySelector('[data-mwitools-settings-reset="all"]'));
   const performanceCard = root.querySelector(".mwi-performance-settings-card");
   assert.ok(performanceCard);
   assert.equal(
@@ -586,6 +708,59 @@ test("card settings render every visible setting with nested children and search
   );
   await runtime.features.disable("settingsUi");
   localStorage.removeItem(SETTINGS_POPOVER_SCROLL_KEY);
+});
+
+test("enabling either train setting enables the required procurement features", async () => {
+  const values = {
+    procurementAssistant: false,
+    semiAutoTrain: false,
+    taskTrainPlanner: false,
+  };
+  await runtime.settings.applyBatch({ values });
+  await runtime.settings.set("taskTrainPlanner", true);
+  assert.equal(runtime.settings.get("procurementAssistant"), true);
+  assert.equal(runtime.settings.get("semiAutoTrain"), true);
+  assert.equal(runtime.settings.get("taskTrainPlanner"), true);
+  await runtime.settings.applyBatch({ values });
+  await runtime.settings.set("semiAutoTrain", true);
+  assert.equal(runtime.settings.get("procurementAssistant"), true);
+  assert.equal(runtime.settings.get("taskTrainPlanner"), false);
+});
+
+test("settings reset restores defaults without touching other categories or saved records", async () => {
+  await runtime.settings.applyBatch({
+    values: { useOrangeAsMainColor: false, itemTooltip_prices: false },
+    preferences: { chatFontScale: "120", productionQuickCounts: "5,10" },
+  });
+  const marker = "MWITools_performance_profile_v1";
+  const previousMarker = localStorage.getItem(marker);
+  const historyKey = "MWITools_test_history_marker";
+  localStorage.setItem(marker, '{"completed":true}');
+  localStorage.setItem(historyKey, "history");
+  try {
+    await runtime.settings.reset("general");
+    assert.equal(runtime.settings.get("useOrangeAsMainColor"), true);
+    assert.equal(runtime.settings.getPreference("chatFontScale"), "100");
+    assert.equal(runtime.settings.get("itemTooltip_prices"), false);
+    assert.equal(
+      runtime.settings.getPreference("productionQuickCounts"),
+      "5,10",
+    );
+    assert.equal(localStorage.getItem("MWITools_ironCowChoice"), "off");
+    await runtime.settings.reset();
+    assert.equal(
+      runtime.settings.getPreference("productionQuickCounts"),
+      "10,100,300,500,1000,2000",
+    );
+    assert.deepEqual(JSON.parse(localStorage.getItem(marker)), {
+      completed: true,
+    });
+    assert.equal(localStorage.getItem(historyKey), "history");
+  } finally {
+    if (previousMarker === null) localStorage.removeItem(marker);
+    else localStorage.setItem(marker, previousMarker);
+    localStorage.removeItem(historyKey);
+  }
 });
 
 test("market autofill selects semantic plus and minus buttons", () => {

@@ -3,6 +3,7 @@ import { parseCompactNumber } from "../core/market.js";
 import { itemName } from "../core/localization.js";
 import {
   getLocalizedEntityName,
+  getGameTranslation,
   resolveLocalizedEntity,
 } from "../core/game-localization.js";
 import { createFrameScheduler } from "../core/frame-scheduler.js";
@@ -241,11 +242,9 @@ function getLiveActionTiming(host) {
 
   let durationPerAction = Number(bar.style?.getPropertyValue?.("--duration"));
   if (!Number.isFinite(durationPerAction) || durationPerAction <= 0) {
-    const text = runtime.api.getOriTextFromElement?.(
-      bar.querySelector('[class*="ProgressBar_text"]'),
+    durationPerAction = parseProductionDurationSeconds(
+      bar.querySelector('[class*="ProgressBar_text"]')?.textContent,
     );
-    const match = String(text ?? "").match(/[\d.,\s\u00a0\u202f]+/);
-    durationPerAction = match ? parseCompactNumber(match[0]) : null;
   }
   if (!Number.isFinite(durationPerAction) || durationPerAction <= 0) {
     return { durationPerAction: null, currentCycleRemaining: null };
@@ -276,7 +275,9 @@ function getNativeEnhancementCount(host, action) {
 }
 
 export function parseProductionDurationSeconds(value) {
-  const token = String(value ?? "").match(/[-+]?\d[\d\s\u00a0\u202f.,]*/)?.[0];
+  const token = String(value ?? "")
+    .trim()
+    .match(/^(\d[\d.,]*(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*s$/i)?.[1];
   if (!token) return null;
   const number = runtime.api.parseGameNumber(token);
   return Number.isFinite(number) && number > 0 ? number : null;
@@ -320,17 +321,32 @@ function productionQuickPresets() {
 }
 
 function getProductionPanelDuration(panel) {
-  for (const value of panel?.querySelectorAll(
-    'div[class*="SkillActionDetail_value"]',
-  ) ?? []) {
-    const text = String(
-      runtime.api.getOriTextFromElement?.(value) ?? "",
-    ).trim();
-    if (!/s\s*$/i.test(text)) continue;
-    const duration = parseProductionDurationSeconds(text);
-    if (duration) return duration;
+  const durationLabels = new Set([
+    "duration",
+    "持续时间",
+    "duração",
+    getGameTranslation("skillActionDetail.duration").trim().toLowerCase(),
+  ]);
+  const valueSelector = 'div[class*="SkillActionDetail_value"]';
+  let fallback = null;
+  let foundDurationLabel = false;
+  for (const value of panel?.querySelectorAll(valueSelector) ?? []) {
+    if (value.classList.contains("mwi-native-level-stat")) continue;
+    const duration = parseProductionDurationSeconds(value.textContent);
+    const labelElement = value.previousElementSibling;
+    const label = labelElement?.matches('div[class*="SkillActionDetail_label"]')
+      ? labelElement.textContent
+          .trim()
+          .replace(/[:：]$/, "")
+          .toLowerCase()
+      : "";
+    if (label && durationLabels.has(label)) {
+      foundDurationLabel = true;
+      if (duration !== null) return duration;
+    }
+    fallback ??= duration;
   }
-  return null;
+  return foundDurationLabel ? null : fallback;
 }
 
 function clearActionDashboard() {
@@ -1076,8 +1092,9 @@ function syncProductionDuration(panel, input, totalSeconds) {
     duration = document.createElement("span");
     duration.className = "mwi-production-duration-inline";
   }
-  duration.textContent = `${t("耗时", "Duration")} ${formatDuration(totalSeconds)}`;
-  target.append(duration);
+  const text = `${t("耗时", "Duration")} ${formatDuration(totalSeconds)}`;
+  if (duration.textContent !== text) duration.textContent = text;
+  if (duration.parentElement !== target) target.append(duration);
   return duration;
 }
 
@@ -1085,6 +1102,30 @@ function removeProductionDuration() {
   document
     .querySelectorAll(".mwi-production-duration-inline")
     .forEach((element) => element.remove());
+}
+
+function renderProductionDuration() {
+  if (!runtime.settings.get("actionPanel_totalTime")) {
+    removeProductionDuration();
+    return null;
+  }
+  const context = resolveActiveProductionPanelContext();
+  if (!context?.panel || !isProductionAction(context.actionHrid)) {
+    removeProductionDuration();
+    return null;
+  }
+  const projection = runtime.api.projectActionTiming(
+    context.actionHrid,
+    context.count ?? Infinity,
+    {
+      durationPerAction: getProductionPanelDuration(context.panel),
+    },
+  );
+  return syncProductionDuration(
+    context.panel,
+    context.input,
+    projection.totalSeconds,
+  );
 }
 
 function resolvePanelAction(panel) {
@@ -1153,7 +1194,7 @@ function renderProductionPanel() {
     document
       .querySelectorAll(".mwi-max-action-button")
       .forEach((button) => button.remove());
-    removeProductionDuration();
+    renderProductionDuration();
     return;
   }
   const context = resolveActiveProductionPanelContext();
@@ -1214,9 +1255,9 @@ function renderProductionPanel() {
       item.count ?? 0,
     ]),
   ]);
-  const hasDuration = Boolean(
-    panel.querySelector(".mwi-production-duration-inline"),
-  );
+  const showDuration = runtime.settings.get("actionPanel_totalTime");
+  const duration = panel.querySelector(".mwi-production-duration-inline");
+  const hasDuration = Boolean(duration) === showDuration;
   const needsMaxButton = Boolean(
     input &&
     findInfinityButton(panel, input) &&
@@ -1234,7 +1275,9 @@ function renderProductionPanel() {
     respectInventoryLimit: !Number.isFinite(count),
   });
   syncMaxButton(panel, input, projection.maxCraftable);
-  syncProductionDuration(panel, input, projection.totalSeconds);
+  if (showDuration)
+    syncProductionDuration(panel, input, projection.totalSeconds);
+  else duration?.remove();
   if (existingCard?.dataset.renderSignature === signature) return existingCard;
   let card = panel.querySelector("#mwi-production-summary");
   if (!card) {
@@ -1509,6 +1552,7 @@ runtime.features.register({
 Object.assign(runtime.api, {
   renderActionDashboard,
   renderProductionPanel,
+  renderProductionDuration,
   getProductionPanelDuration,
   parseProductionDurationSeconds,
   parseProductionQuickPresets,

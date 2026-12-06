@@ -1,3 +1,4 @@
+import { battleStorage } from "../../core/battle-storage.js";
 import { PLAYER_CACHE_LIMIT } from "./player-cache.js";
 import { GameAssets, Settings, VERSION } from "./00-bootstrap.js";
 import { runtime } from "../../core/runtime.js";
@@ -528,7 +529,7 @@ const ClassDebug = (() => {
   const bus = new EventTarget();
   let events = [];
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) || "[]");
+    const saved = JSON.parse(battleStorage.getItem(KEY) || "[]");
     if (Array.isArray(saved)) events = saved.slice(0, MAX_EVENTS);
   } catch (e) {}
 
@@ -608,7 +609,7 @@ const ClassDebug = (() => {
   }
   function save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify(events));
+      battleStorage.setItem(KEY, JSON.stringify(events));
     } catch (e) {}
   }
   function record(type, payload) {
@@ -768,9 +769,9 @@ const ClassProbe = (() => {
   }
   function load() {
     try {
-      const raw = localStorage.getItem(KEY) || "null";
+      const raw = battleStorage.getItem(KEY) || "null";
       if (raw.length > MAX_CAPTURE_CHARS * 1.5) {
-        localStorage.removeItem(KEY);
+        battleStorage.removeItem(KEY);
         return null;
       }
       const value = JSON.parse(raw);
@@ -791,7 +792,7 @@ const ClassProbe = (() => {
         "全量消息正文仅保留在当前页面内存中，请在刷新或关闭页面前下载";
       const summary = { ...state, fullMessages: [] };
       const encoded = JSON.stringify(summary);
-      localStorage.setItem(
+      battleStorage.setItem(
         KEY,
         encoded.length <= MAX_CAPTURE_CHARS * 1.5
           ? encoded

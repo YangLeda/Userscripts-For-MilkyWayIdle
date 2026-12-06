@@ -352,8 +352,9 @@ test("queue totals keep the finite prefix and stop at the first infinity", () =>
   assert.equal(rows[1].querySelector(".script_actionTime").textContent, "∞");
   assert.match(
     rows[2].querySelector(".script_actionTime").textContent,
-    /前序动作无限|After an infinite action/,
+    /^5分（完成时间未知：前序动作无限）$/,
   );
+  assert.equal(stale.parentElement, rows[2]);
 
   runtime.state.currentActionsHridList = [
     {
@@ -380,7 +381,27 @@ test("queue totals keep the finite prefix and stop at the first infinity", () =>
   );
   assert.match(
     rows[0].querySelector(".script_actionTime").textContent,
-    /前序动作无限|After an infinite action/,
+    /^10分（完成时间未知：前序动作无限）$/,
+  );
+
+  runtime.state.currentActionsHridList = [
+    {
+      id: "unavailable",
+      ordinal: 0,
+      actionHrid: "/actions/crafting/unknown",
+      maxCount: 1,
+      currentCount: 0,
+    },
+    runtime.state.currentActionsHridList[1],
+  ];
+  runtime.api.handleActionQueueMenueCalculateTime(menu);
+  assert.equal(
+    document.querySelector("#script_queueTotalTime").textContent,
+    "总时间：无法预计",
+  );
+  assert.equal(
+    rows[0].querySelector(".script_actionTime").textContent,
+    "10分（完成时间未知：前序动作无法预计）",
   );
 });
 

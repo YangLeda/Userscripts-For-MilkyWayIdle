@@ -138,11 +138,16 @@ function getExpectedOutputs(detail) {
   }));
 }
 
+let processingProductSource = null;
+let processingProductIndex = null;
+
 function getProcessingProductMap() {
+  const source = runtime.state.initData_actionDetailMap;
+  if (processingProductIndex && processingProductSource === source) {
+    return processingProductIndex;
+  }
   const result = new Map();
-  for (const [actionHrid, detail] of Object.entries(
-    runtime.state.initData_actionDetailMap ?? {},
-  )) {
+  for (const [actionHrid, detail] of Object.entries(source ?? {})) {
     if (!/(?:fabric|lumber|cheese)$/.test(actionHrid)) continue;
     const input = asArray(detail?.inputItems)[0];
     const output = asArray(detail?.outputItems)[0];
@@ -159,6 +164,8 @@ function getProcessingProductMap() {
       inputCount: 2,
     });
   }
+  processingProductSource = source;
+  processingProductIndex = result;
   return result;
 }
 
@@ -357,6 +364,37 @@ function getEffectiveTeaEffects(actionHrid, options = {}) {
     }
     drinkDetails.push({ itemHrid: drink.itemHrid });
   }
+  const sources = runtime.state.actionTypeBuffSources ?? {};
+  const consumableMap = sources.consumableActionTypeBuffsMap;
+  const consumables =
+    consumableMap == null ? null : asArray(consumableMap[detail.type]);
+  const pouchLevel = Number(options.guzzlingPouchLevel);
+  const hasPouchOverride = Number.isFinite(pouchLevel) && pouchLevel >= 0;
+  const otherBuffs = Object.entries(sources)
+    .filter(([source]) => source !== "consumableActionTypeBuffsMap")
+    .flatMap(([, map]) => asArray(map?.[detail.type]));
+  const effectiveBuff = (types, teaBase) => {
+    const sum = (buffs) =>
+      buffs.reduce(
+        (total, buff) =>
+          types.includes(buff?.typeHrid)
+            ? total +
+              (Number(buff.flatBoost) || 0) +
+              (Number(buff.ratioBoost) || 0)
+            : total,
+        0,
+      );
+    let consumed = consumables
+      ? sum(consumables)
+      : teaBase * concentrationMultiplier;
+    // A planning override replaces only the equipped tea contribution.
+    if (consumables && hasPouchOverride) {
+      consumed =
+        Math.max(0, consumed - teaBase * getDrinkConcentrationMultiplier()) +
+        teaBase * concentrationMultiplier;
+    }
+    return consumed + sum(otherBuffs);
+  };
   return {
     concentrationMultiplier,
     drinks: drinkDetails,
@@ -364,12 +402,15 @@ function getEffectiveTeaEffects(actionHrid, options = {}) {
     extraExp: base.extraExp * concentrationMultiplier,
     lessResource: Math.min(
       1,
-      Math.max(0, base.lessResource * concentrationMultiplier),
+      Math.max(0, effectiveBuff([BUFF_TYPES.artisan], base.lessResource)),
     ),
-    quantity: Math.max(0, base.quantity * concentrationMultiplier),
+    quantity: Math.max(
+      0,
+      effectiveBuff([BUFF_TYPES.gathering, BUFF_TYPES.gourmet], base.quantity),
+    ),
     upgradedProduct: Math.max(
       0,
-      base.upgradedProduct * concentrationMultiplier,
+      effectiveBuff(["/buff_types/processing"], base.upgradedProduct),
     ),
   };
 }
@@ -524,7 +565,7 @@ function getActionProductionProfile(actionOrHrid, context = {}) {
       missing: ["playerData"],
     };
   }
-  const timing = getEffectiveSeconds(actionHrid, detail, context);
+  const timing = getEffectiveSeconds(actionHrid, action, detail, context);
   const inputs = getDirectInputs(detail).map((input) => ({
     ...input,
     effectiveCount: getEffectiveInputCount(input, teaEffects.lessResource),
@@ -565,27 +606,31 @@ function getActionCount(action) {
   return Math.max(0, target - (Number.isFinite(current) ? current : 0));
 }
 
-function getEfficiencyMultiplier(actionHrid) {
-  const efficiency =
-    Number(runtime.api.getTotalEffiPercentage?.(actionHrid)) || 0;
-  return 1 + efficiency / 100;
-}
-
 function getActionSpeedPercent(actionHrid) {
   const authoritative = getActionBuffRatio(actionHrid, BUFF_TYPES.actionSpeed);
   if (authoritative !== null) return authoritative * 100;
   return Number(runtime.api.getToolsSpeedBuffByActionHrid?.(actionHrid)) || 0;
 }
 
-function getEffectiveSeconds(actionHrid, detail, context = {}) {
-  const efficiencyPercent = (getEfficiencyMultiplier(actionHrid) - 1) * 100;
+function getEffectiveSeconds(actionHrid, action, detail, context = {}) {
+  const primaryItemHrid =
+    detail.function === "/action_functions/alchemy"
+      ? getInventoryItemByHash(action.primaryItemHash)?.itemHrid
+      : undefined;
+  const efficiencyPercent =
+    Number(
+      runtime.api.getTotalEffiPercentage?.(actionHrid, false, {
+        primaryItemHrid,
+      }),
+    ) || 0;
+  const efficiencyMultiplier = 1 + efficiencyPercent / 100;
   const speedPercent = getActionSpeedPercent(actionHrid);
   const liveDuration = Number(context.durationPerAction);
   if (Number.isFinite(liveDuration) && liveDuration > 0) {
     return {
       cycleSeconds: liveDuration,
       efficiencyPercent,
-      secondsPerAction: liveDuration / getEfficiencyMultiplier(actionHrid),
+      secondsPerAction: liveDuration / efficiencyMultiplier,
       speedPercent,
       timingSource: "live",
     };
@@ -600,20 +645,20 @@ function getEffectiveSeconds(actionHrid, detail, context = {}) {
     baseSeconds,
     cycleSeconds,
     efficiencyPercent,
-    secondsPerAction: cycleSeconds / getEfficiencyMultiplier(actionHrid),
+    secondsPerAction: cycleSeconds / efficiencyMultiplier,
     speedPercent,
     timingSource: "calculated",
   };
 }
 
-function getProjectedTotalSeconds(actionHrid, count, timing, context = {}) {
+function getProjectedTotalSeconds(count, timing, context = {}) {
   if (!Number.isFinite(count)) return Infinity;
   if (!timing?.secondsPerAction) return null;
   const liveDuration = Number(context.durationPerAction);
   if (Number.isFinite(liveDuration) && liveDuration > 0) {
     const cycles = Math.max(
       count > 0 ? 1 : 0,
-      Math.round(count / getEfficiencyMultiplier(actionHrid)),
+      Math.round(count / (1 + timing.efficiencyPercent / 100)),
     );
     const currentCycleRemaining = Number(context.currentCycleRemainingSeconds);
     return cycles > 0 &&
@@ -649,7 +694,6 @@ function projectActionTiming(actionOrHrid, requestedCount, context = {}) {
     };
   }
   const totalSeconds = getProjectedTotalSeconds(
-    actionHrid,
     normalizedCount,
     profile.timing,
     context,
@@ -1110,7 +1154,6 @@ function projectAction(actionOrHrid, requestedCount, context = {}) {
   });
   const complete = selectedValuation.complete;
   const totalSeconds = getProjectedTotalSeconds(
-    actionHrid,
     executableCount,
     timing,
     context,

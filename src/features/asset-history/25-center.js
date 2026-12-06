@@ -412,11 +412,31 @@ export class AssetCenter {
     body.className = "ep-section-body";
     const options = document.createElement("div");
     options.className = "ep-profit-category-options";
+    const modeLabel = document.createElement("label");
+    modeLabel.textContent = this.t("盈亏口径 ", "P/L basis ");
+    const modeSelect = document.createElement("select");
+    modeSelect.dataset.profitMode = "";
+    for (const [value, zh, en] of [
+      ["components", "所选资产变化", "Selected assets"],
+      ["cash", "纯现金变化", "Cash balance change"],
+    ]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = this.t(zh, en);
+      modeSelect.append(option);
+    }
+    modeSelect.value = this.store.getProfitMode(this.scopeKey);
+    modeSelect.addEventListener("change", () => {
+      this.store.setProfitMode(modeSelect.value, this.scopeKey);
+      this.changed();
+    });
+    modeLabel.append(modeSelect);
+    body.append(modeLabel);
     const note = document.createElement("p");
     note.className = "ep-profit-category-note";
     note.textContent = this.t(
-      "选择计入每日盈亏的资产类别，自动保存；缺少历史分项时不可计算。",
-      "Choose assets included in daily P/L. Saved automatically; unavailable when historical components are missing.",
+      "所选资产盈亏扣除公会代币价值。现金模式比较背包金币余额。历史明细不足时显示不可计算。",
+      "Selected asset P/L excludes Guild Tokens. Cash mode compares wallet coin balances. Historical comparisons require a detailed record.",
     );
     selection.append(legend);
     for (const key of ASSET_COMPONENT_KEYS) {
@@ -424,6 +444,7 @@ export class AssetCenter {
       label.className = "ep-btn ep-profit-category";
       const input = document.createElement("input");
       input.type = "checkbox";
+      input.disabled = this.store.getProfitMode(this.scopeKey) === "cash";
       input.checked = this.store
         .getProfitCategories(this.scopeKey)
         .includes(key);
@@ -678,7 +699,7 @@ export class AssetCenter {
       if (!file) return;
       try {
         const backup = JSON.parse(await file.text());
-        if (backup?.__mwitools_backup__) {
+        if (backup?.__mwitools_backup__ && this.pendingImportMode === "full") {
           restoreSharedBackup(backup);
           this.store.reloadFromStorage();
         } else

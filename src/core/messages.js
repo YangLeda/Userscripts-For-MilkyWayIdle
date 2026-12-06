@@ -3,7 +3,28 @@ import { runtime } from "./runtime.js";
 let hooked = false;
 const queue = [];
 let scheduled = false;
+let paused = false;
+const MAX_STARTUP_MESSAGES = 128;
+const INITIAL_DATA_FRAME = /"type"\s*:\s*"init_(?:client|character)_data"/;
+
+function queueMessage(message) {
+  if (paused && queue.length >= MAX_STARTUP_MESSAGES) {
+    const disposable = queue.findIndex(
+      (frame) => typeof frame !== "string" || !INITIAL_DATA_FRAME.test(frame),
+    );
+    if (disposable >= 0) queue.splice(disposable, 1);
+    else if (typeof message === "string" && INITIAL_DATA_FRAME.test(message)) {
+      queue.shift();
+    } else return;
+  }
+  queue.push(message);
+}
+
 function drainMessages() {
+  if (paused) {
+    scheduled = false;
+    return;
+  }
   // Preserve frame order after the native listener returns. Microtasks keep
   // draining when background tabs throttle timers while sockets still deliver.
   const batch = queue.splice(0, 4);
@@ -29,11 +50,18 @@ const GAME_SOCKET_HOSTS = [
 function hookWS() {
   if (hooked) return;
 
-  const dataProperty = Object.getOwnPropertyDescriptor(
-    MessageEvent.prototype,
-    "data",
-  );
+  const EventConstructor =
+    (globalThis.unsafeWindow ?? globalThis.window ?? globalThis).MessageEvent ??
+    globalThis.MessageEvent;
+  const prototype = EventConstructor?.prototype;
+  const dataProperty = Object.getOwnPropertyDescriptor(prototype ?? {}, "data");
+  if (
+    typeof dataProperty?.get !== "function" ||
+    dataProperty.configurable === false
+  )
+    return false;
   const originalGet = dataProperty.get;
+  const delivered = new WeakSet();
 
   dataProperty.get = function hookedGet() {
     const socket = this.currentTarget;
@@ -50,10 +78,11 @@ function hookWS() {
     // The game's getter must always return its original payload, even when a
     // plugin handler fails. Plugin work runs after the native listener finishes.
     try {
-      Object.defineProperty(this, "data", { value: message });
-      queue.push(message);
+      if (delivered.has(this)) return message;
+      delivered.add(this);
+      queueMessage(message);
 
-      if (!scheduled) {
+      if (!paused && !scheduled) {
         scheduled = true;
         globalThis.queueMicrotask(drainMessages);
       }
@@ -63,8 +92,14 @@ function hookWS() {
     return message;
   };
 
-  Object.defineProperty(MessageEvent.prototype, "data", dataProperty);
-  hooked = true;
+  try {
+    Object.defineProperty(prototype, "data", dataProperty);
+    hooked = true;
+    return true;
+  } catch (error) {
+    console.warn("[MWITools] Game message hook unavailable", error);
+    return false;
+  }
 }
 
 /**
@@ -93,4 +128,20 @@ function handleMessage(message) {
   return message;
 }
 
-Object.assign(runtime.api, { hookWS, handleMessage });
+function pauseGameMessages() {
+  paused = true;
+}
+function resumeGameMessages() {
+  paused = false;
+  if (queue.length && !scheduled) {
+    scheduled = true;
+    globalThis.queueMicrotask(drainMessages);
+  }
+}
+Object.assign(runtime.api, {
+  hookWS,
+  handleMessage,
+  pauseGameMessages,
+  resumeGameMessages,
+});
+export { hookWS, pauseGameMessages, resumeGameMessages };

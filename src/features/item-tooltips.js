@@ -265,6 +265,10 @@ const tooltipObserver = new MutationObserver(async function (mutations) {
               anchor: added,
               actionHrid,
             });
+          } else {
+            clearHoverPanelContext(null, "profit", {
+              preserveTouchPress: true,
+            });
           }
         }
       }
@@ -306,14 +310,7 @@ function actionHridFromReactValue(value, depth = 0, seen = new Set()) {
     const actionHrid = gatheringActionHrid(value[key]);
     if (actionHrid) return actionHrid;
   }
-  for (const key of [
-    "actionDetail",
-    "action",
-    "detail",
-    "selectedAction",
-    "children",
-    "props",
-  ]) {
+  for (const key of ["actionDetail", "action", "detail", "children", "props"]) {
     const nested = value[key];
     if (Array.isArray(nested)) {
       for (const entry of nested) {
@@ -329,27 +326,40 @@ function actionHridFromReactValue(value, depth = 0, seen = new Set()) {
 }
 
 export function resolveGatheringActionFromElement(element) {
+  const candidates = [];
   for (let current = element; current; current = current.parentElement) {
-    const direct = gatheringActionHrid(
-      current.dataset?.actionHrid ?? current.getAttribute?.("data-action-hrid"),
-    );
-    if (direct) return direct;
+    const explicitHrid =
+      current.dataset?.actionHrid ?? current.getAttribute?.("data-action-hrid");
+    // A combat target must not borrow a previous gathering selection from an
+    // ancestor React state while the game is rebuilding its tooltip.
+    if (explicitHrid?.startsWith("/actions/"))
+      return gatheringActionHrid(explicitHrid);
+    candidates.push(current);
+    if (current.classList?.contains("MuiTooltip-popper")) break;
+  }
+  for (const current of candidates) {
     const key = reactFiberKey(current);
-    let fiber = key ? current[key] : null;
+    const firstFiber = key ? current[key] : null;
+    let fiber = firstFiber;
     for (let depth = 0; fiber && depth < 8; depth += 1) {
+      if (fiber !== firstFiber && fiber.stateNode?.nodeType === 1) break;
       for (const value of [
         fiber.memoizedProps,
         fiber.pendingProps,
-        fiber.memoizedState,
         fiber.stateNode?.props,
-        fiber.stateNode?.state,
       ]) {
+        const targetHrid = value?.actionHrid ?? value?.actionDetail?.hrid;
+        if (
+          typeof targetHrid === "string" &&
+          targetHrid.startsWith("/actions/")
+        ) {
+          return gatheringActionHrid(targetHrid);
+        }
         const fromFiber = actionHridFromReactValue(value);
         if (fromFiber) return fromFiber;
       }
       fiber = fiber.return;
     }
-    if (current.classList?.contains("MuiTooltip-popper")) break;
   }
 
   const texts = [
@@ -942,7 +952,10 @@ runtime.features.register({
       const card = gatheringCardFromEventTarget(event.target);
       if (!card || card.contains(event.relatedTarget)) return;
       const actionHrid = resolveGatheringActionFromElement(card);
-      if (!actionHrid) return;
+      if (!actionHrid) {
+        clearHoverPanelContext(null, "profit", { preserveTouchPress: true });
+        return;
+      }
       setHoverPanelContext({ kind: "profit", anchor: card, actionHrid });
     });
     scope.event(document, "mouseout", (event) => {

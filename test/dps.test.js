@@ -2652,13 +2652,15 @@ for (let index = 1; index <= 5; index += 1) {
 }
 assert(
   HistoryStore.getStoredByteSize() <= HistoryStore.maxHistoryBytes,
-  "DPS 历史缓存超过了 1 MB 硬上限",
+  "DPS 战斗数据超过了 500 KB 硬上限",
 );
 assert(
-  !HistoryStore.getAll().some(
+  HistoryStore.getAll().some(
     (entry) => entry.id === "byte-cap-favorite-oldest",
-  ) && HistoryStore.getAll().some((entry) => entry.id === "byte-cap-5"),
-  "DPS 字节上限没有优先删除最早记录，或错误保留了超限收藏",
+  ) && !HistoryStore.getAll().some((entry) => entry.id === "byte-cap-5"),
+  `DPS 字节上限没有优先保留收藏: ${HistoryStore.getAll()
+    .map((entry) => entry.id)
+    .join(", ")}`,
 );
 HistoryStore.push({
   id: "single-oversized-record",

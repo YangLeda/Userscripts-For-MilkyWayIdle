@@ -19,6 +19,8 @@ import {
   mergeDpsHistory,
 } from "./bounded-dps-history.js";
 
+import { battleStorage, isBattleDataKey } from "./battle-storage.js";
+
 const PREFIX = "MWITools_shared_v1:";
 const bases = new Map();
 const observed = new Set();
@@ -139,8 +141,7 @@ function indexRecordName(name) {
 function listNames() {
   if (!indexedNames) {
     indexedNames = new Map();
-    const historyMigrated =
-      globalThis.GM_getValue(historyHeadKey(), null) !== null;
+    const historyMigrated = battleStorage.getHead() !== null;
     const historyPrefix = recordPrefix(DPS_HISTORY_KEY);
     for (const name of globalThis.GM_listValues()) {
       if (
@@ -196,7 +197,7 @@ function setValues(values) {
 }
 function entriesFor(key, prepared = null) {
   if (key === DPS_HISTORY_KEY) {
-    const head = globalThis.GM_getValue(historyHeadKey(), null);
+    const head = battleStorage.getHead();
     if (head) return new Map([["[]", historyMirror(head)]]);
   }
   const prefix = recordPrefix(key);
@@ -332,50 +333,12 @@ function cleanupPlayerCacheFields(key) {
   historyCleanups.set(prefix, work);
 }
 
-function cleanupHistoryFields() {
-  const name = historyHeadKey();
-  if (cleanedHistories.has(name) || historyCleanups.has(name)) return;
-  const prefix = recordPrefix(DPS_HISTORY_KEY),
-    mirror = historyMirrorKey();
-  const recoveryPrefix = `${root()}recovery:`;
-  const work = (async () => {
-    // Snapshot only key names, and yield before touching legacy storage.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const names = globalThis
-      .GM_listValues()
-      .filter(
-        (key) =>
-          (key.startsWith(prefix) && key !== mirror) ||
-          (key.startsWith(recoveryPrefix) &&
-            key.includes(encodeURIComponent(DPS_HISTORY_KEY))),
-      );
-    const size = typeof globalThis.GM_deleteValues === "function" ? 128 : 32;
-    for (let index = 0; index < names.length; index += size) {
-      deleteStorageNames(names.slice(index, index + size));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    indexedNames = null;
-    cleanedHistories.add(name);
-  })()
-    .catch((error) => {
-      indexedNames = null;
-      cleanedHistories.add(name);
-      console.error(
-        "[MWITools] DPS history cleanup failed; retrying next startup",
-        error,
-      );
-    })
-    .finally(() => historyCleanups.delete(name));
-  historyCleanups.set(name, work);
-}
-
 function makeHistoryHead(entries, previous) {
-  const bounded = boundDpsHistory(entries),
-    ids = new Set(
-      bounded.map((entry) =>
-        String(entry.id || entry.combatKey || entry.date || entry.startedAt),
-      ),
-    );
+  const ids = new Set(
+    entries.map((entry) =>
+      String(entry.id || entry.combatKey || entry.date || entry.startedAt),
+    ),
+  );
   let removedThrough = previous?.removedThrough ?? 0;
   for (const entry of previous?.entries ?? []) {
     if (
@@ -390,61 +353,42 @@ function makeHistoryHead(entries, previous) {
   }
   return {
     version: 1,
-    entries: bounded,
+    revision: (previous?.revision ?? 0) + 1,
+    entries,
     removedThrough,
     updatedAt: Date.now(),
   };
 }
 
-function commitHistory(
-  entries,
-  previous = globalThis.GM_getValue(historyHeadKey(), null),
-) {
-  const head = makeHistoryHead(entries, previous);
-  // The authoritative snapshot is a single atomic GM write. Old releases can
-  // read the mirror, but their per-field writes cannot overwrite this head.
-  globalThis.GM_setValue(historyHeadKey(), head);
-  if (!equal(globalThis.GM_getValue(historyHeadKey(), null), head))
-    throw new Error(
-      (native()?.getItem("i18nextLng") ?? "").startsWith("zh")
-        ? "DPS 战斗历史快照校验失败"
-        : "DPS history snapshot verification failed",
-    );
+function commitHistory(update) {
+  const head = battleStorage.setHead((current) =>
+    makeHistoryHead(update(current), current),
+  );
   bases.delete(recordPrefix(DPS_HISTORY_KEY));
   snapshots.delete(recordPrefix(DPS_HISTORY_KEY));
   indexedNames = null;
-  historyBases.set(historyHeadKey(), head.entries);
+  historyBases.set(historyHeadKey(), head);
   try {
-    globalThis.GM_setValue(historyMirrorKey(), historyMirror(head));
-    globalThis.GM_setValue(
+    globalThis.GM_setValue?.(
       revisionKey(DPS_HISTORY_KEY),
       `${Date.now()}:${Math.random()}`,
     );
-    globalThis.GM_setValue(`${root()}changed`, {
+    globalThis.GM_setValue?.(`${root()}changed`, {
       key: DPS_HISTORY_KEY,
       at: Date.now(),
       nonce: Math.random(),
     });
   } catch (error) {
-    // The complete snapshot is already durable; never discard it because an
-    // optional compatibility mirror or notification could not be written.
-    console.error("[MWITools] DPS history mirror update failed", error);
+    console.error("[MWITools] DPS history notification failed", error);
   }
-  cleanupHistoryFields();
   return head;
 }
 
 function readHistoryHead() {
-  let head = globalThis.GM_getValue(historyHeadKey(), null);
-  if (!head) {
-    migrate(DPS_HISTORY_KEY);
-    const legacy = inflate(entriesFor(DPS_HISTORY_KEY));
-    if (legacy === undefined) return null;
-    head = commitHistory(boundDpsHistory(legacy));
-  }
+  const head = battleStorage.getHead();
+  if (!head) return null;
   if (head.version !== 1 || !Array.isArray(head.entries))
     throw new TypeError("Invalid DPS history snapshot");
-  cleanupHistoryFields();
   return head;
 }
 
@@ -553,17 +497,22 @@ function migrate(key) {
   globalThis.GM_setValue(marker, true);
 }
 export const sharedStorage = {
-  getItem(key) {
-    if (!available() || !shared(key)) return native()?.getItem(key) ?? null;
+  getItem(key, { fresh = false } = {}) {
     if (key === DPS_HISTORY_KEY) {
       observed.add(key);
-      const entries = readHistory();
-      if (entries === null) return null;
-      historyBases.set(historyHeadKey(), entries);
-      return JSON.stringify(entries);
+      const head = readHistoryHead();
+      if (!head) return null;
+      historyBases.set(historyHeadKey(), head);
+      return JSON.stringify(head.entries);
     }
+    if (isBattleDataKey(key)) return battleStorage.getItem(key);
+    if (!available() || !shared(key)) return native()?.getItem(key) ?? null;
     migrate(key);
     observed.add(canonical(key));
+    if (fresh) {
+      snapshots.delete(recordPrefix(key));
+      indexedNames = null;
+    }
     const entries = entriesFor(key);
     bases.set(recordPrefix(key), entries);
     const snapshot = snapshots.get(recordPrefix(key));
@@ -579,31 +528,38 @@ export const sharedStorage = {
     return snapshot.raw;
   },
   setItem(key, value) {
-    if (!available() || !shared(key)) return native()?.setItem(key, value);
     if (key === DPS_HISTORY_KEY) {
       const before = historyBases.get(historyHeadKey());
-      const head = readHistoryHead(),
-        current = head?.entries ?? [];
-      commitHistory(
-        mergeDpsHistory(
+      readHistoryHead();
+      const incoming = JSON.parse(String(value));
+      if (!Array.isArray(incoming)) throw new TypeError("Invalid DPS history");
+      commitHistory((head) => {
+        const current = head?.entries ?? [];
+        const stale =
+          before?.revision !== head?.revision ||
+          before?.removedThrough !== head?.removedThrough;
+        return mergeDpsHistory(
           current,
-          before ?? current,
-          boundDpsHistory(JSON.parse(String(value))),
-          head?.removedThrough ?? 0,
-        ),
-        head,
-      );
+          before?.entries ?? current,
+          incoming,
+          stale ? (head?.removedThrough ?? 0) : 0,
+        );
+      });
       return;
     }
+    if (isBattleDataKey(key)) return battleStorage.setItem(key, value);
+    if (!available() || !shared(key)) return native()?.setItem(key, value);
     migrate(key);
     write(key, String(value));
   },
   removeItem(key) {
-    if (!available() || !shared(key)) return native()?.removeItem(key);
     if (key === DPS_HISTORY_KEY) {
-      commitHistory([]);
+      readHistoryHead();
+      commitHistory(() => []);
       return;
     }
+    if (isBattleDataKey(key)) return battleStorage.removeItem(key);
+    if (!available() || !shared(key)) return native()?.removeItem(key);
     migrate(key);
     write(key, null);
   },
@@ -667,9 +623,15 @@ export function exportSharedBackup() {
   } else {
     for (let index = 0; index < (native()?.length ?? 0); index++) {
       const key = native().key(index);
-      if (shared(key) && !isRetiredGuildStorageKey(key))
+      if (
+        shared(key) &&
+        !isBattleDataKey(key) &&
+        !isRetiredGuildStorageKey(key)
+      )
         data[`local:${key}`] = native().getItem(key);
     }
+    const history = sharedStorage.getItem(DPS_HISTORY_KEY);
+    if (history !== null) data[`local:${DPS_HISTORY_KEY}`] = history;
   }
   return {
     __mwitools_backup__: true,
@@ -679,7 +641,7 @@ export function exportSharedBackup() {
     data,
   };
 }
-export function restoreSharedBackup(backup) {
+function validateSharedBackup(backup) {
   if (
     backup?.__mwitools_backup__ !== true ||
     backup.version !== 1 ||
@@ -689,6 +651,33 @@ export function restoreSharedBackup(backup) {
     backup.environment !== environment()
   )
     throw new TypeError("Invalid MWITools backup or environment");
+}
+
+export function readSharedBackupItem(backup, key) {
+  validateSharedBackup(backup);
+  const prefix = `record:${encodeURIComponent(key)}:`;
+  const entries = new Map();
+  for (const [encoded, record] of Object.entries(backup.data)) {
+    if (!encoded.startsWith(prefix)) continue;
+    const path = JSON.parse(decodeURIComponent(encoded.slice(prefix.length)));
+    if (
+      !Array.isArray(path) ||
+      path.some((part) => typeof part !== "string" || forbidden.has(part)) ||
+      !record ||
+      (record.deleted !== true &&
+        !["value", "object", "records"].includes(record.type))
+    ) {
+      throw new TypeError("Invalid shared backup item");
+    }
+    entries.set(JSON.stringify(path), record);
+  }
+  if (entries.size) return inflate(entries) ?? null;
+  const raw = backup.data[`local:${key}`];
+  return typeof raw === "string" ? JSON.parse(raw) : null;
+}
+
+export function restoreSharedBackup(backup) {
+  validateSharedBackup(backup);
   // Older backups may contain the retired sampler; never resurrect its archives.
   const entries = Object.entries(backup.data).filter(
     ([key]) =>
@@ -755,12 +744,8 @@ export function restoreSharedBackup(backup) {
       throw new TypeError("Incomplete DPS history backup");
     restoredHistory = boundDpsHistory(value ?? []);
   }
-  const oldHistoryHead = available()
-    ? globalThis.GM_getValue(historyHeadKey(), null)
-    : null;
-  const oldHistoryMirror = available()
-    ? globalThis.GM_getValue(historyMirrorKey(), null)
-    : null;
+  const oldHistoryHead = available() ? battleStorage.getHead() : null;
+  const oldBattleSnapshot = battleStorage.snapshot();
   const previous = entries.map(([key]) => [
     key,
     key.startsWith("local:")
@@ -780,8 +765,7 @@ export function restoreSharedBackup(backup) {
     }
     if (restoredHistory !== null) {
       const head = makeHistoryHead(restoredHistory, oldHistoryHead);
-      updates[historyHeadKey()] = head;
-      updates[historyMirrorKey()] = historyMirror(head);
+      battleStorage.setHead(head);
     }
     setValues(updates);
   } catch (error) {
@@ -795,8 +779,7 @@ export function restoreSharedBackup(backup) {
       else rollback[root() + key] = value ?? { deleted: true };
     }
     if (restoredHistory !== null) {
-      rollback[historyHeadKey()] = oldHistoryHead;
-      rollback[historyMirrorKey()] = oldHistoryMirror;
+      battleStorage.restore(oldBattleSnapshot);
     }
     setValues(rollback);
     snapshots.clear();
@@ -808,7 +791,6 @@ export function restoreSharedBackup(backup) {
   snapshots.clear();
   historyBases.clear();
   indexedNames = null;
-  if (restoredHistory !== null) cleanupHistoryFields();
   const changedKeys = new Set(
     entries
       .map(([key]) =>
@@ -841,8 +823,6 @@ if (typeof globalThis.GM_addValueChangeListener === "function") {
     (_name, _old, value, remote) => {
       if (!remote) return;
       indexedNames = null;
-      if (value?.key === DPS_HISTORY_KEY)
-        cleanedHistories.delete(historyHeadKey());
       // Also handle events from an older release that has no revision key.
       snapshots.delete(recordPrefix(value?.key));
       if (!observed.has(value?.key)) return;
@@ -903,7 +883,10 @@ export function prepareSharedHistory(key) {
 function localKeys() {
   return Array.from({ length: native()?.length ?? 0 }, (_, index) =>
     native().key(index),
-  ).filter((key) => shared(key) && !isRetiredGuildStorageKey(key));
+  ).filter(
+    (key) =>
+      shared(key) && !isBattleDataKey(key) && !isRetiredGuildStorageKey(key),
+  );
 }
 let migrationRun = null;
 // Used stores still migrate on first read. Import inactive stores after startup,

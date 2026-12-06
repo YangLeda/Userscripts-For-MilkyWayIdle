@@ -1,3 +1,4 @@
+import { BATTLE_STORAGE_KEY } from "../src/core/battle-storage.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -28,7 +29,7 @@ globalThis.GM_deleteValue = (key) => gm.delete(key);
 const a = await import("../src/core/shared-storage.js?bounded-a");
 const b = await import("../src/core/shared-storage.js?bounded-b");
 const prefix = `MWITools_shared_v1:live:record:${encodeURIComponent(DPS_HISTORY_KEY)}:`;
-const headKey = "MWITools_shared_v1:live:bounded:dps-history:v1";
+const headKey = BATTLE_STORAGE_KEY;
 const mirrorKey = prefix + encodeURIComponent("[]");
 let epoch = 1700000000000;
 test.beforeEach(() => {
@@ -83,9 +84,10 @@ test("migrate visible legacy history, verify the snapshot, then delete old field
     "cleanup yields after committing the verified snapshot",
   );
   await until(
-    () => [...gm.keys()].filter((key) => key.startsWith(prefix)).length === 1,
+    () => [...gm.keys()].filter((key) => key.startsWith(prefix)).length === 0,
   );
-  assert.deepEqual(gm.get(mirrorKey).value, [entry(1)]);
+  assert.deepEqual(gm.get(headKey).environments.live.head.entries, [entry(1)]);
+  assert.equal(gm.has(mirrorKey), false);
 });
 
 test("600 different fights retain ten histories and a constant number of GM records", () => {
@@ -100,7 +102,7 @@ test("600 different fights retain ten histories and a constant number of GM reco
   assert.equal(gm.size, firstSize);
   assert.equal(
     [...gm.keys()].filter((key) => key.startsWith(prefix)).length,
-    1,
+    0,
   );
   assert.equal([...gm.values()].filter((value) => value?.deleted).length, 0);
 });
@@ -206,6 +208,10 @@ test("new backups round trip and legacy field backups import without recreating 
 });
 
 test("partial restore failures roll back the authoritative history snapshot", () => {
+  a.sharedStorage.setItem(
+    "MWITools_restore_fixture",
+    JSON.stringify({ before: true }),
+  );
   const backup = a.exportSharedBackup();
   write([entry(7), ...read()]);
   const before = read();
@@ -243,7 +249,7 @@ test("history keeps favorites, caps non-favorites and enforces its UTF-8 byte bu
   );
   assert.ok(
     new globalThis.TextEncoder().encode(JSON.stringify(unicode)).length <=
-      1_000_000,
+      500_000,
   );
   assert.ok(unicode.length > 0 && unicode.length < 30);
 });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWITools
 // @namespace    http://tampermonkey.net/
-// @version      26.4.23
+// @version      26.4.24
 // @updateURL    https://update.greasyfork.org/scripts/494467/MWITools.meta.js
 // @downloadURL  https://update.greasyfork.org/scripts/494467/MWITools.user.js
 // @description  Tools for MilkyWayIdle. Includes a feedback center, action projections, market insights, asset history, DPS/HPS statistics, inventory tools, tasks, and guild utilities.
@@ -15,6 +15,7 @@
 // @match        https://shykai.github.io/MWICombatSimulatorTest/dist/*
 // @match        https://mooneycalc.netlify.app/*
 // @match        https://mooneycalc.vercel.app/*
+// @run-at       document-start
 // @grant        GM_addStyle
 // @grant        GM.xmlHttpRequest
 // @grant        GM_xmlhttpRequest
@@ -97,121 +98,6 @@
 			mod,
 		)
 	);
-
-	// src/core/retired-guild-storage.js
-	function isRetiredGuildStorageKey(key) {
-		return (
-			key === "MWITools_xp_history_v1" ||
-			/^(MWITools_xp_history_v2:|MWITools_xp_migrated:|MWITools_xp_object_migrated_v2:)/.test(key)
-		);
-	}
-	function isRetiredGuildStorageName(name) {
-		if (isRetiredGuildStorageKey(name)) return !0;
-		let match = String(name).match(/^MWITools_shared_v1:(live|test):(record|revision|migration|recovery):(.*)$/);
-		if (!match) return !1;
-		let [, , kind, remainder] = match;
-		try {
-			if (kind === "record" || kind === "revision") {
-				let split = remainder.indexOf(":");
-				if (kind === "record" && split < 0) return !1;
-				let encoded = kind === "record" ? remainder.slice(0, split) : remainder;
-				return isRetiredGuildStorageKey(decodeURIComponent(encoded));
-			}
-			return kind === "recovery"
-				? isRetiredGuildStorageName(decodeURIComponent(remainder))
-				: /:MWITools_xp_history_v1$|:(MWITools_xp_history_v2|MWITools_xp_migrated|MWITools_xp_object_migrated_v2):/.test(
-						remainder,
-					);
-		} catch {
-			return !1;
-		}
-	}
-	async function cleanupRetiredGuildStorage(host = globalThis) {
-		let counts = { local: 0, shared: 0, failed: 0, database: "unavailable" },
-			langText4 = (zh, en) => (/^zh/i.test(host.navigator?.language ?? "en") ? zh : en),
-			yieldTask = () => new Promise((resolve) => host.setTimeout(resolve, 0)),
-			failure = (phase, error) => {
-				((counts.failed += 1),
-					host.console?.warn?.(
-						"[MWITools] Retired guild storage cleanup failed; retrying on next startup",
-						phase,
-						error,
-					));
-			},
-			database = new Promise((resolve) => {
-				if (!host.indexedDB?.deleteDatabase) return resolve();
-				let timer,
-					finish = (status) => {
-						(host.clearTimeout(timer), (counts.database = status), resolve());
-					};
-				try {
-					let request2 = host.indexedDB.deleteDatabase("MWIToolsHistory");
-					((timer = host.setTimeout(() => finish("pending"), 500)),
-						(request2.onsuccess = () => {
-							finish("deleted");
-						}),
-						(request2.onerror = () => {
-							(failure("database", request2.error), finish("failed"));
-						}),
-						(request2.onblocked = () => {
-							(host.console?.warn?.(
-								"[MWITools] Guild history database deletion blocked by an older tab; close that tab and reload",
-							),
-								finish("blocked"));
-						}));
-				} catch (error) {
-					(failure("database", error), finish("failed"));
-				}
-			});
-		try {
-			let storage = host.localStorage,
-				names = Array.from({ length: storage?.length ?? 0 }, (_, index) => storage.key(index)).filter(
-					isRetiredGuildStorageName,
-				);
-			for (let index = 0; index < names.length; index += 32) {
-				await yieldTask();
-				for (let name of names.slice(index, index + 32)) (storage.removeItem(name), (counts.local += 1));
-			}
-		} catch (error) {
-			failure("local", error);
-		}
-		try {
-			if (typeof host.GM_listValues == "function") {
-				let names = host.GM_listValues().filter(isRetiredGuildStorageName),
-					bulk = typeof host.GM_deleteValues == "function";
-				if (names.length && !bulk && typeof host.GM_deleteValue != "function")
-					throw new Error(langText4("脚本管理器的存储删除接口不可用", "Userscript storage deletion API unavailable"));
-				let size = bulk ? 128 : 32;
-				for (let index = 0; index < names.length; index += size) {
-					await yieldTask();
-					let batch = names.slice(index, index + size);
-					if (bulk) await host.GM_deleteValues(batch);
-					else for (let name of batch) await host.GM_deleteValue(name);
-					counts.shared += batch.length;
-				}
-				if (names.length && host.GM_listValues().some(isRetiredGuildStorageName))
-					throw new Error(
-						langText4(
-							"旧公会经验存储仍存在，将在下次启动重试清理",
-							"Retired guild keys remain; cleanup will retry on next startup",
-						),
-					);
-			}
-		} catch (error) {
-			failure("shared", error);
-		}
-		return (
-			await database,
-			(counts.local || counts.shared) &&
-				host.console?.info?.("[MWITools] Removed retired guild XP storage", {
-					...counts,
-				}),
-			counts
-		);
-	}
-	var init_retired_guild_storage = __esm({
-		"src/core/retired-guild-storage.js"() {},
-	});
 
 	// src/core/runtime.js
 	function resolveCharacterId(payload) {
@@ -574,6 +460,761 @@
 				};
 			},
 		});
+
+	// src/core/messages.js
+	function queueMessage(message) {
+		if (paused && queue.length >= MAX_STARTUP_MESSAGES) {
+			let disposable = queue.findIndex((frame) => typeof frame != "string" || !INITIAL_DATA_FRAME.test(frame));
+			if (disposable >= 0) queue.splice(disposable, 1);
+			else if (typeof message == "string" && INITIAL_DATA_FRAME.test(message)) queue.shift();
+			else return;
+		}
+		queue.push(message);
+	}
+	function drainMessages() {
+		if (paused) {
+			scheduled = !1;
+			return;
+		}
+		let batch = queue.splice(0, 4);
+		for (let message of batch)
+			try {
+				handleMessage(message);
+			} catch (error) {
+				console.error("[MWITools] Game message processing failed", error);
+			}
+		queue.length ? globalThis.queueMicrotask(drainMessages) : (scheduled = !1);
+	}
+	function hookWS() {
+		if (hooked) return;
+		let prototype = (
+				(globalThis.unsafeWindow ?? globalThis.window ?? globalThis).MessageEvent ?? globalThis.MessageEvent
+			)?.prototype,
+			dataProperty = Object.getOwnPropertyDescriptor(prototype ?? {}, "data");
+		if (typeof dataProperty?.get != "function" || dataProperty.configurable === !1) return !1;
+		let originalGet = dataProperty.get,
+			delivered = /* @__PURE__ */ new WeakSet();
+		dataProperty.get = function () {
+			let socket = this.currentTarget;
+			if (
+				!socket ||
+				(typeof socket.send != "function" && typeof socket.addEventListener != "function") ||
+				!GAME_SOCKET_HOSTS.some((host) => String(socket.url ?? "").includes(host))
+			)
+				return originalGet.call(this);
+			let message = originalGet.call(this);
+			try {
+				if (delivered.has(this)) return message;
+				(delivered.add(this),
+					queueMessage(message),
+					!paused && !scheduled && ((scheduled = !0), globalThis.queueMicrotask(drainMessages)));
+			} catch (error) {
+				console.error("[MWITools] Message hook failed", error);
+			}
+			return message;
+		};
+		try {
+			return (Object.defineProperty(prototype, "data", dataProperty), (hooked = !0), !0);
+		} catch (error) {
+			return (console.warn("[MWITools] Game message hook unavailable", error), !1);
+		}
+	}
+	function handleMessage(message) {
+		let payload;
+		try {
+			payload = JSON.parse(message);
+		} catch {
+			return (runtime.dispatchMessage({ type: "__non_json_message__" }, message), message);
+		}
+		return (
+			payload?.type &&
+				(runtime.api.applyGameMessage(payload),
+				payload.type === "init_character_data" &&
+					runtime.features
+						.handleCharacterData(payload)
+						.catch((error) => console.error("[MWITools] Character initialization failed", error)),
+				runtime.dispatchMessage(payload, message)),
+			message
+		);
+	}
+	function pauseGameMessages() {
+		paused = !0;
+	}
+	function resumeGameMessages() {
+		((paused = !1), queue.length && !scheduled && ((scheduled = !0), globalThis.queueMicrotask(drainMessages)));
+	}
+	var hooked,
+		queue,
+		scheduled,
+		paused,
+		MAX_STARTUP_MESSAGES,
+		INITIAL_DATA_FRAME,
+		GAME_SOCKET_HOSTS,
+		init_messages = __esm({
+			"src/core/messages.js"() {
+				init_runtime();
+				((hooked = !1),
+					(queue = []),
+					(scheduled = !1),
+					(paused = !1),
+					(MAX_STARTUP_MESSAGES = 128),
+					(INITIAL_DATA_FRAME = /"type"\s*:\s*"init_(?:client|character)_data"/));
+				GAME_SOCKET_HOSTS = [
+					"api.milkywayidle.com/ws",
+					"api-test.milkywayidle.com/ws",
+					"api.milkywayidlecn.com/ws",
+					"api-test.milkywayidlecn.com/ws",
+				];
+				Object.assign(runtime.api, {
+					hookWS,
+					handleMessage,
+					pauseGameMessages,
+					resumeGameMessages,
+				});
+			},
+		});
+
+	// src/core/combat-fragments.js
+	function compactCombatFragments(parts, limit = 100) {
+		if (!Array.isArray(parts)) return [];
+		let valid = parts.filter((part) => part && typeof part == "object");
+		if (valid.length <= limit) return valid;
+		let count = valid.length - limit + 1;
+		return [
+			valid.slice(0, count).reduce((left, right) => ({
+				startedAt: left.startedAt || right.startedAt,
+				endedAt: right.endedAt,
+				reason: "较早重连片段（合并） / Earlier reconnect fragments (combined)",
+				durationMs: (Number(left.durationMs) || 0) + (Number(right.durationMs) || 0),
+				teamDamage: (Number(left.teamDamage) || 0) + (Number(right.teamDamage) || 0),
+				players: sumStats(left.players, right.players),
+				combinedFragments: (left.combinedFragments || 1) + (right.combinedFragments || 1),
+			})),
+			...valid.slice(count),
+		];
+	}
+	var sumStats,
+		init_combat_fragments = __esm({
+			"src/core/combat-fragments.js"() {
+				sumStats = (left, right) =>
+					typeof left == "number" || typeof right == "number"
+						? (Number(left) || 0) + (Number(right) || 0)
+						: (left && typeof left == "object") || (right && typeof right == "object")
+							? Object.fromEntries(
+									[.../* @__PURE__ */ new Set([...Object.keys(left || {}), ...Object.keys(right || {})])].map((key) => [
+										key,
+										sumStats(left?.[key], right?.[key]),
+									]),
+								)
+							: right || left;
+			},
+		});
+
+	// src/core/bounded-dps-history.js
+	function boundDpsHistory(entries) {
+		if (!Array.isArray(entries)) throw new TypeError("Invalid DPS history");
+		let counts = /* @__PURE__ */ new Map(),
+			seen = /* @__PURE__ */ new Set(),
+			result = [],
+			bytes = 2,
+			size = (raw) =>
+				typeof globalThis.TextEncoder == "function"
+					? new globalThis.TextEncoder().encode(raw).length
+					: new Blob([raw]).size;
+		for (let entry of [...entries].sort(
+			(a, b) => +(b.favorite === !0) - +(a.favorite === !0) || timestamp(b) - timestamp(a),
+		)) {
+			let key = id(entry);
+			if (!entry || typeof entry != "object" || !key || seen.has(key)) continue;
+			seen.add(key);
+			let type = entry.type || "combat",
+				count = counts.get(type) || 0;
+			if (entry.favorite !== !0 && count >= 10) continue;
+			let boundedEntry = Array.isArray(entry.fragments)
+					? { ...entry, fragments: compactCombatFragments(entry.fragments) }
+					: entry,
+				cost = size(JSON.stringify(boundedEntry)) + (result.length ? 1 : 0);
+			bytes + cost > MAX_DPS_HISTORY_BYTES ||
+				((bytes += cost), entry.favorite !== !0 && counts.set(type, count + 1), result.push(boundedEntry));
+		}
+		return result.sort((a, b) => timestamp(b) - timestamp(a));
+	}
+	function mergeDpsHistory(current, before, incoming, removedThrough = 0) {
+		let base = new Map(before.map((entry) => [id(entry), entry])),
+			next = new Map(incoming.map((entry) => [id(entry), entry])),
+			merged = new Map(current.map((entry) => [id(entry), entry]));
+		for (let key of base.keys()) next.has(key) || merged.delete(key);
+		for (let [key, entry] of next) {
+			if (!base.has(key)) {
+				if (removedThrough > 0 && !merged.has(key) && timestamp(entry) <= removedThrough) continue;
+				merged.set(key, entry);
+				continue;
+			}
+			if (!merged.has(key)) continue;
+			let previous = base.get(key),
+				value = { ...merged.get(key) };
+			for (let field of /* @__PURE__ */ new Set([...Object.keys(previous), ...Object.keys(entry)]))
+				equal(previous[field], entry[field]) ||
+					(Object.hasOwn(entry, field)
+						? Object.defineProperty(value, field, {
+								value: entry[field],
+								enumerable: !0,
+								configurable: !0,
+								writable: !0,
+							})
+						: delete value[field]);
+			merged.set(key, value);
+		}
+		return [...merged.values()].sort((a, b) => timestamp(b) - timestamp(a));
+	}
+	var DPS_HISTORY_KEY,
+		MAX_DPS_HISTORY_BYTES,
+		equal,
+		id,
+		timestamp,
+		init_bounded_dps_history = __esm({
+			"src/core/bounded-dps-history.js"() {
+				init_combat_fragments();
+				((DPS_HISTORY_KEY = "kikimeter:history:v2"),
+					(MAX_DPS_HISTORY_BYTES = 5e5),
+					(equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)),
+					(id = (entry) => String(entry?.id || entry?.combatKey || entry?.date || entry?.startedAt || "")),
+					(timestamp = (entry) => {
+						let value = Date.parse(entry?.endedAt ?? entry?.date ?? entry?.startedAt ?? "");
+						return Number.isFinite(value) ? value : 0;
+					}));
+			},
+		});
+
+	// src/core/battle-storage.js
+	function upgradeLegacyHistory(entries) {
+		return entries
+			.filter((entry) => entry && typeof entry == "object")
+			.map((entry, index) => ({
+				...entry,
+				schemaVersion: 2,
+				id: "legacy-" + (entry.date || index),
+				type: entry.type || "combat",
+				characterId: "legacy",
+				combatKey: "legacy-" + index,
+				startedAt: entry.date,
+				endedAt: entry.date,
+				durationMs: (entry.durationSeconds || 0) * 1e3,
+				fragments: [
+					{
+						reason: "旧版记录",
+						startedAt: entry.date,
+						endedAt: entry.date,
+						durationMs: (entry.durationSeconds || 0) * 1e3,
+						teamDamage: entry.teamDamage || 0,
+					},
+				],
+			}));
+	}
+	function battleStorageBytes(value) {
+		return new globalThis.TextEncoder().encode(JSON.stringify({ [BATTLE_STORAGE_KEY]: value })).length;
+	}
+	function createBattleStorage(host = globalThis) {
+		let memory = null,
+			cleanup4 = null,
+			lastRemoval = null,
+			environment2 = () => (String(host.location?.hostname ?? "").startsWith("test.") ? "test" : "live"),
+			available2 = () => typeof host.GM_getValue == "function" && typeof host.GM_setValue == "function",
+			empty = () => ({
+				version: 1,
+				revision: 0,
+				environments: {},
+				checkedOrigins: [],
+			}),
+			read = () => {
+				let value = available2() ? host.GM_getValue(BATTLE_STORAGE_KEY, null) : memory;
+				if (value && (value.version !== 1 || !value.environments))
+					throw new TypeError("Invalid battle storage snapshot");
+				return value ? clone(value) : empty();
+			},
+			part = (value, env) => (value.environments[env] ??= { head: null, data: {} }),
+			report = (removed) => {
+				(!removed.history && !removed.favorites) ||
+					((lastRemoval = removed),
+					host.console?.warn?.("[MWITools] Battle storage limit: removed records", removed),
+					typeof host.CustomEvent == "function" &&
+						host.dispatchEvent?.(
+							new host.CustomEvent("mwitools-battle-storage-cleaned", {
+								detail: removed,
+							}),
+						));
+			};
+		function bound(value, checkHistory = !0) {
+			let removed = { history: 0, favorites: 0 },
+				candidates = [];
+			for (let state of Object.values(value.environments))
+				if (((state.data ??= {}), checkHistory && state.head)) {
+					let original = state.head.entries;
+					state.head.entries = boundDpsHistory(original);
+					let kept = new Set(state.head.entries.map(entryId));
+					for (let entry of original)
+						kept.has(entryId(entry)) ||
+							((state.head.removedThrough = Math.max(state.head.removedThrough || 0, time(entry))),
+							removed[entry?.favorite ? "favorites" : "history"]++);
+				}
+			if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) return removed;
+			for (let state of Object.values(value.environments))
+				for (let key of Object.keys(state.data).sort(
+					(a, b) => Number(a.includes("active")) - Number(b.includes("active")),
+				)) {
+					if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) break;
+					delete state.data[key];
+				}
+			if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) return removed;
+			for (let [env, state] of Object.entries(value.environments))
+				for (let entry of state.head?.entries ?? []) candidates.push({ env, entry });
+			candidates.sort(
+				(a, b) => +(a.entry.favorite === !0) - +(b.entry.favorite === !0) || time(a.entry) - time(b.entry),
+			);
+			for (let { env, entry } of candidates) {
+				if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) break;
+				let head = value.environments[env].head;
+				((head.entries = head.entries.filter((candidate) => candidate !== entry)),
+					(head.removedThrough = Math.max(head.removedThrough || 0, time(entry))),
+					removed[entry.favorite ? "favorites" : "history"]++);
+			}
+			if (battleStorageBytes(value) > MAX_BATTLE_STORAGE_BYTES)
+				throw new RangeError("Battle storage metadata exceeds its budget");
+			return removed;
+		}
+		function write2(value, { checkHistory = !0, before = null } = {}) {
+			let removed = bound(value, checkHistory);
+			if (available2()) {
+				if (
+					(before !== null && (host.GM_getValue(BATTLE_STORAGE_KEY, null)?.revision ?? 0) !== before) ||
+					(host.GM_setValue(BATTLE_STORAGE_KEY, value),
+					JSON.stringify(host.GM_getValue(BATTLE_STORAGE_KEY, null)) !== JSON.stringify(value))
+				)
+					return null;
+			} else memory = clone(value);
+			return (report(removed), value);
+		}
+		function mutate(update, checkHistory = !0) {
+			for (let attempt = 0; attempt < 3; attempt++) {
+				let value = read(),
+					before = value.revision ?? 0,
+					result = update(value);
+				value.revision = before + 1;
+				let committed = write2(value, { before, checkHistory });
+				if (committed) return { committed, result };
+			}
+			throw new Error(runtime.config.isZH ? "战斗存储写入校验失败。" : "Battle storage snapshot verification failed");
+		}
+		function inflate2(records, path = [], childrenByPath = null) {
+			if (!childrenByPath) {
+				childrenByPath = /* @__PURE__ */ new Map();
+				for (let encoded of records.keys()) {
+					let path2 = parse(encoded);
+					if (!Array.isArray(path2) || !path2.length) continue;
+					let parent = JSON.stringify(path2.slice(0, -1));
+					(childrenByPath.has(parent) || childrenByPath.set(parent, /* @__PURE__ */ new Set()),
+						childrenByPath.get(parent).add(path2.at(-1)));
+				}
+			}
+			let node = records.get(JSON.stringify(path));
+			if (!node || node.deleted) return;
+			if (node.type === "value") return node.value;
+			let children = childrenByPath.get(JSON.stringify(path)) ?? /* @__PURE__ */ new Set(),
+				result = {};
+			for (let child of children) {
+				if (["__proto__", "constructor", "prototype"].includes(child)) continue;
+				let value = inflate2(records, [...path, child], childrenByPath);
+				value !== void 0 && (result[child] = value);
+			}
+			return node.type === "records"
+				? [.../* @__PURE__ */ new Set([...(node.order ?? []), ...children])]
+						.filter((key) => Object.hasOwn(result, key))
+						.map((key) => result[key])
+				: result;
+		}
+		function importLegacy(value) {
+			let deletes = [],
+				names = typeof host.GM_listValues == "function" ? host.GM_listValues() : [];
+			value.checkedLegacyEnvironments ??= [];
+			for (let env of ["live", "test"]) {
+				let state = part(value, env),
+					root2 = `MWITools_shared_v1:${env}:`,
+					prefix = `${root2}record:${encodeURIComponent(DPS_HISTORY_KEY)}:`,
+					oldPrefix = `${root2}record:${encodeURIComponent(LEGACY_HISTORY_KEY)}:`,
+					headKey = `${root2}bounded:dps-history:v1`,
+					legacy = available2() ? host.GM_getValue(headKey, null) : null,
+					fields = names.filter((key) => key.startsWith(prefix)),
+					oldFields = names.filter((key) => key.startsWith(oldPrefix)),
+					checked = value.checkedLegacyEnvironments.includes(env);
+				if (
+					(!checked && !state.head && legacy?.entries && (state.head = legacy),
+					!checked && !state.head && fields.length)
+				) {
+					let entries = inflate2(
+						new Map(fields.map((key) => [decodeURIComponent(key.slice(prefix.length)), host.GM_getValue(key)])),
+					);
+					Array.isArray(entries) &&
+						(state.head = {
+							version: 1,
+							entries,
+							removedThrough: 0,
+							updatedAt: Date.now(),
+						});
+				}
+				if (!checked && !state.head && oldFields.length) {
+					let entries = inflate2(
+						new Map(oldFields.map((key) => [decodeURIComponent(key.slice(oldPrefix.length)), host.GM_getValue(key)])),
+					);
+					Array.isArray(entries) &&
+						(state.head = {
+							version: 1,
+							entries: upgradeLegacyHistory(entries),
+							removedThrough: 0,
+							updatedAt: Date.now(),
+						});
+				}
+				(available2() &&
+					typeof host.GM_listValues == "function" &&
+					!checked &&
+					value.checkedLegacyEnvironments.push(env),
+					(checked || state.head) &&
+						deletes.push(
+							headKey,
+							...fields,
+							...oldFields,
+							...names.filter(
+								(key) =>
+									key.startsWith(`${root2}recovery:`) &&
+									[DPS_HISTORY_KEY, LEGACY_HISTORY_KEY].some((candidate) =>
+										key.includes(encodeURIComponent(candidate)),
+									),
+							),
+						));
+			}
+			let origin = host.location?.origin,
+				local = ORIGINS.includes(origin) ? host.localStorage : null,
+				localDeletes = [],
+				keys = Array.from({ length: local?.length ?? 0 }, (_, index) => local.key(index));
+			keys.sort((a, b) => +(b === DPS_HISTORY_KEY) - +(a === DPS_HISTORY_KEY));
+			for (let key of keys) {
+				if (!isBattleDataKey(key)) continue;
+				let state = part(value, environment2());
+				if (!value.checkedOrigins.includes(origin)) {
+					let legacy = parse(local.getItem(key));
+					if (key === DPS_HISTORY_KEY && Array.isArray(legacy)) {
+						let previous = state.head?.entries ?? [],
+							seen = new Set(previous.map(entryId)),
+							floor = state.head?.removedThrough || 0,
+							additions = legacy.filter(
+								(entry) => entryId(entry) && !seen.has(entryId(entry)) && (!floor || time(entry) > floor),
+							);
+						((state.head ??= {
+							version: 1,
+							entries: [],
+							removedThrough: 0,
+							updatedAt: Date.now(),
+						}),
+							state.head.entries.push(...additions));
+					} else
+						key === LEGACY_HISTORY_KEY
+							? Array.isArray(legacy) &&
+								!state.head &&
+								(state.head = {
+									version: 1,
+									entries: upgradeLegacyHistory(legacy),
+									removedThrough: 0,
+									updatedAt: Date.now(),
+								})
+							: legacy && !key.includes("player-cache") && !key.includes("class-") && (state.data[key] ??= legacy);
+				}
+				localDeletes.push(key);
+			}
+			if (
+				(ORIGINS.includes(origin) && !value.checkedOrigins.includes(origin) && value.checkedOrigins.push(origin),
+				available2() && names.includes("new_battle"))
+			) {
+				let state = part(value, environment2());
+				(!value.legacyBattleImported &&
+					!value.lastBattleEnvironment &&
+					((state.data.new_battle ??= parse(host.GM_getValue("new_battle", null))),
+					(value.lastBattleEnvironment = environment2())),
+					(value.legacyBattleImported = !0),
+					deletes.push("new_battle"));
+			}
+			for (let key of names) {
+				if (!/^MWITools_shared_v1:(live|test):/.test(key)) continue;
+				let decoded;
+				try {
+					decoded = decodeURIComponent(key);
+				} catch {
+					continue;
+				}
+				if (
+					(/record:kikimeter:settings:v[34]:\["(?:classCache|weaponCache)"/.test(decoded) && deletes.push(key),
+					decoded.includes(":recovery:"))
+				) {
+					let recovery = host.GM_getValue(key, null);
+					if (/^kikimeter:settings:v[34]$/.test(recovery?.key)) {
+						let raw = parse(recovery.raw);
+						raw &&
+							(Object.hasOwn(raw, "classCache") || Object.hasOwn(raw, "weaponCache")) &&
+							(delete raw.classCache,
+							delete raw.weaponCache,
+							host.GM_setValue(key, { ...recovery, raw: JSON.stringify(raw) }));
+					}
+				}
+			}
+			return { deletes: [...new Set(deletes)], localDeletes };
+		}
+		let getHead = (env = environment2()) => {
+			let value = read();
+			if (!value.environments[env]?.head && !(available2() ? host.GM_getValue(BATTLE_STORAGE_KEY, null) : memory)) {
+				let { committed, result } = mutate(importLegacy);
+				return (
+					removeLegacy(result).catch((error) =>
+						host.console?.warn?.("[MWITools] Legacy battle cleanup incomplete", error),
+					),
+					clone(committed.environments[env]?.head ?? null)
+				);
+			}
+			return clone(value.environments[env]?.head ?? null);
+		};
+		async function removeLegacy({ deletes, localDeletes }) {
+			if (
+				available2() &&
+				!(deletes.length && typeof host.GM_deleteValue != "function" && typeof host.GM_deleteValues != "function")
+			) {
+				for (let i = 0; i < deletes.length; i += 128) {
+					await new Promise((resolve) => (host.setTimeout ?? setTimeout)(resolve, 0));
+					let batch = deletes.slice(i, i + 128);
+					if (typeof host.GM_deleteValues == "function") await host.GM_deleteValues(batch);
+					else for (let key of batch) await host.GM_deleteValue(key);
+				}
+				for (let key of localDeletes) host.localStorage?.removeItem?.(key);
+			}
+		}
+		return {
+			getHead,
+			setHead(head, env = environment2()) {
+				let { committed } = mutate((value) => {
+					let state = part(value, env);
+					state.head = clone(typeof head == "function" ? head(state.head) : head);
+				});
+				return clone(committed.environments[env].head);
+			},
+			getItem(key) {
+				let store = read(),
+					env =
+						key === "new_battle" && !ORIGINS.includes(host.location?.origin)
+							? (store.lastBattleEnvironment ?? environment2())
+							: environment2(),
+					value = store.environments[env]?.data[key];
+				return value == null ? null : JSON.stringify(value);
+			},
+			setItem(key, raw) {
+				let env = environment2();
+				mutate((value) => {
+					((part(value, env).data[key] = parse(raw)), key === "new_battle" && (value.lastBattleEnvironment = env));
+				}, !1);
+			},
+			removeItem(key) {
+				mutate((value) => {
+					delete part(value, environment2()).data[key];
+				}, !1);
+			},
+			snapshot: read,
+			restore(snapshot) {
+				return mutate((value) => {
+					let revision = value.revision;
+					for (let key of Object.keys(value)) delete value[key];
+					Object.assign(value, clone(snapshot), { revision });
+				}).committed;
+			},
+			status() {
+				let value = read();
+				return {
+					persistent: available2(),
+					bytes: battleStorageBytes(value),
+					limit: MAX_BATTLE_STORAGE_BYTES,
+					legacyCleanupAvailable:
+						available2() &&
+						typeof host.GM_listValues == "function" &&
+						(typeof host.GM_deleteValue == "function" || typeof host.GM_deleteValues == "function"),
+					uncheckedOrigins: ORIGINS.filter((origin) => !value.checkedOrigins.includes(origin)),
+					lastRemoval,
+				};
+			},
+			maintain() {
+				return (
+					cleanup4 ||
+					((cleanup4 = (async () => {
+						let { result } = mutate(importLegacy);
+						await removeLegacy(result);
+					})().finally(() => {
+						cleanup4 = null;
+					})),
+					cleanup4)
+				);
+			},
+		};
+	}
+	var BATTLE_STORAGE_KEY,
+		MAX_BATTLE_STORAGE_BYTES,
+		BATTLE_CLEANUP_INTERVAL_MS,
+		ORIGINS,
+		isBattleGameOrigin,
+		LEGACY_HISTORY_KEY,
+		clone,
+		parse,
+		time,
+		entryId,
+		isBattleDataKey,
+		battleStorage,
+		init_battle_storage = __esm({
+			"src/core/battle-storage.js"() {
+				init_bounded_dps_history();
+				init_runtime();
+				((BATTLE_STORAGE_KEY = "MWITools_battle_store_v1"),
+					(MAX_BATTLE_STORAGE_BYTES = 5e5),
+					(BATTLE_CLEANUP_INTERVAL_MS = 600 * 1e3),
+					(ORIGINS = [
+						"https://www.milkywayidle.com",
+						"https://test.milkywayidle.com",
+						"https://www.milkywayidlecn.com",
+						"https://milkywayidlecn.com",
+					]),
+					(isBattleGameOrigin = (origin) => ORIGINS.includes(origin)),
+					(LEGACY_HISTORY_KEY = "kikimeter:history:v1"),
+					(clone = (value) => JSON.parse(JSON.stringify(value))),
+					(parse = (value) => {
+						try {
+							return typeof value == "string" ? JSON.parse(value) : value;
+						} catch {
+							return null;
+						}
+					}),
+					(time = (entry) => Date.parse(entry?.endedAt ?? entry?.date ?? entry?.startedAt) || 0),
+					(entryId = (entry) => String(entry?.id || entry?.combatKey || entry?.date || entry?.startedAt || "")));
+				isBattleDataKey = (key) =>
+					key === "new_battle" || /^kikimeter:(history|active|player-cache|class-debug|class-probe):/.test(key);
+				battleStorage = createBattleStorage();
+			},
+		});
+
+	// src/core/retired-guild-storage.js
+	function isRetiredGuildStorageKey(key) {
+		return (
+			key === "MWITools_xp_history_v1" ||
+			/^(MWITools_xp_history_v2:|MWITools_xp_migrated:|MWITools_xp_object_migrated_v2:)/.test(key)
+		);
+	}
+	function isRetiredGuildStorageName(name) {
+		if (isRetiredGuildStorageKey(name)) return !0;
+		let match = String(name).match(/^MWITools_shared_v1:(live|test):(record|revision|migration|recovery):(.*)$/);
+		if (!match) return !1;
+		let [, , kind, remainder] = match;
+		try {
+			if (kind === "record" || kind === "revision") {
+				let split = remainder.indexOf(":");
+				if (kind === "record" && split < 0) return !1;
+				let encoded = kind === "record" ? remainder.slice(0, split) : remainder;
+				return isRetiredGuildStorageKey(decodeURIComponent(encoded));
+			}
+			return kind === "recovery"
+				? isRetiredGuildStorageName(decodeURIComponent(remainder))
+				: /:MWITools_xp_history_v1$|:(MWITools_xp_history_v2|MWITools_xp_migrated|MWITools_xp_object_migrated_v2):/.test(
+						remainder,
+					);
+		} catch {
+			return !1;
+		}
+	}
+	async function cleanupRetiredGuildStorage(host = globalThis) {
+		let counts = { local: 0, shared: 0, failed: 0, database: "unavailable" },
+			langText4 = (zh, en) => (/^zh/i.test(host.navigator?.language ?? "en") ? zh : en),
+			yieldTask = () => new Promise((resolve) => host.setTimeout(resolve, 0)),
+			failure = (phase, error) => {
+				((counts.failed += 1),
+					host.console?.warn?.(
+						"[MWITools] Retired guild storage cleanup failed; retrying on next startup",
+						phase,
+						error,
+					));
+			},
+			database = new Promise((resolve) => {
+				if (!host.indexedDB?.deleteDatabase) return resolve();
+				let timer,
+					finish = (status) => {
+						(host.clearTimeout(timer), (counts.database = status), resolve());
+					};
+				try {
+					let request2 = host.indexedDB.deleteDatabase("MWIToolsHistory");
+					((timer = host.setTimeout(() => finish("pending"), 500)),
+						(request2.onsuccess = () => {
+							finish("deleted");
+						}),
+						(request2.onerror = () => {
+							(failure("database", request2.error), finish("failed"));
+						}),
+						(request2.onblocked = () => {
+							(host.console?.warn?.(
+								"[MWITools] Guild history database deletion blocked by an older tab; close that tab and reload",
+							),
+								finish("blocked"));
+						}));
+				} catch (error) {
+					(failure("database", error), finish("failed"));
+				}
+			});
+		try {
+			let storage = host.localStorage,
+				names = Array.from({ length: storage?.length ?? 0 }, (_, index) => storage.key(index)).filter(
+					isRetiredGuildStorageName,
+				);
+			for (let index = 0; index < names.length; index += 32) {
+				await yieldTask();
+				for (let name of names.slice(index, index + 32)) (storage.removeItem(name), (counts.local += 1));
+			}
+		} catch (error) {
+			failure("local", error);
+		}
+		try {
+			if (typeof host.GM_listValues == "function") {
+				let names = host.GM_listValues().filter(isRetiredGuildStorageName),
+					bulk = typeof host.GM_deleteValues == "function";
+				if (names.length && !bulk && typeof host.GM_deleteValue != "function")
+					throw new Error(langText4("脚本管理器的存储删除接口不可用", "Userscript storage deletion API unavailable"));
+				let size = bulk ? 128 : 32;
+				for (let index = 0; index < names.length; index += size) {
+					await yieldTask();
+					let batch = names.slice(index, index + size);
+					if (bulk) await host.GM_deleteValues(batch);
+					else for (let name of batch) await host.GM_deleteValue(name);
+					counts.shared += batch.length;
+				}
+				if (names.length && host.GM_listValues().some(isRetiredGuildStorageName))
+					throw new Error(
+						langText4(
+							"旧公会经验存储仍存在，将在下次启动重试清理",
+							"Retired guild keys remain; cleanup will retry on next startup",
+						),
+					);
+			}
+		} catch (error) {
+			failure("shared", error);
+		}
+		return (
+			await database,
+			(counts.local || counts.shared) &&
+				host.console?.info?.("[MWITools] Removed retired guild XP storage", {
+					...counts,
+				}),
+			counts
+		);
+	}
+	var init_retired_guild_storage = __esm({
+		"src/core/retired-guild-storage.js"() {},
+	});
 
 	// node_modules/lz-string/libs/lz-string.js
 	var require_lz_string = __commonJS({
@@ -1096,116 +1737,6 @@
 			},
 		});
 
-	// src/core/combat-fragments.js
-	function compactCombatFragments(parts, limit = 100) {
-		if (!Array.isArray(parts)) return [];
-		let valid = parts.filter((part) => part && typeof part == "object");
-		if (valid.length <= limit) return valid;
-		let count = valid.length - limit + 1;
-		return [
-			valid.slice(0, count).reduce((left, right) => ({
-				startedAt: left.startedAt || right.startedAt,
-				endedAt: right.endedAt,
-				reason: "较早重连片段（合并） / Earlier reconnect fragments (combined)",
-				durationMs: (Number(left.durationMs) || 0) + (Number(right.durationMs) || 0),
-				teamDamage: (Number(left.teamDamage) || 0) + (Number(right.teamDamage) || 0),
-				players: sumStats(left.players, right.players),
-				combinedFragments: (left.combinedFragments || 1) + (right.combinedFragments || 1),
-			})),
-			...valid.slice(count),
-		];
-	}
-	var sumStats,
-		init_combat_fragments = __esm({
-			"src/core/combat-fragments.js"() {
-				sumStats = (left, right) =>
-					typeof left == "number" || typeof right == "number"
-						? (Number(left) || 0) + (Number(right) || 0)
-						: (left && typeof left == "object") || (right && typeof right == "object")
-							? Object.fromEntries(
-									[.../* @__PURE__ */ new Set([...Object.keys(left || {}), ...Object.keys(right || {})])].map((key) => [
-										key,
-										sumStats(left?.[key], right?.[key]),
-									]),
-								)
-							: right || left;
-			},
-		});
-
-	// src/core/bounded-dps-history.js
-	function boundDpsHistory(entries) {
-		if (!Array.isArray(entries)) throw new TypeError("Invalid DPS history");
-		let counts = /* @__PURE__ */ new Map(),
-			seen = /* @__PURE__ */ new Set(),
-			result = [],
-			bytes = 2,
-			size = (raw) =>
-				typeof globalThis.TextEncoder == "function"
-					? new globalThis.TextEncoder().encode(raw).length
-					: new Blob([raw]).size;
-		for (let entry of [...entries].sort((a, b) => timestamp(b) - timestamp(a))) {
-			let key = id(entry);
-			if (!entry || typeof entry != "object" || !key || seen.has(key)) continue;
-			seen.add(key);
-			let type = entry.type || "combat",
-				count = counts.get(type) || 0;
-			if (entry.favorite !== !0 && count >= 10) continue;
-			let boundedEntry = Array.isArray(entry.fragments)
-					? { ...entry, fragments: compactCombatFragments(entry.fragments) }
-					: entry,
-				cost = size(JSON.stringify(boundedEntry)) + (result.length ? 1 : 0);
-			bytes + cost > MAX_DPS_HISTORY_BYTES ||
-				((bytes += cost), entry.favorite !== !0 && counts.set(type, count + 1), result.push(boundedEntry));
-		}
-		return result;
-	}
-	function mergeDpsHistory(current, before, incoming, removedThrough = 0) {
-		let base = new Map(before.map((entry) => [id(entry), entry])),
-			next = new Map(incoming.map((entry) => [id(entry), entry])),
-			merged = new Map(current.map((entry) => [id(entry), entry]));
-		for (let key of base.keys()) next.has(key) || merged.delete(key);
-		for (let [key, entry] of next) {
-			if (!base.has(key)) {
-				if (removedThrough > 0 && !merged.has(key) && timestamp(entry) <= removedThrough) continue;
-				merged.set(key, entry);
-				continue;
-			}
-			if (!merged.has(key)) continue;
-			let previous = base.get(key),
-				value = { ...merged.get(key) };
-			for (let field of /* @__PURE__ */ new Set([...Object.keys(previous), ...Object.keys(entry)]))
-				equal(previous[field], entry[field]) ||
-					(Object.hasOwn(entry, field)
-						? Object.defineProperty(value, field, {
-								value: entry[field],
-								enumerable: !0,
-								configurable: !0,
-								writable: !0,
-							})
-						: delete value[field]);
-			merged.set(key, value);
-		}
-		return boundDpsHistory([...merged.values()].sort((a, b) => timestamp(b) - timestamp(a)));
-	}
-	var DPS_HISTORY_KEY,
-		MAX_DPS_HISTORY_BYTES,
-		equal,
-		id,
-		timestamp,
-		init_bounded_dps_history = __esm({
-			"src/core/bounded-dps-history.js"() {
-				init_combat_fragments();
-				((DPS_HISTORY_KEY = "kikimeter:history:v2"),
-					(MAX_DPS_HISTORY_BYTES = 1e6),
-					(equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)),
-					(id = (entry) => String(entry?.id || entry?.combatKey || entry?.date || entry?.startedAt || "")),
-					(timestamp = (entry) => {
-						let value = Date.parse(entry?.endedAt ?? entry?.date ?? entry?.startedAt ?? "");
-						return Number.isFinite(value) ? value : 0;
-					}));
-			},
-		});
-
 	// src/core/shared-storage.js
 	function flatten(value, path = [], output = /* @__PURE__ */ new Map()) {
 		let key = JSON.stringify(path);
@@ -1269,7 +1800,7 @@
 	function listNames() {
 		if (!indexedNames) {
 			indexedNames = /* @__PURE__ */ new Map();
-			let historyMigrated = globalThis.GM_getValue(historyHeadKey(), null) !== null,
+			let historyMigrated = battleStorage.getHead() !== null,
 				historyPrefix = recordPrefix(DPS_HISTORY_KEY);
 			for (let name of globalThis.GM_listValues())
 				isDerivedPlayerCacheName(name) || (historyMigrated && name.startsWith(historyPrefix)) || indexRecordName(name);
@@ -1309,7 +1840,7 @@
 	}
 	function entriesFor(key, prepared = null) {
 		if (key === DPS_HISTORY_KEY) {
-			let head = globalThis.GM_getValue(historyHeadKey(), null);
+			let head = battleStorage.getHead();
 			if (head) return /* @__PURE__ */ new Map([["[]", historyMirror(head)]]);
 		}
 		let prefix = recordPrefix(key),
@@ -1381,91 +1912,50 @@
 			.finally(() => historyCleanups.delete(prefix));
 		historyCleanups.set(prefix, work);
 	}
-	function cleanupHistoryFields() {
-		let name = historyHeadKey();
-		if (cleanedHistories.has(name) || historyCleanups.has(name)) return;
-		let prefix = recordPrefix(DPS_HISTORY_KEY),
-			mirror = historyMirrorKey(),
-			recoveryPrefix = `${root()}recovery:`,
-			work = (async () => {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-				let names = globalThis
-						.GM_listValues()
-						.filter(
-							(key) =>
-								(key.startsWith(prefix) && key !== mirror) ||
-								(key.startsWith(recoveryPrefix) && key.includes(encodeURIComponent(DPS_HISTORY_KEY))),
-						),
-					size = typeof globalThis.GM_deleteValues == "function" ? 128 : 32;
-				for (let index = 0; index < names.length; index += size)
-					(deleteStorageNames(names.slice(index, index + size)),
-						await new Promise((resolve) => setTimeout(resolve, 0)));
-				((indexedNames = null), cleanedHistories.add(name));
-			})()
-				.catch((error) => {
-					((indexedNames = null),
-						cleanedHistories.add(name),
-						console.error("[MWITools] DPS history cleanup failed; retrying next startup", error));
-				})
-				.finally(() => historyCleanups.delete(name));
-		historyCleanups.set(name, work);
-	}
 	function makeHistoryHead(entries, previous) {
-		let bounded = boundDpsHistory(entries),
-			ids = new Set(bounded.map((entry) => String(entry.id || entry.combatKey || entry.date || entry.startedAt))),
+		let ids = new Set(entries.map((entry) => String(entry.id || entry.combatKey || entry.date || entry.startedAt))),
 			removedThrough = previous?.removedThrough ?? 0;
 		for (let entry of previous?.entries ?? [])
 			ids.has(String(entry.id || entry.combatKey || entry.date || entry.startedAt)) ||
 				(removedThrough = Math.max(removedThrough, Date.parse(entry.endedAt ?? entry.date ?? entry.startedAt) || 0));
 		return {
 			version: 1,
-			entries: bounded,
+			revision: (previous?.revision ?? 0) + 1,
+			entries,
 			removedThrough,
 			updatedAt: Date.now(),
 		};
 	}
-	function commitHistory(entries, previous = globalThis.GM_getValue(historyHeadKey(), null)) {
-		let head = makeHistoryHead(entries, previous);
-		if ((globalThis.GM_setValue(historyHeadKey(), head), !equal2(globalThis.GM_getValue(historyHeadKey(), null), head)))
-			throw new Error(
-				(native()?.getItem("i18nextLng") ?? "").startsWith("zh")
-					? "DPS 战斗历史快照校验失败"
-					: "DPS history snapshot verification failed",
-			);
+	function commitHistory(update) {
+		let head = battleStorage.setHead((current) => makeHistoryHead(update(current), current));
 		(bases.delete(recordPrefix(DPS_HISTORY_KEY)),
 			snapshots.delete(recordPrefix(DPS_HISTORY_KEY)),
 			(indexedNames = null),
-			historyBases.set(historyHeadKey(), head.entries));
+			historyBases.set(historyHeadKey(), head));
 		try {
-			(globalThis.GM_setValue(historyMirrorKey(), historyMirror(head)),
-				globalThis.GM_setValue(revisionKey(DPS_HISTORY_KEY), `${Date.now()}:${Math.random()}`),
-				globalThis.GM_setValue(`${root()}changed`, {
+			(globalThis.GM_setValue?.(revisionKey(DPS_HISTORY_KEY), `${Date.now()}:${Math.random()}`),
+				globalThis.GM_setValue?.(`${root()}changed`, {
 					key: DPS_HISTORY_KEY,
 					at: Date.now(),
 					nonce: Math.random(),
 				}));
 		} catch (error) {
-			console.error("[MWITools] DPS history mirror update failed", error);
+			console.error("[MWITools] DPS history notification failed", error);
 		}
-		return (cleanupHistoryFields(), head);
+		return head;
 	}
 	function readHistoryHead() {
-		let head = globalThis.GM_getValue(historyHeadKey(), null);
-		if (!head) {
-			migrate(DPS_HISTORY_KEY);
-			let legacy = inflate(entriesFor(DPS_HISTORY_KEY));
-			if (legacy === void 0) return null;
-			head = commitHistory(boundDpsHistory(legacy));
-		}
+		let head = battleStorage.getHead();
+		if (!head) return null;
 		if (head.version !== 1 || !Array.isArray(head.entries)) throw new TypeError("Invalid DPS history snapshot");
-		return (cleanupHistoryFields(), head);
+		return head;
 	}
 	function readHistory() {
 		return readHistoryHead()?.entries ?? null;
 	}
 	function write(key, raw, { migration = !1 } = {}) {
 		let before = bases.get(recordPrefix(key)) ?? entriesFor(key),
-			next = raw === null ? /* @__PURE__ */ new Map() : flatten(parse(raw)),
+			next = raw === null ? /* @__PURE__ */ new Map() : flatten(parse2(raw)),
 			current = entriesFor(key),
 			updates = {},
 			merged = new Map(current);
@@ -1491,9 +1981,9 @@
 			for (let length = parts.length; length >= 0 && sourceUpdatedAt === null; length--)
 				for (let field of ["updatedAt", "recordedAt", "modifiedAt"]) {
 					let value2 = next.get(JSON.stringify([...parts.slice(0, length), field]))?.value,
-						time = typeof value2 == "number" ? value2 : Date.parse(value2);
-					if (Number.isFinite(time)) {
-						sourceUpdatedAt = time;
+						time2 = typeof value2 == "number" ? value2 : Date.parse(value2);
+					if (Number.isFinite(time2)) {
+						sourceUpdatedAt = time2;
 						break;
 					}
 				}
@@ -1587,11 +2077,17 @@
 					for (let [path, entry] of entriesFor(logical))
 						data[prefix.slice(root().length) + encodeURIComponent(path)] = entry;
 			}
-		} else
+		} else {
 			for (let index = 0; index < (native()?.length ?? 0); index++) {
 				let key = native().key(index);
-				shared(key) && !isRetiredGuildStorageKey(key) && (data[`local:${key}`] = native().getItem(key));
+				shared(key) &&
+					!isBattleDataKey(key) &&
+					!isRetiredGuildStorageKey(key) &&
+					(data[`local:${key}`] = native().getItem(key));
 			}
+			let history = sharedStorage.getItem(DPS_HISTORY_KEY);
+			history !== null && (data[`local:${DPS_HISTORY_KEY}`] = history);
+		}
 		return {
 			__mwitools_backup__: !0,
 			version: 1,
@@ -1600,7 +2096,7 @@
 			data,
 		};
 	}
-	function restoreSharedBackup(backup) {
+	function validateSharedBackup(backup) {
 		if (
 			backup?.__mwitools_backup__ !== !0 ||
 			backup.version !== 1 ||
@@ -1610,6 +2106,29 @@
 			backup.environment !== environment()
 		)
 			throw new TypeError("Invalid MWITools backup or environment");
+	}
+	function readSharedBackupItem(backup, key) {
+		validateSharedBackup(backup);
+		let prefix = `record:${encodeURIComponent(key)}:`,
+			entries = /* @__PURE__ */ new Map();
+		for (let [encoded, record] of Object.entries(backup.data)) {
+			if (!encoded.startsWith(prefix)) continue;
+			let path = JSON.parse(decodeURIComponent(encoded.slice(prefix.length)));
+			if (
+				!Array.isArray(path) ||
+				path.some((part) => typeof part != "string" || forbidden.has(part)) ||
+				!record ||
+				(record.deleted !== !0 && !["value", "object", "records"].includes(record.type))
+			)
+				throw new TypeError("Invalid shared backup item");
+			entries.set(JSON.stringify(path), record);
+		}
+		if (entries.size) return inflate(entries) ?? null;
+		let raw = backup.data[`local:${key}`];
+		return typeof raw == "string" ? JSON.parse(raw) : null;
+	}
+	function restoreSharedBackup(backup) {
+		validateSharedBackup(backup);
 		let entries = Object.entries(backup.data).filter(
 			([key]) =>
 				!isDerivedPlayerCacheName(key) &&
@@ -1654,8 +2173,8 @@
 				throw new TypeError("Incomplete DPS history backup");
 			restoredHistory = boundDpsHistory(value ?? []);
 		}
-		let oldHistoryHead = available() ? globalThis.GM_getValue(historyHeadKey(), null) : null,
-			oldHistoryMirror = available() ? globalThis.GM_getValue(historyMirrorKey(), null) : null,
+		let oldHistoryHead = available() ? battleStorage.getHead() : null,
+			oldBattleSnapshot = battleStorage.snapshot(),
 			previous = entries.map(([key]) => [
 				key,
 				key.startsWith("local:")
@@ -1676,7 +2195,7 @@
 				}
 			if (restoredHistory !== null) {
 				let head = makeHistoryHead(restoredHistory, oldHistoryHead);
-				((updates[historyHeadKey()] = head), (updates[historyMirrorKey()] = historyMirror(head)));
+				battleStorage.setHead(head);
 			}
 			setValues(updates);
 		} catch (error) {
@@ -1689,8 +2208,7 @@
 					rollback[root() + key] = value ?? { deleted: !0 };
 				}
 			throw (
-				restoredHistory !== null &&
-					((rollback[historyHeadKey()] = oldHistoryHead), (rollback[historyMirrorKey()] = oldHistoryMirror)),
+				restoredHistory !== null && battleStorage.restore(oldBattleSnapshot),
 				setValues(rollback),
 				snapshots.clear(),
 				historyBases.clear(),
@@ -1698,11 +2216,7 @@
 				error
 			);
 		}
-		(bases.clear(),
-			snapshots.clear(),
-			historyBases.clear(),
-			(indexedNames = null),
-			restoredHistory !== null && cleanupHistoryFields());
+		(bases.clear(), snapshots.clear(), historyBases.clear(), (indexedNames = null));
 		let changedKeys = new Set(
 			entries
 				.map(([key]) =>
@@ -1725,7 +2239,7 @@
 	}
 	function localKeys() {
 		return Array.from({ length: native()?.length ?? 0 }, (_, index) => native().key(index)).filter(
-			(key) => shared(key) && !isRetiredGuildStorageKey(key),
+			(key) => shared(key) && !isBattleDataKey(key) && !isRetiredGuildStorageKey(key),
 		);
 	}
 	function scheduleSharedMigration() {
@@ -1771,7 +2285,7 @@
 		shared,
 		available,
 		native,
-		parse,
+		parse2,
 		identity,
 		historyHeadKey,
 		historyMirrorKey,
@@ -1783,6 +2297,7 @@
 				init_retired_guild_storage();
 				init_packed_history();
 				init_bounded_dps_history();
+				init_battle_storage();
 				((PREFIX = "MWITools_shared_v1:"),
 					(bases = /* @__PURE__ */ new Map()),
 					(observed = /* @__PURE__ */ new Set()),
@@ -1806,7 +2321,7 @@
 						typeof globalThis.GM_setValue == "function" &&
 						typeof globalThis.GM_listValues == "function"),
 					(native = () => globalThis.localStorage),
-					(parse = (raw) => {
+					(parse2 = (raw) => {
 						try {
 							return JSON.parse(raw);
 						} catch {
@@ -1833,16 +2348,17 @@
 						updatedAt: head.updatedAt,
 					})));
 				sharedStorage = {
-					getItem(key) {
-						if (!available() || !shared(key)) return native()?.getItem(key) ?? null;
+					getItem(key, { fresh = !1 } = {}) {
 						if (key === DPS_HISTORY_KEY) {
 							observed.add(key);
-							let entries2 = readHistory();
-							return entries2 === null
-								? null
-								: (historyBases.set(historyHeadKey(), entries2), JSON.stringify(entries2));
+							let head = readHistoryHead();
+							return head ? (historyBases.set(historyHeadKey(), head), JSON.stringify(head.entries)) : null;
 						}
-						(migrate(key), observed.add(canonical(key)));
+						if (isBattleDataKey(key)) return battleStorage.getItem(key);
+						if (!available() || !shared(key)) return native()?.getItem(key) ?? null;
+						(migrate(key),
+							observed.add(canonical(key)),
+							fresh && (snapshots.delete(recordPrefix(key)), (indexedNames = null)));
 						let entries = entriesFor(key);
 						bases.set(recordPrefix(key), entries);
 						let snapshot = snapshots.get(recordPrefix(key));
@@ -1853,30 +2369,34 @@
 						return snapshot.raw;
 					},
 					setItem(key, value) {
-						if (!available() || !shared(key)) return native()?.setItem(key, value);
 						if (key === DPS_HISTORY_KEY) {
-							let before = historyBases.get(historyHeadKey()),
-								head = readHistoryHead(),
-								current = head?.entries ?? [];
-							commitHistory(
-								mergeDpsHistory(
+							let before = historyBases.get(historyHeadKey());
+							readHistoryHead();
+							let incoming = JSON.parse(String(value));
+							if (!Array.isArray(incoming)) throw new TypeError("Invalid DPS history");
+							commitHistory((head) => {
+								let current = head?.entries ?? [],
+									stale = before?.revision !== head?.revision || before?.removedThrough !== head?.removedThrough;
+								return mergeDpsHistory(
 									current,
-									before ?? current,
-									boundDpsHistory(JSON.parse(String(value))),
-									head?.removedThrough ?? 0,
-								),
-								head,
-							);
+									before?.entries ?? current,
+									incoming,
+									stale ? (head?.removedThrough ?? 0) : 0,
+								);
+							});
 							return;
 						}
+						if (isBattleDataKey(key)) return battleStorage.setItem(key, value);
+						if (!available() || !shared(key)) return native()?.setItem(key, value);
 						(migrate(key), write(key, String(value)));
 					},
 					removeItem(key) {
-						if (!available() || !shared(key)) return native()?.removeItem(key);
 						if (key === DPS_HISTORY_KEY) {
-							commitHistory([]);
+							(readHistoryHead(), commitHistory(() => []));
 							return;
 						}
+						if (isBattleDataKey(key)) return battleStorage.removeItem(key);
+						if (!available() || !shared(key)) return native()?.removeItem(key);
 						(migrate(key), write(key, null));
 					},
 				};
@@ -1884,7 +2404,6 @@
 					globalThis.GM_addValueChangeListener(`${root()}changed`, (_name, _old, value, remote) => {
 						remote &&
 							((indexedNames = null),
-							value?.key === DPS_HISTORY_KEY && cleanedHistories.delete(historyHeadKey()),
 							snapshots.delete(recordPrefix(value?.key)),
 							observed.has(value?.key) &&
 								globalThis.dispatchEvent?.(new CustomEvent("mwitools-shared-storage", { detail: value })));
@@ -2175,6 +2694,14 @@
 	}
 	async function setSetting(id2, value, options = {}) {
 		if (!settingsMap[id2]) return !1;
+		if (value && !options.automatic && ["taskTrainPlanner", "semiAutoTrain"].includes(id2)) {
+			let values = { procurementAssistant: !0, semiAutoTrain: !0 };
+			return (
+				id2 === "taskTrainPlanner" && (values.taskTrainPlanner = !0),
+				await applySettingsBatch({ values }, options),
+				!0
+			);
+		}
 		id2 === "adaptIronCowMarketFeatures" &&
 			!options.automatic &&
 			sharedStorage.setItem("MWITools_ironCowChoice", value ? "on" : "off");
@@ -2264,10 +2791,31 @@
 		let listeners2 = settingListeners.get(id2) ?? /* @__PURE__ */ new Set();
 		return (listeners2.add(listener), settingListeners.set(id2, listeners2), () => listeners2.delete(listener));
 	}
+	async function resetSettings(groupId = null) {
+		if (groupId !== null && !Object.hasOwn(settingsGroups, groupId))
+			throw new TypeError(`Unknown MWITools settings group: ${groupId}`);
+		let values = {},
+			preferences = {};
+		for (let definition of Object.values(settingsCatalog)) {
+			if (groupId !== null && definition.group !== groupId) continue;
+			let id2 = definition.id;
+			Object.hasOwn(defaultSettingValues, id2) && (values[id2] = defaultSettingValues[id2]);
+			let preference = definition.control?.preference;
+			preference &&
+				Object.hasOwn(preferenceDefinitions, preference) &&
+				(preferences[preference] = preferenceDefinitions[preference].defaultValue);
+		}
+		return (
+			Object.hasOwn(values, "adaptIronCowMarketFeatures") &&
+				sharedStorage.setItem("MWITools_ironCowChoice", values.adaptIronCowMarketFeatures ? "on" : "off"),
+			applySettingsBatch({ values, preferences })
+		);
+	}
 	var isZH,
 		SCRIPT_COLOR_MAIN,
 		SCRIPT_COLOR_TOOLTIP,
 		settingsMap,
+		defaultSettingValues,
 		settingsGroups,
 		catalogRows,
 		settingsCatalog,
@@ -2344,6 +2892,21 @@
 							desc: isZH
 								? "库存搜索栏下方显示：库存和着装评分总结"
 								: "Below inventory search bar: Inventory and gear score summary.",
+							isTrue: !0,
+						},
+						showInventoryCombatScore: {
+							id: "showInventoryCombatScore",
+							desc: isZH ? "库存显示战斗着装评分" : "Show combat gear score in Inventory.",
+							isTrue: !0,
+						},
+						showInventorySkillingScore: {
+							id: "showInventorySkillingScore",
+							desc: isZH ? "库存显示生活着装评分" : "Show skilling gear score in Inventory.",
+							isTrue: !0,
+						},
+						showInventoryTotalAssets: {
+							id: "showInventoryTotalAssets",
+							desc: isZH ? "库存显示总资产及盈亏" : "Show total assets and P/L in Inventory.",
 							isTrue: !0,
 						},
 						includeCowbellsInAssets: {
@@ -2542,6 +3105,11 @@
 								: "Show buff and debuff icons with countdowns below combat units.",
 							isTrue: !0,
 						},
+						battleBuffShowAuras: {
+							id: "battleBuffShowAuras",
+							desc: isZH ? "战斗状态条显示光环" : "Show auras in battle status bars.",
+							isTrue: !0,
+						},
 						actionBarProfit: {
 							id: "actionBarProfit",
 							desc: isZH ? "动作栏显示净利润" : "Show net profit in the action bar.",
@@ -2688,6 +3256,9 @@
 							isTrue: !1,
 						},
 					}),
+					(defaultSettingValues = Object.freeze(
+						Object.fromEntries(Object.entries(settingsMap).map(([id2, { isTrue }]) => [id2, !!isTrue])),
+					)),
 					(settingsGroups = {
 						general: {
 							title: { zh: "通用", en: "General" },
@@ -2944,6 +3515,30 @@
 							"Assets & gear scores",
 							"在库存上方显示战斗评分、生活评分以及流动和固定资产明细。",
 							"Show combat and skilling scores plus current and fixed asset details above inventory.",
+						],
+						[
+							"showInventoryCombatScore",
+							"inventory",
+							"库存战斗评分",
+							"Inventory combat score",
+							"独立显示或隐藏库存上方的战斗评分，不改变评分计算。",
+							"Show or hide Inventory combat scores without changing the calculation.",
+						],
+						[
+							"showInventorySkillingScore",
+							"inventory",
+							"库存生活评分",
+							"Inventory skilling score",
+							"独立显示或隐藏库存上方的生活评分。",
+							"Show or hide Inventory skilling scores independently.",
+						],
+						[
+							"showInventoryTotalAssets",
+							"inventory",
+							"库存总资产与盈亏",
+							"Inventory assets and P/L",
+							"独立显示或隐藏库存上方的总资产、明细与盈亏。",
+							"Show or hide Inventory total assets, details, and P/L independently.",
 						],
 						[
 							"includeCowbellsInAssets",
@@ -3234,6 +3829,14 @@
 							"Show buff and debuff icons with countdown rings below each combat unit.",
 						],
 						[
+							"battleBuffShowAuras",
+							"combat",
+							"战斗状态条显示光环",
+							"Show battle auras",
+							"关闭后隐藏光环，仍显示其他增益和减益；不会停止状态跟踪。",
+							"Hide aura icons while retaining other buffs and debuffs and tracking all effects.",
+						],
+						[
 							"mapIndex",
 							"combat",
 							"战斗地图编号",
@@ -3417,7 +4020,6 @@
 					taskClaimCollector: "taskInsights",
 					taskMergeActions: "taskInsights",
 					taskNewBadge: "taskInsights",
-					taskTrainPlanner: "semiAutoTrain",
 					leaderboardBadgeGlint: "leaderboardOverlay",
 				};
 				for (let [id2, parent] of Object.entries(settingParents))
@@ -3554,6 +4156,7 @@
 					get: getSetting,
 					set: setSetting,
 					applyBatch: applySettingsBatch,
+					reset: resetSettings,
 					onChange: onSettingChange,
 					getPreference,
 					setPreference,
@@ -4287,34 +4890,44 @@
 	function getGameLocaleResources(locale = getGameLocale()) {
 		let normalizedLocale = normalizeGameLocale(locale);
 		if (localeResources.has(normalizedLocale)) return localeResources.get(normalizedLocale);
+		if ((localeRetryAfter.get(normalizedLocale) ?? 0) > Date.now())
+			return normalizedLocale === "en" ? englishResources() : null;
 		let official =
 			extractReactGameLocaleResources(normalizedLocale) ??
 			extractGameLocaleResources(normalizedLocale) ??
 			readCachedResources(normalizedLocale);
 		return official
-			? (localeResources.set(normalizedLocale, official), writeCachedResources(normalizedLocale, official), official)
-			: normalizedLocale === "en"
-				? englishResources()
-				: (warnedLocales.has(normalizedLocale) ||
-						(warnedLocales.add(normalizedLocale),
-						console.warn(
-							localizedText(
-								`[MWITools] 官方 ${normalizedLocale} 语言资源尚未就绪，将暂时使用英文名称。`,
-								`[MWITools] Official ${normalizedLocale} resources are not ready; English names will be used temporarily.`,
-							),
-						)),
-					null);
+			? (localeRetryAfter.delete(normalizedLocale),
+				localeResources.set(normalizedLocale, official),
+				writeCachedResources(normalizedLocale, official),
+				official)
+			: (localeRetryAfter.set(normalizedLocale, Date.now() + 1e3),
+				normalizedLocale === "en"
+					? englishResources()
+					: (warnedLocales.has(normalizedLocale) ||
+							(warnedLocales.add(normalizedLocale),
+							console.warn(
+								localizedText(
+									`[MWITools] 官方 ${normalizedLocale} 语言资源尚未就绪，将暂时使用英文名称。`,
+									`[MWITools] Official ${normalizedLocale} resources are not ready; English names will be used temporarily.`,
+								),
+							)),
+						null));
 	}
 	function registerGameLocaleResources(locale, resources) {
 		let normalizedLocale = normalizeGameLocale(locale);
 		return validateGameLocaleResources(resources)
-			? (localeResources.set(normalizedLocale, resources), writeCachedResources(normalizedLocale, resources), !0)
+			? (localeRetryAfter.delete(normalizedLocale),
+				localeResources.set(normalizedLocale, resources),
+				writeCachedResources(normalizedLocale, resources),
+				!0)
 			: !1;
 	}
 	function refreshGameLocaleResources(locale = getGameLocale()) {
 		let normalizedLocale = normalizeGameLocale(locale);
 		return (
 			localeResources.delete(normalizedLocale),
+			localeRetryAfter.delete(normalizedLocale),
 			warnedLocales.delete(normalizedLocale),
 			normalizedLocale === "en" && ((englishResourceCache = null), (englishResourceSignature = [])),
 			getGameLocaleResources(normalizedLocale)
@@ -4365,8 +4978,15 @@
 			if (match) return match;
 		}
 		if (type === "item") {
-			for (let [englishName, hrid] of Object.entries(runtime.state.itemEnNameToHridMap ?? {}))
-				if (normalizedName(englishName, type) === key) return hrid;
+			let source = runtime.state.itemEnNameToHridMap;
+			if (source !== englishAliasSource) {
+				((englishAliasSource = source), (englishAliasIndex = /* @__PURE__ */ new Map()));
+				for (let [englishName, hrid] of Object.entries(source ?? {})) {
+					let alias = normalizedName(englishName, type);
+					englishAliasIndex.has(alias) || englishAliasIndex.set(alias, hrid);
+				}
+			}
+			return englishAliasIndex.get(key) ?? (source && Object.hasOwn(source, key) ? source[key] : "");
 		}
 		return "";
 	}
@@ -4411,6 +5031,8 @@
 	function resolveEntityFromElement(kind, element, { locale = getGameLocale() } = {}) {
 		let type = entityType(kind);
 		if (!type || !element) return "";
+		let direct = datasetHrid(type, element) || spriteHrid(type, element);
+		if (direct) return direct;
 		let candidates = elementCandidates(element);
 		for (let candidate of candidates) {
 			let hrid = datasetHrid(type, candidate) || spriteHrid(type, candidate);
@@ -4462,7 +5084,13 @@
 				);
 	}
 	function resetGameLocalizationCache() {
-		(localeResources.clear(), warnedLocales.clear(), (englishResourceCache = null), (englishResourceSignature = []));
+		(localeResources.clear(),
+			localeRetryAfter.clear(),
+			(englishAliasSource = null),
+			(englishAliasIndex = /* @__PURE__ */ new Map()),
+			warnedLocales.clear(),
+			(englishResourceCache = null),
+			(englishResourceSignature = []));
 	}
 	var SUPPORTED_GAME_LOCALES,
 		LOCALE_SET,
@@ -4473,6 +5101,9 @@
 		localeResources,
 		reverseIndexes,
 		warnedLocales,
+		localeRetryAfter,
+		englishAliasSource,
+		englishAliasIndex,
 		englishResourceCache,
 		englishResourceSignature,
 		init_game_localization = __esm({
@@ -4571,6 +5202,9 @@
 					(localeResources = /* @__PURE__ */ new Map()),
 					(reverseIndexes = /* @__PURE__ */ new WeakMap()),
 					(warnedLocales = /* @__PURE__ */ new Set()),
+					(localeRetryAfter = /* @__PURE__ */ new Map()),
+					(englishAliasSource = null),
+					(englishAliasIndex = /* @__PURE__ */ new Map()),
 					(englishResourceCache = null),
 					(englishResourceSignature = []));
 				Object.assign(runtime.api, {
@@ -5301,8 +5935,10 @@
 				}));
 	}
 	function getProcessingProductMap() {
+		let source = runtime.state.initData_actionDetailMap;
+		if (processingProductIndex && processingProductSource === source) return processingProductIndex;
 		let result = /* @__PURE__ */ new Map();
-		for (let [actionHrid, detail] of Object.entries(runtime.state.initData_actionDetailMap ?? {})) {
+		for (let [actionHrid, detail] of Object.entries(source ?? {})) {
 			if (!/(?:fabric|lumber|cheese)$/.test(actionHrid)) continue;
 			let input = asArray(detail?.inputItems)[0],
 				output = asArray(detail?.outputItems)[0],
@@ -5321,6 +5957,8 @@
 					itemHrid: "/items/rainbow_cheese",
 					inputCount: 2,
 				}),
+			(processingProductSource = source),
+			(processingProductIndex = result),
 			result
 		);
 	}
@@ -5469,14 +6107,40 @@
 			}
 			drinkDetails.push({ itemHrid: drink.itemHrid });
 		}
+		let sources = runtime.state.actionTypeBuffSources ?? {},
+			consumableMap = sources.consumableActionTypeBuffsMap,
+			consumables = consumableMap == null ? null : asArray(consumableMap[detail.type]),
+			pouchLevel = Number(options.guzzlingPouchLevel),
+			hasPouchOverride = Number.isFinite(pouchLevel) && pouchLevel >= 0,
+			otherBuffs = Object.entries(sources)
+				.filter(([source]) => source !== "consumableActionTypeBuffsMap")
+				.flatMap(([, map]) => asArray(map?.[detail.type])),
+			effectiveBuff = (types, teaBase) => {
+				let sum = (buffs) =>
+						buffs.reduce(
+							(total, buff) =>
+								types.includes(buff?.typeHrid)
+									? total + (Number(buff.flatBoost) || 0) + (Number(buff.ratioBoost) || 0)
+									: total,
+							0,
+						),
+					consumed = consumables ? sum(consumables) : teaBase * concentrationMultiplier;
+				return (
+					consumables &&
+						hasPouchOverride &&
+						(consumed =
+							Math.max(0, consumed - teaBase * getDrinkConcentrationMultiplier()) + teaBase * concentrationMultiplier),
+					consumed + sum(otherBuffs)
+				);
+			};
 		return {
 			concentrationMultiplier,
 			drinks: drinkDetails,
 			efficiency: base.efficiency * concentrationMultiplier,
 			extraExp: base.extraExp * concentrationMultiplier,
-			lessResource: Math.min(1, Math.max(0, base.lessResource * concentrationMultiplier)),
-			quantity: Math.max(0, base.quantity * concentrationMultiplier),
-			upgradedProduct: Math.max(0, base.upgradedProduct * concentrationMultiplier),
+			lessResource: Math.min(1, Math.max(0, effectiveBuff([BUFF_TYPES.artisan], base.lessResource))),
+			quantity: Math.max(0, effectiveBuff([BUFF_TYPES.gathering, BUFF_TYPES.gourmet], base.quantity)),
+			upgradedProduct: Math.max(0, effectiveBuff(["/buff_types/processing"], base.upgradedProduct)),
 		};
 	}
 	function projectActionCraftingCost(actionOrHrid, options = {}) {
@@ -5593,7 +6257,7 @@
 				detail,
 				missing: ["playerData"],
 			};
-		let timing = getEffectiveSeconds(actionHrid, detail, context),
+		let timing = getEffectiveSeconds(actionHrid, action, detail, context),
 			inputs = getDirectInputs(detail).map((input) => ({
 				...input,
 				effectiveCount: getEffectiveInputCount(input, teaEffects.lessResource),
@@ -5625,24 +6289,31 @@
 		let current = Number(action?.currentCount ?? action?.completedCount ?? 0);
 		return Math.max(0, target - (Number.isFinite(current) ? current : 0));
 	}
-	function getEfficiencyMultiplier(actionHrid) {
-		return 1 + (Number(runtime.api.getTotalEffiPercentage?.(actionHrid)) || 0) / 100;
-	}
 	function getActionSpeedPercent(actionHrid) {
 		let authoritative = getActionBuffRatio(actionHrid, BUFF_TYPES.actionSpeed);
 		return authoritative !== null
 			? authoritative * 100
 			: Number(runtime.api.getToolsSpeedBuffByActionHrid?.(actionHrid)) || 0;
 	}
-	function getEffectiveSeconds(actionHrid, detail, context = {}) {
-		let efficiencyPercent = (getEfficiencyMultiplier(actionHrid) - 1) * 100,
+	function getEffectiveSeconds(actionHrid, action, detail, context = {}) {
+		let primaryItemHrid =
+				detail.function === "/action_functions/alchemy"
+					? getInventoryItemByHash(action.primaryItemHash)?.itemHrid
+					: void 0,
+			efficiencyPercent =
+				Number(
+					runtime.api.getTotalEffiPercentage?.(actionHrid, !1, {
+						primaryItemHrid,
+					}),
+				) || 0,
+			efficiencyMultiplier = 1 + efficiencyPercent / 100,
 			speedPercent = getActionSpeedPercent(actionHrid),
 			liveDuration = Number(context.durationPerAction);
 		if (Number.isFinite(liveDuration) && liveDuration > 0)
 			return {
 				cycleSeconds: liveDuration,
 				efficiencyPercent,
-				secondsPerAction: liveDuration / getEfficiencyMultiplier(actionHrid),
+				secondsPerAction: liveDuration / efficiencyMultiplier,
 				speedPercent,
 				timingSource: "live",
 			};
@@ -5653,17 +6324,17 @@
 			baseSeconds,
 			cycleSeconds,
 			efficiencyPercent,
-			secondsPerAction: cycleSeconds / getEfficiencyMultiplier(actionHrid),
+			secondsPerAction: cycleSeconds / efficiencyMultiplier,
 			speedPercent,
 			timingSource: "calculated",
 		};
 	}
-	function getProjectedTotalSeconds(actionHrid, count, timing, context = {}) {
+	function getProjectedTotalSeconds(count, timing, context = {}) {
 		if (!Number.isFinite(count)) return 1 / 0;
 		if (!timing?.secondsPerAction) return null;
 		let liveDuration = Number(context.durationPerAction);
 		if (Number.isFinite(liveDuration) && liveDuration > 0) {
-			let cycles = Math.max(count > 0 ? 1 : 0, Math.round(count / getEfficiencyMultiplier(actionHrid))),
+			let cycles = Math.max(count > 0 ? 1 : 0, Math.round(count / (1 + timing.efficiencyPercent / 100))),
 				currentCycleRemaining = Number(context.currentCycleRemainingSeconds);
 			return cycles > 0 && Number.isFinite(currentCycleRemaining) && currentCycleRemaining >= 0
 				? Math.min(liveDuration, currentCycleRemaining) + Math.max(0, cycles - 1) * liveDuration
@@ -5686,7 +6357,7 @@
 				totalSeconds: null,
 				finishAt: null,
 			};
-		let totalSeconds = getProjectedTotalSeconds(actionHrid, normalizedCount, profile.timing, context),
+		let totalSeconds = getProjectedTotalSeconds(normalizedCount, profile.timing, context),
 			now = Number(context.now ?? Date.now());
 		return {
 			...profile,
@@ -6033,7 +6704,7 @@
 				};
 			}),
 			complete = selectedValuation.complete,
-			totalSeconds = getProjectedTotalSeconds(actionHrid, executableCount, timing, context),
+			totalSeconds = getProjectedTotalSeconds(executableCount, timing, context),
 			now = Number(context.now ?? Date.now());
 		return {
 			status: complete ? "complete" : "incomplete",
@@ -6108,6 +6779,8 @@
 		BUFF_TYPES,
 		ALCHEMY_ACTION_HRIDS,
 		COIN_ITEM_HRID,
+		processingProductSource,
+		processingProductIndex,
 		PROFIT_VALUATION_MODES,
 		PROFIT_ACTION_TYPES,
 		productionActionIndexSource,
@@ -6136,6 +6809,7 @@
 						unrefine: "/actions/alchemy/unrefine",
 					})),
 					(COIN_ITEM_HRID = "/items/coin"));
+				((processingProductSource = null), (processingProductIndex = null));
 				((PROFIT_VALUATION_MODES = /* @__PURE__ */ new Set(["conservative", "fair", "aggressive"])),
 					(PROFIT_ACTION_TYPES = /* @__PURE__ */ new Set([
 						"/action_types/alchemy",
@@ -6171,13 +6845,13 @@
 		});
 
 	// src/core/procurement.js
-	function clone(value) {
+	function clone2(value) {
 		return value == null ? value : globalThis.structuredClone(value);
 	}
 	function emit(type, detail = {}) {
 		for (let listener of listeners.get(type) ?? [])
 			try {
-				listener(clone(detail));
+				listener(clone2(detail));
 			} catch (error) {
 				console.error(
 					runtime.config.isZH
@@ -6303,7 +6977,7 @@
 		);
 	}
 	function getSettings() {
-		return clone(settings);
+		return clone2(settings);
 	}
 	function setSetting2(id2, value) {
 		if (!Object.hasOwn(DEFAULT_SETTINGS, id2)) return !1;
@@ -6328,8 +7002,8 @@
 	}
 	function normalizePlanningData(next) {
 		return {
-			goals: Array.isArray(next?.goals) ? clone(next.goals) : [],
-			overrides: next?.overrides && typeof next.overrides == "object" ? clone(next.overrides) : {},
+			goals: Array.isArray(next?.goals) ? clone2(next.goals) : [],
+			overrides: next?.overrides && typeof next.overrides == "object" ? clone2(next.overrides) : {},
 			defaults: {
 				item: String(next?.defaults?.item ?? "chain"),
 				house: String(next?.defaults?.house ?? "chain"),
@@ -6360,6 +7034,7 @@
 			(activeStorageKey = activeCharacterId2 ? getCharacterStorageKey(activeCharacterId2) : ""),
 			cart.clear(),
 			plans.clear(),
+			purchaseSuppressions.clear(),
 			(planningData = normalizePlanningData(null)));
 		let storedVersion = 0;
 		if (activeStorageKey)
@@ -6387,7 +7062,14 @@
 				);
 			}
 		(rebuildInventorySnapshot(characterItems),
-			storedVersion < 3 && (storedVersion < 2 && migrateLegacyCartAllocations(), persistData()),
+			storedVersion < 3 && storedVersion < 2 && migrateLegacyCartAllocations());
+		let recoveredShopping = !1;
+		for (let row of cart.values())
+			for (let id2 of projectIdsFromCartRow(row)) {
+				let plan = plans.get(id2);
+				plan && plan.cartManaged == null && ((plan.cartManaged = !0), (recoveredShopping = !0));
+			}
+		((storedVersion < 3 || recoveredShopping) && persistData(),
 			refreshPlanProgress(),
 			(ready = !!activeCharacterId2),
 			emit("character:change", { characterId: activeCharacterId2 }),
@@ -6431,7 +7113,7 @@
 			}
 	}
 	function getPlanningData() {
-		return clone(planningData);
+		return clone2(planningData);
 	}
 	function setPlanningData(next, reason = "update") {
 		return (
@@ -6462,50 +7144,83 @@
 		);
 	}
 	function rebuildInventorySnapshot(items) {
-		inventoryEntries.clear();
+		((inventoryCountSnapshot = null), (reservationSnapshot = null), inventoryEntries.clear());
 		for (let item of items ?? []) item?.itemHrid && inventoryEntries.set(inventoryEntryKey(item), { ...item });
 	}
 	function inventoryCounts() {
+		if (inventoryCountSnapshot) return inventoryCountSnapshot;
 		let counts = /* @__PURE__ */ new Map();
 		for (let item of inventoryEntries.values()) {
 			if (item.itemLocationHrid && item.itemLocationHrid !== "/item_locations/inventory") continue;
 			let key = itemKey(item.itemHrid, item.enhancementLevel);
 			counts.set(key, (counts.get(key) ?? 0) + Math.max(0, Number(item.count) || 0));
 		}
-		return counts;
+		return ((inventoryCountSnapshot = counts), inventoryCountSnapshot);
 	}
 	function getInventoryCount2(itemHrid, enhancementLevel = 0) {
 		return inventoryCounts().get(itemKey(itemHrid, enhancementLevel)) ?? 0;
 	}
+	function getRemainingPlanDemand(plan, amount) {
+		return Math.max(0, Math.ceil((Number(amount) || 0) * Math.max(0, 1 - (plan.progress || 0) / plan.targetCount)));
+	}
+	function getActivePlansInOrder() {
+		return [...plans.values()]
+			.filter((plan) => plan.status !== "completed")
+			.sort((left, right) => String(left.createdAt ?? "").localeCompare(String(right.createdAt ?? "")));
+	}
+	function getProjectReservations() {
+		if (reservationSnapshot) return reservationSnapshot;
+		let snapshot = new Map(
+			[...inventoryCounts()].map(([key, owned]) => [key, { owned, projectInventory: 0, byPlan: [] }]),
+		);
+		for (let plan of getActivePlansInOrder())
+			for (let [key, amount] of Object.entries(plan.materials ?? {})) {
+				if (isCoin(parseItemKey(key).itemHrid)) continue;
+				let supply = snapshot.get(key);
+				if (!supply) continue;
+				let demand = getRemainingPlanDemand(plan, amount),
+					quantity = Math.min(demand, supply.owned - supply.projectInventory);
+				quantity <= 0 ||
+					((supply.projectInventory += quantity),
+					supply.byPlan.push({
+						id: plan.id,
+						actionHrid: plan.actionHrid,
+						name: plan.name,
+						quantity,
+					}));
+			}
+		return ((reservationSnapshot = snapshot), snapshot);
+	}
 	function getLockedDetails(itemHrid, enhancementLevel = 0, excludePlanId = null, excludeActionHrids = null) {
-		let key = itemKey(itemHrid, enhancementLevel),
-			byPlan = [],
-			total = 0;
-		for (let plan of plans.values()) {
-			if (plan.id === excludePlanId || plan.status === "completed" || excludeActionHrids?.has?.(plan.actionHrid))
-				continue;
-			let quantity = Math.max(
-				0,
-				Math.ceil((Number(plan.materials?.[key]) || 0) * Math.max(0, 1 - (plan.progress || 0) / plan.targetCount)),
-			);
-			quantity &&
-				((total += quantity),
-				byPlan.push({
-					id: plan.id,
-					name: resolveActionName(plan.actionHrid) || plan.name,
-					quantity,
-				}));
-		}
-		return { total, byPlan };
+		let byPlan = (getProjectReservations().get(itemKey(itemHrid, enhancementLevel))?.byPlan ?? [])
+			.filter((plan) => plan.id !== excludePlanId && !excludeActionHrids?.has(plan.actionHrid))
+			.map(({ id: id2, actionHrid, name, quantity }) => ({
+				id: id2,
+				name: resolveActionName(actionHrid) || name,
+				quantity,
+			}));
+		return {
+			total: byPlan.reduce((sum, plan) => sum + plan.quantity, 0),
+			byPlan,
+		};
 	}
-	function getEffectiveInventory(itemHrid, enhancementLevel = 0) {
-		return getInventoryCount2(itemHrid, enhancementLevel);
+	function getEffectiveInventory(itemHrid, enhancementLevel = 0, excludePlanId = null) {
+		return Math.max(
+			0,
+			getInventoryCount2(itemHrid, enhancementLevel) -
+				getLockedDetails(itemHrid, enhancementLevel, excludePlanId).total,
+		);
 	}
-	function getProjectReservedInventory() {
-		return 0;
+	function getProjectReservedInventory(itemHrid, enhancementLevel = 0) {
+		return getProjectReservations().get(itemKey(itemHrid, enhancementLevel))?.projectInventory ?? 0;
 	}
 	function getInventoryAllocationSnapshot() {
-		return new Map([...inventoryCounts()].map(([key, owned]) => [key, { owned, projectInventory: 0 }]));
+		return new Map(
+			[...getProjectReservations()].map(([key, supply]) => [
+				key,
+				{ owned: supply.owned, projectInventory: supply.projectInventory },
+			]),
+		);
 	}
 	function isCoin(itemHrid) {
 		return normalizeItemHrid(itemHrid) === "/items/coin";
@@ -6602,7 +7317,7 @@
 			),
 			owned = getInventoryCount2(itemHrid, enhancementLevel),
 			locked = getLockedDetails(itemHrid, enhancementLevel, options.excludePlanId, options.excludeActionHrids),
-			effectiveOwned = owned,
+			effectiveOwned = Math.max(0, owned - locked.total),
 			cartQuantity = cart.get(itemKey(itemHrid, enhancementLevel))?.quantity ?? 0;
 		return {
 			itemHrid,
@@ -6610,7 +7325,7 @@
 			name: resolveItemName(itemHrid),
 			...calculated,
 			owned,
-			locked: 0,
+			locked: locked.total,
 			lockedByPlans: locked.byPlan,
 			effectiveOwned,
 			cartQuantity,
@@ -6780,7 +7495,7 @@
 		return [...materials.values()];
 	}
 	function getCartItems() {
-		return clone(
+		return clone2(
 			[...cart.values()].map((item) => ({
 				...item,
 				name: resolveItemName(item.itemHrid) || item.name,
@@ -6789,7 +7504,7 @@
 	}
 	function getCartItem(itemHrid, enhancementLevel = 0) {
 		let item = cart.get(itemKey(itemHrid, enhancementLevel));
-		return clone(item ? { ...item, name: resolveItemName(item.itemHrid) || item.name } : null);
+		return clone2(item ? { ...item, name: resolveItemName(item.itemHrid) || item.name } : null);
 	}
 	function setCartOrder(keys) {
 		if (!Array.isArray(keys)) return !1;
@@ -6859,7 +7574,7 @@
 	function getCartAllocationSummary(itemHrid, enhancementLevel = 0) {
 		let row = cart.get(itemKey(itemHrid, enhancementLevel)),
 			allocations = normalizeAllocations(row?.allocations, row?.quantity);
-		return clone({
+		return clone2({
 			total: allocationTotal(allocations),
 			manual: allocations.manual,
 			planning: allocations.planning,
@@ -6870,12 +7585,13 @@
 	function projectIdsFromCartRow(row) {
 		return Object.keys(row?.allocations?.projects ?? {});
 	}
-	function deleteProjectsWithoutCartAllocations(candidateIds) {
+	function pauseUnlistedProjectShopping(candidateIds) {
 		let changed = !1;
-		for (let id2 of new Set(candidateIds ?? []))
-			![...cart.values()].some((row) => Number(row.allocations?.projects?.[id2]) > 0) &&
-				plans.delete(id2) &&
-				(changed = !0);
+		for (let id2 of new Set(candidateIds ?? [])) {
+			let stillListed = [...cart.values()].some((row) => Number(row.allocations?.projects?.[id2]) > 0),
+				plan = plans.get(id2);
+			!stillListed && plan?.cartManaged && ((plan.cartManaged = !1), (changed = !0));
+		}
 		return (changed && savePlansAndEmit(), changed);
 	}
 	function releaseCartAllocation(owner, itemHrid = null, enhancementLevel = 0) {
@@ -6978,7 +7694,7 @@
 					(row.manualOverrideUntil = Date.now() + MANUAL_OVERRIDE_MS),
 					(row.updatedAt = /* @__PURE__ */ new Date().toISOString())),
 			saveCartAndEmit(),
-			deleteProjectsWithoutCartAllocations(affectedProjects),
+			pauseUnlistedProjectShopping(affectedProjects),
 			{ ok: !0 }
 		);
 	}
@@ -6993,7 +7709,7 @@
 			Object.hasOwn(patch, "threshold") &&
 				(row.threshold = patch.threshold == null ? null : Math.max(0, Math.ceil(Number(patch.threshold) || 0))),
 			saveCartAndEmit(),
-			deleteProjectsWithoutCartAllocations(affectedProjects),
+			pauseUnlistedProjectShopping(affectedProjects),
 			!0
 		);
 	}
@@ -7001,14 +7717,14 @@
 		let key = itemKey(itemHrid, enhancementLevel),
 			affectedProjects = projectIdsFromCartRow(cart.get(key)),
 			removed = cart.delete(key);
-		return (removed && (saveCartAndEmit(), deleteProjectsWithoutCartAllocations(affectedProjects)), { ok: removed });
+		return (removed && (saveCartAndEmit(), pauseUnlistedProjectShopping(affectedProjects)), { ok: removed });
 	}
 	function clearCart({ includeStarred = !1 } = {}) {
 		let affectedProjects = /* @__PURE__ */ new Set();
 		for (let [key, row] of cart)
 			(includeStarred || !row.starred) &&
 				(projectIdsFromCartRow(row).forEach((id2) => affectedProjects.add(id2)), cart.delete(key));
-		return (saveCartAndEmit(), deleteProjectsWithoutCartAllocations(affectedProjects), { ok: !0 });
+		return (saveCartAndEmit(), pauseUnlistedProjectShopping(affectedProjects), { ok: !0 });
 	}
 	function applyAcquisition(itemHrid, enhancementLevel, quantity, options = {}) {
 		let key = itemKey(itemHrid, enhancementLevel),
@@ -7017,8 +7733,7 @@
 		if (!row || !acquired || !settings.inventorySyncEnabled) return !1;
 		let before = row.quantity,
 			orderedBefore = [...cart.values()].filter((item) => item.quantity > 0),
-			fulfilledIndex = orderedBefore.indexOf(row),
-			affectedProjects = projectIdsFromCartRow(row);
+			fulfilledIndex = orderedBefore.indexOf(row);
 		(consumeCartAllocations(row, acquired),
 			(row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)),
 			(row.updatedAt = /* @__PURE__ */ new Date().toISOString()));
@@ -7026,14 +7741,13 @@
 		if (
 			(row.quantity <= 0 && ((fulfilled = !0), row.starred ? (row.quantity = 0) : cart.delete(key)),
 			saveCartAndEmit(),
-			deleteProjectsWithoutCartAllocations(affectedProjects),
 			fulfilled)
 		) {
 			let next = [...orderedBefore.slice(fulfilledIndex + 1), ...orderedBefore.slice(0, fulfilledIndex)].find(
 				(item) => item.quantity > 0 && cart.has(itemKey(item.itemHrid, item.enhancementLevel)),
 			);
 			(emit("item:fulfilled", {
-				item: clone(row),
+				item: clone2(row),
 				source: options.source,
 				nextItemKey: next ? itemKey(next.itemHrid, next.enhancementLevel) : "",
 			}),
@@ -7051,7 +7765,7 @@
 		return (
 			applied &&
 				purchaseSuppressions.set(key, {
-					quantity: acquired,
+					quantity: getPendingPurchaseCount(key) + acquired,
 					expiresAt: Date.now() + PURCHASE_SUPPRESSION_MS,
 				}),
 			applied
@@ -7067,50 +7781,46 @@
 			remaining
 		);
 	}
+	function getPendingPurchaseCount(key) {
+		let pending = purchaseSuppressions.get(key);
+		return pending && Date.now() <= pending.expiresAt ? pending.quantity : 0;
+	}
+	function getProjectShortage(plan, key, reserved) {
+		let quantity = reserved?.byPlan.find(({ id: id2 }) => id2 === plan.id)?.quantity ?? 0;
+		return Math.max(0, getRemainingPlanDemand(plan, plan.materials?.[key]) - quantity);
+	}
+	function getPlanningCartCoverage(itemHrid, enhancementLevel = 0) {
+		let key = itemKey(itemHrid, enhancementLevel),
+			row = cart.get(key),
+			allocations = normalizeAllocations(row?.allocations, row?.quantity);
+		if (!allocations.manual) return 0;
+		let reserved = getProjectReservations().get(key),
+			projectShortage = getActivePlansInOrder()
+				.filter((plan) => plan.cartManaged)
+				.reduce((total, plan) => total + getProjectShortage(plan, key, reserved), 0);
+		return Math.max(0, allocations.manual - Math.max(0, projectShortage - getPendingPurchaseCount(key)));
+	}
 	function reconcileProjectCartAllocations() {
-		let desiredByKey = /* @__PURE__ */ new Map(),
-			activePlans = [...plans.values()]
-				.filter(
-					(plan) =>
-						plan.status !== "completed" &&
-						(plan.cartManaged || [...cart.values()].some((row) => row.allocations?.projects?.[plan.id] > 0)),
-				)
-				.sort(
-					(left, right) =>
-						String(left.createdAt ?? "").localeCompare(String(right.createdAt ?? "")) ||
-						String(left.id).localeCompare(String(right.id)),
-				),
+		let activePlans = getActivePlansInOrder().filter((plan) => plan.cartManaged),
+			reserved = getProjectReservations(),
 			demandsByKey = /* @__PURE__ */ new Map();
 		for (let plan of activePlans)
-			for (let [key, quantity] of Object.entries(plan.materials ?? {})) {
-				let demand = Math.max(
-					0,
-					Math.ceil((Number(quantity) || 0) * Math.max(0, 1 - (plan.progress || 0) / plan.targetCount)),
-				);
+			for (let key of Object.keys(plan.materials ?? {})) {
+				let demand = getProjectShortage(plan, key, reserved.get(key));
 				!demand ||
 					isCoin(parseItemKey(key).itemHrid) ||
 					(demandsByKey.has(key) || demandsByKey.set(key, []),
 					demandsByKey.get(key).push({ planId: String(plan.id), demand }));
 			}
+		let desiredByKey = /* @__PURE__ */ new Map();
 		for (let [key, demands] of demandsByKey) {
-			let parsed = parseItemKey(key),
-				available2 = getInventoryCount2(parsed.itemHrid, parsed.enhancementLevel),
-				row = cart.get(key),
-				allocations = normalizeAllocations(row?.allocations, row?.quantity),
-				planningDemand =
-					runtime.api.planning
-						?.getResult?.()
-						?.materials?.find((material) => itemKey(material.itemHrid, material.enhancementLevel ?? 0) === key)
-						?.required ?? 0,
-				shortage = Math.max(
-					0,
-					planningDemand +
-						demands.reduce((sum, entry) => sum + entry.demand, 0) -
-						available2 -
-						allocations.manual -
-						allocations.planning,
-				),
-				desired = shortage ? { [demands[0].planId]: shortage } : {};
+			let row = cart.get(key),
+				coverage = normalizeAllocations(row?.allocations, row?.quantity).manual + getPendingPurchaseCount(key),
+				desired = {};
+			for (let { planId, demand } of demands) {
+				let applied = Math.min(demand, coverage);
+				(demand > applied && (desired[planId] = demand - applied), (coverage -= applied));
+			}
 			desiredByKey.set(key, desired);
 		}
 		let changed = !1;
@@ -7161,6 +7871,7 @@
 			for (let currentKey of matchingKeys) inventoryEntries.delete(currentKey);
 			Number(item.count) > 0 && inventoryEntries.set(key, { ...item });
 		}
+		((inventoryCountSnapshot = null), (reservationSnapshot = null));
 		let after = inventoryCounts(),
 			keys = /* @__PURE__ */ new Set([...before.keys(), ...after.keys()]),
 			changes = [...keys]
@@ -7240,7 +7951,7 @@
 	function getPlans() {
 		return (
 			refreshPlanProgress(),
-			clone(
+			clone2(
 				[...plans.values()].map((plan) => ({
 					...plan,
 					name: resolveActionName(plan.actionHrid) || plan.name,
@@ -7249,7 +7960,32 @@
 		);
 	}
 	function savePlansAndEmit() {
-		(reconcileProjectCartAllocations(), persistData(), emit("plan:change", { plans: getPlans() }));
+		(refreshPlanProgress(),
+			(reservationSnapshot = null),
+			reconcileProjectCartAllocations(),
+			persistData(),
+			emit("plan:change", { plans: getPlans() }));
+	}
+	function collectPlanMaterials(materials) {
+		let totals = /* @__PURE__ */ new Map();
+		for (let material of materials) {
+			if (!material.purchasable) continue;
+			let key = itemKey(material.itemHrid, material.enhancementLevel),
+				demand = Math.max(0, Number(material.suggested) || 0);
+			!key || !demand || isCoin(material.itemHrid) || totals.set(key, (totals.get(key) ?? 0) + demand);
+		}
+		return Object.fromEntries(totals);
+	}
+	function findMatchingPlan(actionHrid, targetCount, lockedMaterials) {
+		let keys = Object.keys(lockedMaterials);
+		return [...plans.values()].find(
+			(plan) =>
+				plan.status !== "completed" &&
+				plan.actionHrid === actionHrid &&
+				plan.targetCount === targetCount &&
+				Object.keys(plan.materials ?? {}).length === keys.length &&
+				keys.every((key) => plan.materials[key] === lockedMaterials[key]),
+		);
 	}
 	function createPlan(actionHrid, count, materials = null) {
 		let detail = runtime.state.initData_actionDetailMap?.[actionHrid];
@@ -7260,19 +7996,9 @@
 				(settings.upgradeChainEnabled
 					? calculateUpgradeChain(actionHrid, targetCount).leaves
 					: calculateRequirements(actionHrid, targetCount).materials),
-			lockedMaterials = Object.fromEntries(
-				calculated
-					.filter((material) => material.purchasable)
-					.map((material) => [itemKey(material.itemHrid, material.enhancementLevel), material.suggested]),
-			),
-			matching = [...plans.values()].find(
-				(plan2) =>
-					plan2.status !== "completed" &&
-					plan2.actionHrid === actionHrid &&
-					plan2.targetCount === targetCount &&
-					JSON.stringify(plan2.materials ?? {}) === JSON.stringify(lockedMaterials),
-			);
-		if (matching) return clone({ ...matching, reused: !0 });
+			lockedMaterials = collectPlanMaterials(calculated),
+			matching = findMatchingPlan(actionHrid, targetCount, lockedMaterials);
+		if (matching) return clone2({ ...matching, reused: !0 });
 		let output = runtime.api.getExpectedOutputs?.(detail)?.[0] ?? null,
 			id2 = globalThis.crypto?.randomUUID?.() ?? `plan-${Date.now()}-${Math.random()}`,
 			plan = {
@@ -7290,44 +8016,17 @@
 				createdAt: /* @__PURE__ */ new Date().toISOString(),
 				updatedAt: /* @__PURE__ */ new Date().toISOString(),
 			};
-		return (plans.set(id2, plan), savePlansAndEmit(), clone(plan));
+		return (plans.set(id2, plan), savePlansAndEmit(), clone2(plan));
 	}
 	function addProjectRequirementsToCart(planId) {
 		let plan = plans.get(planId);
 		if (!plan || plan.status === "completed") return { ok: !1, added: 0, skipped: 0 };
-		plan.cartManaged = !0;
-		let demandByKey = /* @__PURE__ */ new Map();
-		for (let candidate of plans.values())
-			if (candidate.status !== "completed") {
-				candidate.cartManaged = !0;
-				for (let [key, quantity] of Object.entries(candidate.materials ?? {}))
-					demandByKey.set(
-						key,
-						(demandByKey.get(key) ?? 0) +
-							Math.max(
-								0,
-								Math.ceil((Number(quantity) || 0) * Math.max(0, 1 - (candidate.progress || 0) / candidate.targetCount)),
-							),
-					);
-			}
-		let rows2 = [];
-		for (let [key, demand] of demandByKey) {
-			let parsed = parseItemKey(key),
-				desired = Math.max(0, demand - getInventoryCount2(parsed.itemHrid, parsed.enhancementLevel)),
-				summary = getCartAllocationSummary(parsed.itemHrid, parsed.enhancementLevel),
-				addable = Math.max(0, desired - summary.total);
-			!addable ||
-				isCoin(parsed.itemHrid) ||
-				rows2.push({
-					itemHrid: parsed.itemHrid,
-					enhancementLevel: parsed.enhancementLevel,
-					name: resolveItemName(parsed.itemHrid),
-					quantity: addable,
-					source: "project",
-					allocation: { kind: "project", projectId: String(planId) },
-				});
-		}
-		return addToCart(rows2);
+		let before = new Map([...cart].map(([key, row]) => [key, row.quantity]));
+		return (
+			(plan.cartManaged = !0),
+			savePlansAndEmit(),
+			{ ok: !0, added: [...cart].filter(([key, row]) => row.quantity > (before.get(key) ?? 0)).length, skipped: 0 }
+		);
 	}
 	function releaseExcessProjectAllocations(plan) {
 		let changed = !1;
@@ -7343,20 +8042,10 @@
 	function refreshPlanProgress() {
 		for (let plan of plans.values()) {
 			if (plan.status === "completed") continue;
-			let inventoryProgress =
-				plan.outputItemHrid &&
-				plan.outputPerAction > 0 &&
-				[...plans.values()].filter(
-					(entry) => entry.status !== "completed" && entry.outputItemHrid === plan.outputItemHrid,
-				).length === 1
-					? Math.floor(
-							Math.max(0, getInventoryCount2(plan.outputItemHrid, 0) - plan.baselineOutput) / plan.outputPerAction,
-						)
-					: 0;
-			plan.progress = Math.min(
-				plan.targetCount,
-				Math.max(plan.progress ?? 0, plan.onlineProgress ?? 0, inventoryProgress),
-			);
+			let previous = plan.progress;
+			((plan.progress = Math.min(plan.targetCount, Math.max(plan.progress ?? 0, plan.onlineProgress ?? 0))),
+				plan.progress >= plan.targetCount && (plan.status = "completed"),
+				(previous !== plan.progress || plan.status === "completed") && (reservationSnapshot = null));
 		}
 	}
 	function recordActionCompletion(payload) {
@@ -7371,6 +8060,7 @@
 			if (!(plan.status === "completed" || plan.actionHrid !== actionHrid || plan.progress >= plan.targetCount)) {
 				((plan.onlineProgress = Math.min(plan.targetCount, (plan.onlineProgress ?? 0) + 1)),
 					(plan.progress = Math.max(plan.progress ?? 0, plan.onlineProgress)),
+					plan.progress >= plan.targetCount && (plan.status = "completed"),
 					(plan.updatedAt = /* @__PURE__ */ new Date().toISOString()),
 					(changed = !0));
 				break;
@@ -7385,18 +8075,17 @@
 			let chain = settings.upgradeChainEnabled
 				? calculateUpgradeChain(plan.actionHrid, plan.targetCount).leaves
 				: calculateRequirements(plan.actionHrid, plan.targetCount).materials;
-			((plan.materials = Object.fromEntries(
-				chain
-					.filter((material) => material.purchasable)
-					.map((material) => [itemKey(material.itemHrid, material.enhancementLevel), material.suggested]),
-			)),
-				releaseExcessProjectAllocations(plan));
+			((plan.materials = collectPlanMaterials(chain)), releaseExcessProjectAllocations(plan));
 		}
 		return (
 			(patch.status === "completed" || patch.status === "active") &&
 				(patch.status === "completed" &&
 					plan.status !== "completed" &&
 					releaseCartAllocation({ kind: "project", id: String(plan.id) }),
+				patch.status === "active" &&
+					plan.status === "completed" &&
+					plan.progress >= plan.targetCount &&
+					((plan.progress = 0), (plan.onlineProgress = 0)),
 				(plan.status = patch.status)),
 			(plan.updatedAt = /* @__PURE__ */ new Date().toISOString()),
 			savePlansAndEmit(),
@@ -7429,7 +8118,10 @@
 			runtime.onMessage("items_updated", (payload) => {
 				applyInventoryUpdates(payload.endCharacterItems ?? []);
 			}),
-			runtime.onMessage("action_completed", recordActionCompletion),
+			runtime.onMessage("action_completed", (payload) => {
+				(recordActionCompletion(payload),
+					payload.endCharacterItems?.length && applyInventoryUpdates(payload.endCharacterItems));
+			}),
 			runtime.onMessage("info", (payload) => {
 				let purchase = parsePurchaseConfirmation(payload);
 				purchase?.itemHrid &&
@@ -7477,6 +8169,8 @@
 		plans,
 		inventoryEntries,
 		purchaseSuppressions,
+		inventoryCountSnapshot,
+		reservationSnapshot,
 		planningData,
 		activeCharacterId2,
 		activeStorageKey,
@@ -7503,6 +8197,7 @@
 						inventorySyncEnabled: !0,
 						autoCollapseEnabled: !0,
 						autoExpandOnAddEnabled: !1,
+						pinDrawerEnabled: !1,
 						locateEnabled: !0,
 						autoPrefillEnabled: !0,
 						purchaseNavEnabled: !0,
@@ -7528,6 +8223,8 @@
 					(plans = /* @__PURE__ */ new Map()),
 					(inventoryEntries = /* @__PURE__ */ new Map()),
 					(purchaseSuppressions = /* @__PURE__ */ new Map()),
+					(inventoryCountSnapshot = null),
+					(reservationSnapshot = null),
 					(planningData = {
 						goals: [],
 						overrides: {},
@@ -7576,6 +8273,7 @@
 						getCartItem,
 						setCartOrder,
 						getCartAllocationSummary,
+						getPlanningCartCoverage,
 						addToCart,
 						addRequirementsToCart,
 						releaseCartAllocation,
@@ -7587,6 +8285,8 @@
 						clearCart,
 						getPlans,
 						createPlan,
+						hasMatchingPlan: (actionHrid, count, materials) =>
+							!!findMatchingPlan(actionHrid, count, collectPlanMaterials(materials)),
 						addProjectRequirementsToCart,
 						updatePlan,
 						removePlan,
@@ -8134,12 +8834,7 @@
 							.sort((left, right) => left.goalId.localeCompare(right.goalId)),
 						requiredAfterSupply = branches.reduce((sum, branch) => sum + branch.requiredAfterSupply, 0),
 						remainingShortage = Math.max(0, Math.ceil(requiredAfterSupply - EPSILON)),
-						addableShortage = Math.max(
-							0,
-							Math.ceil(
-								requiredAfterSupply + procurement.getLockedDetails(entry.itemHrid, 0).total - cart2.total - EPSILON,
-							),
-						),
+						addableShortage = getAddableShortage(entry.itemHrid, requiredAfterSupply, cart2.planning),
 						detail = runtime.state.initData_itemDetailMap?.[entry.itemHrid];
 					return {
 						...entry,
@@ -8230,12 +8925,18 @@
 		for (let goal of state.goals) updateDecisionPolicy(goal.id, item, mapped);
 		return !0;
 	}
-	function reconcilePlanningCart(result = lastResult) {
-		if (!result) return null;
+	function getAddableShortage(itemHrid, requiredAfterSupply, listed) {
+		return Math.max(
+			0,
+			Math.ceil(requiredAfterSupply - procurement.getPlanningCartCoverage(itemHrid) - listed - EPSILON),
+		);
+	}
+	function reconcilePlanningCart(result) {
+		if ((!result && lastResult && (result = calculateFresh()), !result)) return null;
 		let allowed = new Map(
 			result.materials.map((material) => [
 				procurement.itemKey(material.itemHrid, 0),
-				Math.ceil(material.requiredAfterSupply + procurement.getLockedDetails(material.itemHrid, 0).total),
+				getAddableShortage(material.itemHrid, material.requiredAfterSupply, 0),
 			]),
 		);
 		for (let row of procurement.getCartItems()) {
@@ -8243,13 +8944,7 @@
 			if (!summary.planning) continue;
 			let excess = Math.max(
 				0,
-				summary.planning -
-					Math.max(
-						0,
-						(allowed.get(procurement.itemKey(row.itemHrid, row.enhancementLevel)) ?? 0) -
-							summary.manual -
-							summary.project,
-					),
+				summary.planning - (allowed.get(procurement.itemKey(row.itemHrid, row.enhancementLevel)) ?? 0),
 			);
 			excess > 0 && procurement.removeCartAllocation(row.itemHrid, row.enhancementLevel, { kind: "planning" }, excess);
 		}
@@ -8260,14 +8955,10 @@
 		for (let material of result.materials) {
 			let cart2 = procurement.getCartAllocationSummary(material.itemHrid, 0);
 			((material.cart = cart2),
-				(material.addableShortage = Math.max(
-					0,
-					Math.ceil(
-						material.requiredAfterSupply +
-							procurement.getLockedDetails(material.itemHrid, 0).total -
-							cart2.total -
-							EPSILON,
-					),
+				(material.addableShortage = getAddableShortage(
+					material.itemHrid,
+					material.requiredAfterSupply,
+					cart2.planning,
 				)),
 				(material.remainingShortage = Math.max(0, Math.ceil(material.requiredAfterSupply - EPSILON))));
 		}
@@ -8300,15 +8991,7 @@
 					let cart2 = procurement.getCartAllocationSummary(material.itemHrid, 0);
 					return {
 						...material,
-						currentShortage: Math.max(
-							0,
-							Math.ceil(
-								material.requiredAfterSupply +
-									procurement.getLockedDetails(material.itemHrid, 0).total -
-									cart2.total -
-									EPSILON,
-							),
-						),
+						currentShortage: getAddableShortage(material.itemHrid, material.requiredAfterSupply, cart2.planning),
 					};
 				})
 				.filter((material) => material.purchasable && material.currentShortage > 0)
@@ -8762,7 +9445,7 @@
 	}
 	function getDungeonEntryKeyItemHrid(itemHrid) {
 		let match = DUNGEON_CHEST_HRID_PATTERN.exec(String(itemHrid ?? ""));
-		if (!match) return null;
+		if (!match || match[1].endsWith("_refinement")) return null;
 		let entryKeyItemHrid = `/items/${match[1]}_entry_key`;
 		return getItemDetails(entryKeyItemHrid) ? entryKeyItemHrid : null;
 	}
@@ -9792,7 +10475,7 @@
 					])),
 					(ENHANCED_EQUIPMENT_MAX_MARKET_DEVIATION = 0.2),
 					(MAX_ACQUISITION_DEPTH = 12),
-					(DUNGEON_CHEST_HRID_PATTERN = /^\/items\/(.+?)(?:_refinement)?_chest$/),
+					(DUNGEON_CHEST_HRID_PATTERN = /^\/items\/(.+)_chest$/),
 					(assetValueCache = /* @__PURE__ */ new Map()),
 					(assetLiquidationCache = /* @__PURE__ */ new Map()),
 					(guildCreditHridCache = null),
@@ -9839,9 +10522,13 @@
 			(runtime.state.initData_labyrinthShopItemDetailMap = payload.labyrinthShopItemDetailMap),
 			(runtime.state.initData_openableLootDropMap = payload.openableLootDropMap),
 			(runtime.state.initData_guildBuffDetailMap = payload.guildBuffDetailMap),
-			runtime.api.invalidateAssetValueCache?.());
-		for (let [key, value] of Object.entries(runtime.state.initData_itemDetailMap))
-			runtime.state.itemEnNameToHridMap[value.name] = key;
+			runtime.api.invalidateAssetValueCache?.(),
+			(runtime.state.itemEnNameToHridMap = Object.fromEntries(
+				Object.entries(runtime.state.initData_itemDetailMap ?? {})
+					.filter(([, value]) => value?.name)
+					.map(([key, value]) => [value.name, key]),
+			)),
+			runtime.api.resetGameLocalizationCache?.());
 	}
 	function applyActionTypeBuffs(payload, reset = !1) {
 		let nextSources = reset ? {} : { ...(runtime.state.actionTypeBuffSources ?? {}) },
@@ -9895,12 +10582,15 @@
 			: markLoaded && (runtime.state.guildDataLoaded = !0);
 	}
 	function applyCharacterData(payload) {
-		((runtime.state.currentCharacterId =
+		let characterId =
 			payload.character?.id ??
 			payload.character?.characterID ??
 			payload.characterID ??
 			payload.characterSkills?.[0]?.characterID ??
-			""),
+			"";
+		(String(runtime.state.currentCharacterId) !== String(characterId) &&
+			((runtime.state.guildBuffLevels = {}), (runtime.state.guildDataLoaded = !1), (runtime.state.guild = null)),
+			(runtime.state.currentCharacterId = characterId),
 			(runtime.state.currentCharacterName =
 				payload.character?.name ??
 				payload.characterName ??
@@ -10230,78 +10920,6 @@
 					applySkillsUpdated,
 					orderCharacterActions,
 				});
-			},
-		});
-
-	// src/core/messages.js
-	function drainMessages() {
-		let batch = queue.splice(0, 4);
-		for (let message of batch)
-			try {
-				handleMessage(message);
-			} catch (error) {
-				console.error("[MWITools] Game message processing failed", error);
-			}
-		queue.length ? globalThis.queueMicrotask(drainMessages) : (scheduled = !1);
-	}
-	function hookWS() {
-		if (hooked) return;
-		let dataProperty = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data"),
-			originalGet = dataProperty.get;
-		((dataProperty.get = function () {
-			let socket = this.currentTarget;
-			if (
-				!socket ||
-				(typeof socket.send != "function" && typeof socket.addEventListener != "function") ||
-				!GAME_SOCKET_HOSTS.some((host) => String(socket.url ?? "").includes(host))
-			)
-				return originalGet.call(this);
-			let message = originalGet.call(this);
-			try {
-				(Object.defineProperty(this, "data", { value: message }),
-					queue.push(message),
-					scheduled || ((scheduled = !0), globalThis.queueMicrotask(drainMessages)));
-			} catch (error) {
-				console.error("[MWITools] Message hook failed", error);
-			}
-			return message;
-		}),
-			Object.defineProperty(MessageEvent.prototype, "data", dataProperty),
-			(hooked = !0));
-	}
-	function handleMessage(message) {
-		let payload;
-		try {
-			payload = JSON.parse(message);
-		} catch {
-			return (runtime.dispatchMessage({ type: "__non_json_message__" }, message), message);
-		}
-		return (
-			payload?.type &&
-				(runtime.api.applyGameMessage(payload),
-				payload.type === "init_character_data" &&
-					runtime.features
-						.handleCharacterData(payload)
-						.catch((error) => console.error("[MWITools] Character initialization failed", error)),
-				runtime.dispatchMessage(payload, message)),
-			message
-		);
-	}
-	var hooked,
-		queue,
-		scheduled,
-		GAME_SOCKET_HOSTS,
-		init_messages = __esm({
-			"src/core/messages.js"() {
-				init_runtime();
-				((hooked = !1), (queue = []), (scheduled = !1));
-				GAME_SOCKET_HOSTS = [
-					"api.milkywayidle.com/ws",
-					"api-test.milkywayidle.com/ws",
-					"api.milkywayidlecn.com/ws",
-					"api-test.milkywayidlecn.com/ws",
-				];
-				Object.assign(runtime.api, { hookWS, handleMessage });
 			},
 		});
 
@@ -11111,6 +11729,8 @@
 		let equipment = 0,
 			inventory = 0,
 			nonTradableTokens = 0,
+			guildTokenValue = 0,
+			cashValue = 0,
 			equipmentAsk = 0,
 			equipmentBid = 0,
 			inventoryAsk = 0,
@@ -11132,8 +11752,12 @@
 			item.itemLocationHrid !== "/item_locations/inventory"
 				? ((equipment += count * fairValue), (equipmentAsk += count * askPrice), (equipmentBid += count * bidPrice))
 				: runtime.api.isNonTradableTokenAsset(item.itemHrid)
-					? (nonTradableTokens += count * fairValue)
-					: ((inventory += count * fairValue), (inventoryAsk += count * askPrice), (inventoryBid += count * bidPrice));
+					? ((nonTradableTokens += count * fairValue),
+						item.itemHrid === "/items/guild_token" && (guildTokenValue += count * fairValue))
+					: ((inventory += count * fairValue),
+						item.itemHrid === "/items/coin" && (cashValue += count),
+						(inventoryAsk += count * askPrice),
+						(inventoryBid += count * bidPrice));
 		}
 		let listingValues = calculateMarketListingValues(runtime.state.initData_myMarketListings),
 			scores = await runtime.api.getSelfBuildScores(),
@@ -11145,6 +11769,8 @@
 				houses: finiteOrNull(scores?.assets?.allHouses * 1e6),
 				abilities: finiteOrNull(scores?.assets?.allAbilities * 1e6),
 				nonTradableTokens,
+				guildTokenValue,
+				cashValue,
 				shrine,
 			};
 		return (
@@ -11293,6 +11919,7 @@
 	function normalizeRole(role = {}) {
 		return {
 			...role,
+			profitMode: role.profitMode === "cash" ? "cash" : "components",
 			profitCategories: Array.isArray(role.profitCategories)
 				? [...new Set(role.profitCategories)].filter((key) => ASSET_COMPONENT_KEYS.includes(key))
 				: void 0,
@@ -11335,17 +11962,24 @@
 	}
 	function normalizeAssetValues(input = {}, options = {}) {
 		let values = Object.fromEntries(ASSET_COMPONENT_KEYS.map((key) => [key, finiteOrNull2(input[key])]));
-		return (
-			(values.liquid = sumIfComplete(values, ["equipment", "inventory", "marketListings"])),
+		((values.liquid = sumIfComplete(values, ["equipment", "inventory", "marketListings"])),
 			(values.fixed = sumIfComplete(values, ["houses", "abilities", "nonTradableTokens", "shrine"])),
 			(values.total =
 				Number.isFinite(values.liquid) && Number.isFinite(values.fixed)
 					? values.liquid + values.fixed
 					: options.preserveTotal
 						? finiteOrNull2(input.total)
-						: null),
-			values
-		);
+						: null));
+		for (let [key, parent] of [
+			["guildTokenValue", "nonTradableTokens"],
+			["cashValue", "inventory"],
+		]) {
+			if (!Object.hasOwn(input, key)) continue;
+			let value = finiteOrNull2(input[key]);
+			values[key] =
+				value !== null && value >= 0 && Number.isFinite(values[parent]) && value <= values[parent] ? value : null;
+		}
+		return values;
 	}
 	function getUtc8DayKey(date = /* @__PURE__ */ new Date()) {
 		return new Date(date.getTime() + 8 * 36e5).toISOString().slice(0, 10);
@@ -11562,6 +12196,15 @@
 					getProfitCategories(scopeKey = this.scopeKey()) {
 						return this.getRole(scopeKey).profitCategories ?? [...ASSET_COMPONENT_KEYS];
 					}
+					getProfitMode(scopeKey = this.scopeKey()) {
+						return this.getRole(scopeKey).profitMode;
+					}
+					setProfitMode(mode, scopeKey = this.scopeKey()) {
+						return this.commit(
+							{ reason: "profitMode", scopeKey },
+							() => ((this.getRole(scopeKey).profitMode = mode === "cash" ? "cash" : "components"), !0),
+						);
+					}
 					setProfitCategories(categories, scopeKey = this.scopeKey()) {
 						let selected = [...new Set(categories)].filter((key) => ASSET_COMPONENT_KEYS.includes(key));
 						return this.commit(
@@ -11569,11 +12212,23 @@
 							() => ((this.getRole(scopeKey).profitCategories = selected), !0),
 						);
 					}
-					profitValue(values, scopeKey = this.scopeKey()) {
-						let keys = this.getProfitCategories(scopeKey);
-						return keys.every((key) => Number.isFinite(values?.[key]))
-							? keys.reduce((sum, key) => sum + values[key], 0)
-							: null;
+					profitValue(values, scopeKey = this.scopeKey(), categories = null) {
+						if (this.getProfitMode(scopeKey) === "cash")
+							return categories && !categories.includes("inventory")
+								? 0
+								: Number.isFinite(values?.cashValue)
+									? values.cashValue
+									: null;
+						let keys = categories ?? this.getProfitCategories(scopeKey);
+						if (!keys.every((key) => Number.isFinite(values?.[key]))) return null;
+						let total = keys.reduce((sum, key) => sum + values[key], 0);
+						if (keys.includes("nonTradableTokens")) {
+							let guildTokens = values.nonTradableTokens === 0 ? 0 : values.guildTokenValue;
+							if (!Number.isFinite(guildTokens) || guildTokens < 0 || guildTokens > values.nonTradableTokens)
+								return null;
+							total -= guildTokens;
+						}
+						return total;
 					}
 					profitEntries(scopeKey = this.scopeKey()) {
 						return this.list(scopeKey).map(([day, record]) => [
@@ -11740,17 +12395,24 @@
 						let values = normalizeAssetValues(componentValues);
 						if (!ASSET_COMPONENT_KEYS.every((key) => Number.isFinite(values[key])))
 							throw new TypeError("Every asset component needs a finite value");
-						return this.commit(
-							{ reason: "update", scopeKey, dayKey },
-							() => (
+						return this.commit({ reason: "update", scopeKey, dayKey }, () => {
+							let previous = this.getRole(scopeKey).days[dayKey]?.values;
+							for (let [key, parent] of [
+								["guildTokenValue", "nonTradableTokens"],
+								["cashValue", "inventory"],
+							])
+								!Object.hasOwn(componentValues, key) &&
+									Object.hasOwn(previous ?? {}, key) &&
+									(values[key] = values[parent] === previous[parent] ? previous[key] : null);
+							return (
 								(this.getRole(scopeKey).days[dayKey] = {
 									recordedAt: /* @__PURE__ */ new Date().toISOString(),
 									values,
 									edited: !0,
 								}),
 								values
-							),
-						);
+							);
+						});
 					}
 					insertDay(dayKey, componentValues, scopeKey = this.scopeKey()) {
 						if (!isValidDayKey(dayKey)) throw new TypeError("Asset history insertion requires a valid day key");
@@ -11896,6 +12558,10 @@
 						};
 					}
 					importBackup(backup, { mode = "merge", scopeKey = this.scopeKey() } = {}) {
+						if (backup?.__mwitools_backup__ === !0) {
+							let data = readSharedBackupItem(backup, ASSET_HISTORY_STORAGE_KEY);
+							return this.importBackup({ [ASSET_HISTORY_BACKUP_MARKER]: !0, data }, { mode, scopeKey });
+						}
 						if (backup?.[ASSET_HISTORY_BACKUP_MARKER] === !0) {
 							let migrated = migrateStoredData(backup.data);
 							if (mode === "full")
@@ -11907,7 +12573,18 @@
 										0,
 									)
 								);
-							let incomingRole = normalizeRole(migrated.roles?.[scopeKey]),
+							let productionPrefix = "production:",
+								chinaScope = scopeKey.startsWith(productionPrefix)
+									? `china:${scopeKey.slice(productionPrefix.length)}`
+									: null,
+								incomingScope = [scopeKey, chinaScope].find((key) => key && Object.hasOwn(migrated.roles, key));
+							if (!incomingScope)
+								throw new Error(
+									runtime.config.isZH
+										? "备份中没有当前角色的资产历史。"
+										: "The backup does not contain asset history for this character.",
+								);
+							let incomingRole = normalizeRole(migrated.roles[incomingScope]),
 								role = this.getRole(scopeKey);
 							return (
 								(role.days = mode === "replace" ? { ...incomingRole.days } : mergeDays(role.days, incomingRole.days)),
@@ -11919,6 +12596,9 @@
 										: { ...incomingRole.achievements, ...role.achievements }),
 								incomingRole.goalTarget && (role.goalTarget = incomingRole.goalTarget),
 								(role.tagVisibility = incomingRole.tagVisibility),
+								Array.isArray(incomingRole.profitCategories) && (role.profitCategories = incomingRole.profitCategories),
+								Object.hasOwn(backup.data?.roles?.[incomingScope] ?? {}, "profitMode") &&
+									(role.profitMode = incomingRole.profitMode),
 								(this.data.preferences = normalizePreferences({
 									...this.data.preferences,
 									...migrated.preferences,
@@ -13175,11 +13855,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 						body.className = "ep-section-body";
 						let options = document.createElement("div");
 						options.className = "ep-profit-category-options";
+						let modeLabel = document.createElement("label");
+						modeLabel.textContent = this.t("盈亏口径 ", "P/L basis ");
+						let modeSelect = document.createElement("select");
+						modeSelect.dataset.profitMode = "";
+						for (let [value, zh, en] of [
+							["components", "所选资产变化", "Selected assets"],
+							["cash", "纯现金变化", "Cash balance change"],
+						]) {
+							let option = document.createElement("option");
+							((option.value = value), (option.textContent = this.t(zh, en)), modeSelect.append(option));
+						}
+						((modeSelect.value = this.store.getProfitMode(this.scopeKey)),
+							modeSelect.addEventListener("change", () => {
+								(this.store.setProfitMode(modeSelect.value, this.scopeKey), this.changed());
+							}),
+							modeLabel.append(modeSelect),
+							body.append(modeLabel));
 						let note = document.createElement("p");
 						((note.className = "ep-profit-category-note"),
 							(note.textContent = this.t(
-								"选择计入每日盈亏的资产类别，自动保存；缺少历史分项时不可计算。",
-								"Choose assets included in daily P/L. Saved automatically; unavailable when historical components are missing.",
+								"所选资产盈亏扣除公会代币价值。现金模式比较背包金币余额。历史明细不足时显示不可计算。",
+								"Selected asset P/L excludes Guild Tokens. Cash mode compares wallet coin balances. Historical comparisons require a detailed record.",
 							)),
 							selection.append(legend));
 						for (let key of ASSET_COMPONENT_KEYS) {
@@ -13187,6 +13884,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 							label.className = "ep-btn ep-profit-category";
 							let input = document.createElement("input");
 							((input.type = "checkbox"),
+								(input.disabled = this.store.getProfitMode(this.scopeKey) === "cash"),
 								(input.checked = this.store.getProfitCategories(this.scopeKey).includes(key)),
 								input.addEventListener("change", () => {
 									let chosen = new Set(this.store.getProfitCategories(this.scopeKey));
@@ -13358,7 +14056,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 								if (file) {
 									try {
 										let backup = JSON.parse(await file.text());
-										(backup?.__mwitools_backup__
+										(backup?.__mwitools_backup__ && this.pendingImportMode === "full"
 											? (restoreSharedBackup(backup), this.store.reloadFromStorage())
 											: this.store.importBackup(backup, {
 													mode: this.pendingImportMode,
@@ -13633,12 +14331,19 @@ ${values.map((item) => item.date).join(`
 				: `Over the last ${gapDays} days`;
 	}
 	function buildAssetShareMessage(
-		{ change, percent, gapDays = 1 },
+		{ change, percent, gapDays = 1, mode = "components", zeroBaseline = !1 },
 		templateIndex = Math.floor(Math.random() * ASSET_SHARE_TEMPLATE_COUNT),
 	) {
-		if (!Number.isFinite(change) || !Number.isFinite(percent)) return "";
-		let period = sharePeriod(gapDays),
-			amount = formatNumber(Math.abs(change)),
+		if (!Number.isFinite(change) || (!Number.isFinite(percent) && !zeroBaseline)) return "";
+		let period = sharePeriod(gapDays);
+		if (mode === "cash" || zeroBaseline) {
+			let label = mode === "cash" ? t3("现金变化", "cash balance change") : t3("盈亏", "P/L"),
+				rate = Number.isFinite(percent)
+					? ` (${percent > 0 ? "+" : ""}${percent.toFixed(2)}%)`
+					: t3("（基期为0，不计算涨跌幅）", " (zero baseline; percentage unavailable)");
+			return `${period}${runtime.config.isZH ? "" : ": "}${label} ${formatNumber(change, !0)}${rate}`;
+		}
+		let amount = formatNumber(Math.abs(change)),
 			percentText = `${Math.abs(percent).toFixed(2)}%`,
 			signedAmount = formatNumber(change, !0),
 			signedPercent = `${percent > 0 ? "+" : ""}${percent.toFixed(2)}%`,
@@ -14542,11 +15247,13 @@ ${preview}`,
 									? (totalChange / previousProfit) * 100
 									: null;
 						this.shareStats =
-							comparison && Number.isFinite(totalPercent)
+							comparison && Number.isFinite(totalChange)
 								? {
 										change: totalChange,
 										percent: totalPercent,
 										gapDays: comparison.gapDays,
+										mode: this.store.getProfitMode(this.scopeKey),
+										zeroBaseline: previousProfit === 0,
 									}
 								: null;
 						let shareStatus = this.host.querySelector(".mwi-asset-share-status");
@@ -14572,9 +15279,14 @@ ${preview}`,
 							}));
 						let selected = this.store.getProfitCategories(this.scopeKey),
 							selectedChange = (keys) => {
-								let included = keys.filter((key) => selected.includes(key));
-								return included.every((key) => Number.isFinite(current[key]) && Number.isFinite(previous[key]))
-									? included.reduce((sum, key) => sum + current[key] - previous[key], 0)
+								let included =
+										this.store.getProfitMode(this.scopeKey) === "cash"
+											? keys
+											: keys.filter((key) => selected.includes(key)),
+									currentValue = this.store.profitValue(current, this.scopeKey, included),
+									previousValue = this.store.profitValue(previous, this.scopeKey, included);
+								return Number.isFinite(currentValue) && Number.isFinite(previousValue)
+									? currentValue - previousValue
 									: null;
 							},
 							liquidChange = selectedChange(["equipment", "inventory", "marketListings"]),
@@ -14729,6 +15441,9 @@ ${preview}`,
 					},
 					getSevenDayAverage(dayKey = getUtc8DayKey(), scopeKey = currentScopeKey()) {
 						return assetHistoryStore.sevenDayAverage(dayKey, scopeKey);
+					},
+					getProfitMode(scopeKey = currentScopeKey()) {
+						return assetHistoryStore.getProfitMode(scopeKey);
 					},
 					updateDay(dayKey, values, scopeKey = currentScopeKey()) {
 						return assetHistoryStore.updateDay(dayKey, values, scopeKey);
@@ -15059,7 +15774,7 @@ ${preview}`,
     .planning-option{display:flex;width:100%;min-width:0;align-items:center;gap:8px;border:0;border-bottom:1px solid rgba(152,167,233,.22);border-radius:4px;background:transparent;color:#eef2f7;padding:6px 7px;text-align:left;cursor:pointer}.planning-option:last-child{border-bottom:0}.planning-option:hover,.planning-option[data-active="true"]{background:#35425f}.planning-option-icon,.planning-picker-icon,.planning-goal-icon{display:grid;width:32px;height:32px;flex:0 0 32px;place-items:center;border-radius:5px;background:rgba(255,255,255,.05)}.planning-option-icon svg,.planning-picker-icon svg,.planning-goal-icon svg{width:28px;height:28px}.planning-icon-fallback{color:#aebbd2;font-size:.75rem;font-weight:700}.planning-option-copy{min-width:0;flex:1}.planning-option-copy strong,.planning-option-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.planning-option-copy strong{font-size:.76rem}.planning-option-copy small{margin-top:2px;color:#94a3b8;font-size:.61rem}
     .planning-picker-button{display:flex;align-items:center;gap:7px;text-align:left;cursor:pointer}.planning-picker-icon{width:28px;height:28px;flex-basis:28px}.planning-picker-icon svg{width:25px;height:25px}.planning-picker-copy{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.planning-picker-arrow{color:#94a3b8}
     .planning-content-grid,.planning-results-column{display:grid;grid-template-columns:1fr;gap:10px;min-width:0}.planning-section{overflow:visible}.planning-section-heading{display:flex;align-items:center;justify-content:space-between}.planning-section-heading h3{margin:0;font-size:.82rem}.planning-empty{padding:18px 11px;color:#94a3b8;font-size:.72rem;text-align:center}
-    .planning-goal{display:grid;grid-template-columns:18px 34px minmax(150px,1fr) minmax(216px,280px) 28px;align-items:center;gap:7px;padding:8px 9px;border-bottom:1px solid rgba(255,255,255,.065);font-size:.72rem;content-visibility:auto;contain-intrinsic-size:48px}.planning-goal:last-child{border-bottom:0}.planning-goal[data-enabled="false"]{opacity:.5}.planning-goal-values{display:flex;min-width:0;align-items:center;justify-content:center;gap:5px;color:#94a3b8;white-space:nowrap}.planning-goal-arrow{color:#64748b}.planning-goal input[type="number"]{width:70px;height:30px;border:1px solid rgba(255,255,255,.14);border-radius:5px;background:#18243a;color:#eef2f7;padding:4px 6px;text-align:center}.planning-remove{width:28px;height:28px;border:0;border-radius:5px;background:transparent;color:#ff8d96;font-size:1.05rem;cursor:pointer}.planning-remove:hover{background:rgba(224,90,100,.16)}
+    .planning-goal{display:grid;grid-template-columns:18px 34px minmax(150px,1fr) minmax(216px,280px) 28px;align-items:center;gap:7px;padding:8px 9px;border-bottom:1px solid rgba(255,255,255,.065);font-size:.72rem;content-visibility:auto;contain-intrinsic-size:48px}.planning-goal:last-child{border-bottom:0}.planning-goal[data-enabled="false"]{opacity:.5}.planning-goal-values{display:flex;min-width:0;align-items:center;justify-content:center;gap:5px;color:#94a3b8;white-space:nowrap}.planning-goal-arrow{color:#64748b}.planning-goal input[type="number"]{width:70px;height:30px;border:1px solid rgba(255,255,255,.14);border-radius:5px;background:#18243a;color:#eef2f7;padding:4px 6px;text-align:center}.planning-remove{grid-column:-2/-1;grid-row:1;width:28px;height:28px;border:0;border-radius:5px;background:transparent;color:#ff8d96;font-size:1.05rem;cursor:pointer}.planning-remove:hover{background:rgba(224,90,100,.16)}
     .planning-policy-switch{display:inline-grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;min-width:216px;padding:2px;border:1px solid rgba(255,255,255,.12);border-radius:6px;background:#111b2b}.planning-policy-switch button{min-width:0;min-height:26px;overflow:hidden;border:0;border-radius:4px;background:transparent;color:#94a3b8;padding:3px 4px;font-size:clamp(.52rem,.72vw,.61rem);line-height:1.15;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}.planning-policy-switch button[data-active="true"]{background:#287fb4;color:#fff}.planning-policy-mixed{display:inline-flex;width:100%;min-width:216px;min-height:30px;align-items:center;justify-content:center;border:1px dashed rgba(255,255,255,.18);border-radius:6px;color:#ffad62;font-size:.65rem}.planning-step,.planning-material{border-bottom:1px solid rgba(255,255,255,.065);content-visibility:auto;contain-intrinsic-size:54px}.planning-step:last-child,.planning-material:last-child{border-bottom:0}.planning-step summary{display:grid;grid-template-columns:30px minmax(130px,1fr) minmax(92px,.4fr) minmax(216px,.85fr);align-items:center;gap:8px;padding:8px 9px;cursor:pointer;font-size:.72rem}.planning-material summary{display:flex;align-items:center;gap:8px;padding:8px 9px;cursor:pointer;font-size:.72rem}.planning-row-icon{display:grid;width:30px;height:30px;flex:0 0 30px;place-items:center;border-radius:5px;background:rgba(255,255,255,.05)}.planning-row-icon svg{width:27px;height:27px}.planning-step-name,.planning-material-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}.planning-step-count{color:#94a3b8;white-space:nowrap}.planning-source-list{display:grid;gap:5px;padding:0 9px 9px 47px}.planning-source-row{display:grid;grid-template-columns:minmax(140px,1fr) minmax(92px,.4fr) minmax(216px,.85fr);align-items:center;gap:8px;padding:6px;border-radius:5px;background:rgba(255,255,255,.035);color:#94a3b8;font-size:.64rem}.planning-source-copy{display:flex;min-width:0;align-items:center;gap:7px}.planning-source-copy strong{overflow:hidden;color:#d8e0ec;text-overflow:ellipsis;white-space:nowrap}.planning-source-icon{display:grid;width:26px;height:26px;flex:0 0 26px;place-items:center}.planning-source-icon svg{width:24px;height:24px}.planning-material-actions button{border:0;border-radius:5px;background:rgba(255,255,255,.08);color:#b8c2d3;padding:5px 8px;font-size:.66rem;font-weight:700;cursor:pointer}.planning-material[data-missing="true"] summary strong{color:#ffad62}.planning-material[data-missing="false"] summary strong{color:#43d17f}.planning-material summary strong{font-size:.67rem;white-space:nowrap}
     .planning-material-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:0 9px 8px}.planning-material-grid>div{min-width:0;padding:6px;border-radius:5px;background:rgba(255,255,255,.045)}.planning-material-grid span,.planning-material-grid small{display:block;overflow:hidden;color:#94a3b8;font-size:.58rem;text-overflow:ellipsis;white-space:nowrap}.planning-material-grid b{display:block;margin:2px 0;color:#e8c87f;font-size:.78rem}.planning-material-actions{display:flex;align-items:center;gap:6px;padding:0 9px 9px}.planning-material-actions span{min-width:0;flex:1;overflow:hidden;color:#94a3b8;font-size:.61rem;text-align:right;text-overflow:ellipsis;white-space:nowrap}.planning-material-actions button:disabled{opacity:.45;cursor:default}.planning-warning{margin:8px;padding:8px;border:1px solid rgba(255,173,98,.35);border-radius:6px;color:#ffad62;font-size:.67rem}.planning-footer{margin-top:10px;color:#94a3b8;font-size:.67rem;text-align:right}
     @media(max-width:900px){.planning-editor-grid,.planning-content-grid{grid-template-columns:1fr}.planning-editor-grid{gap:8px}.planning-add-body{flex-wrap:wrap}.planning-search-wrap,.planning-house-wrap{flex:1 1 calc(100% - 180px)}.planning-material-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.planning-goal{grid-template-columns:18px 34px minmax(130px,1fr) minmax(210px,260px) 28px}.planning-step summary{grid-template-columns:30px minmax(0,1fr) auto}.planning-step summary>.planning-policy-switch,.planning-step summary>.planning-policy-mixed{grid-column:2/4}.planning-source-row{grid-template-columns:minmax(0,1fr) auto}.planning-source-row>.planning-policy-switch{grid-column:1/3;min-width:0}}
@@ -15408,6 +16123,7 @@ ${preview}`,
 				(remove.className = "planning-remove"),
 				(remove.textContent = "×"),
 				(remove.title = t4("删除", "Remove")),
+				remove.setAttribute("aria-label", t4(`删除${goalLabel(goal)}目标`, `Remove ${goalLabel(goal)} goal`)),
 				remove.addEventListener("click", () => planning.removeGoal(goal.id)),
 				row.append(toggle, icon, values, policy, remove),
 				section.append(row));
@@ -15485,7 +16201,8 @@ ${preview}`,
 					goal?.type === "house" || goal?.kind === "house" || goal?.houseHrid)
 				) {
 					let remove = document.createElement("button");
-					((remove.textContent = t4("删除该房屋目标", "Remove house goal")),
+					((remove.type = "button"),
+						(remove.textContent = t4("删除该房屋目标", "Remove house goal")),
 						remove.addEventListener("click", () => planning.removeGoal(goal.id)),
 						source.append(remove));
 				}
@@ -17173,8 +17890,8 @@ ${preview}`,
 	.mwi-buffbar[data-scrolling="true"] .mwi-buff-sequence{width:max-content;justify-content:flex-start}
 	.mwi-chip{font:11px/1.2 "Trebuchet MS", Verdana, Arial, sans-serif;padding:2px 6px;border-radius:10px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;position:relative}
 .mwi-icon-wrap{position:relative;width:18px;height:18px;display:inline-block;flex:0 0 18px}
-.mwi-icon{width:15px;height:15px;display:block}
-.mwi-countdown{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;color:#fff;font:700 8px/1 Arial,sans-serif;letter-spacing:-.35px;text-shadow:0 1px 2px #000,0 0 2px #000;background:rgba(0,0,0,.28);border-radius:3px;font-variant-numeric:tabular-nums}
+	.mwi-icon{width:18px;height:18px;display:block}
+	.mwi-countdown{position:absolute;right:-2px;bottom:-1px;min-width:9px;padding:1px;box-sizing:border-box;pointer-events:none;color:#fff;font:700 8px/1 Arial,sans-serif;text-align:center;letter-spacing:-.35px;text-shadow:0 1px 2px #000;background:rgba(0,0,0,.78);border-radius:2px;font-variant-numeric:tabular-nums}
 	.mwi-buff{background:#e7f4e4;color:#1e4d1a;border:1px solid #7fbf7a}
 	.mwi-debuff{background:#fbe3e3;color:#6b1a1a;border:1px solid #d17b7b}
 	@keyframes mwi-buff-marquee{to{transform:translate3d(calc(-1 * var(--mwi-marquee-distance,0px)),0,0)}}
@@ -17187,7 +17904,16 @@ ${preview}`,
 		let UNIT_STATE = /* @__PURE__ */ new WeakMap(),
 			BATTLE_STATE = { players: /* @__PURE__ */ new Map(), monsters: /* @__PURE__ */ new Map() },
 			PENDING_BUFFS = [],
-			PENDING_DEBUFFS = [];
+			PENDING_DEBUFFS = [],
+			displayModes = /* @__PURE__ */ new Map(),
+			characterId = runtime.state.currentCharacterId;
+		function displayIdentity(state) {
+			return (
+				characterId !== runtime.state.currentCharacterId &&
+					(displayModes.clear(), (characterId = runtime.state.currentCharacterId)),
+				state.side === "players" && state.playerName ? `${characterId ?? ""}:${state.playerName}` : ""
+			);
+		}
 		function getUnitElements(areaClass) {
 			let area = document.querySelector(`[class*="${areaClass}"]`);
 			if (!area) return [];
@@ -17204,7 +17930,10 @@ ${preview}`,
 			let state = getState2(unitEl);
 			if (side && ((state.side = side), (state.unitIndex = unitIndex), side === "players")) {
 				let knownName = BATTLE_STATE.players.get(String(unitIndex))?.name;
-				state.playerName = knownName || state.playerName || readUnitName(unitEl);
+				state.playerName = knownName || readUnitName(unitEl);
+				let identity2 = displayIdentity(state);
+				state.displayIdentity !== identity2 &&
+					((state.displayIdentity = identity2), (state.displayMode = displayModes.get(identity2) ?? "buffs"));
 			}
 			let shell2 = unitEl.querySelector(".mwi-buff-shell"),
 				bar = shell2?.querySelector(".mwi-buffbar");
@@ -17214,13 +17943,15 @@ ${preview}`,
 					(bar = document.createElement("div")),
 					(bar.className = "mwi-buffbar"),
 					bar.addEventListener("click", (event) => {
-						(event.preventDefault(),
+						if (
+							(event.preventDefault(),
 							event.stopPropagation(),
-							!(state.side !== "players" || runtime.api.dps?.enabled !== !0) &&
-								((state.displayMode =
-									state.displayMode === "buffs" ? "dps" : state.displayMode === "dps" ? "hps" : "buffs"),
-								renderUnit(unitEl),
-								requestTick()));
+							state.side !== "players" || runtime.api.dps?.enabled !== !0)
+						)
+							return;
+						state.displayMode = state.displayMode === "buffs" ? "dps" : state.displayMode === "dps" ? "hps" : "buffs";
+						let identity2 = displayIdentity(state);
+						(identity2 && displayModes.set(identity2, state.displayMode), renderUnit(unitEl), requestTick());
 					}),
 					shell2.append(bar));
 				let statusHost = unitEl.querySelector('[class*="CombatUnit_status"]') ?? unitEl;
@@ -17272,7 +18003,9 @@ ${preview}`,
 							((state.isAutoAtk = !0), delete state.abilityHrid),
 						typeof entry.currentHitpoints == "number" && (state.cHP = entry.currentHitpoints),
 						typeof entry.currentManapoints == "number" && (state.cMP = entry.currentManapoints));
-					let name = String(entry.name ?? entry.playerName ?? entry.characterName ?? "").trim();
+					let name = String(
+						entry.character?.name ?? entry.name ?? entry.playerName ?? entry.characterName ?? "",
+					).trim();
 					(name && (state.name = name), stateMap.set(String(i), state));
 				}
 		}
@@ -17297,9 +18030,20 @@ ${preview}`,
 				seedStateFromCombatant(signal.players, BATTLE_STATE.players),
 				seedStateFromCombatant(signal.monsters, BATTLE_STATE.monsters));
 			let units = ensureBattleBuffBars();
+			if (
+				signal.players?.length === BATTLE_STATE.players.size &&
+				[...BATTLE_STATE.players.values()].every((player) => player.name)
+			) {
+				let activeIdentities = new Set(
+					[...BATTLE_STATE.players.values()].map((player) => `${characterId ?? ""}:${player.name}`),
+				);
+				for (let identity2 of displayModes.keys()) activeIdentities.has(identity2) || displayModes.delete(identity2);
+			}
 			for (let unitEl of [...units.players, ...units.monsters]) {
 				let state = getState2(unitEl);
-				((state.displayMode = "buffs"), (state.renderSignature = ""), renderUnit(unitEl));
+				((state.displayMode = displayModes.get(displayIdentity(state)) ?? "buffs"),
+					(state.renderSignature = ""),
+					renderUnit(unitEl));
 			}
 			clearMonsterBuffs();
 		}
@@ -17592,12 +18336,15 @@ ${preview}`,
 			let state = getState2(unitEl),
 				bar = ensureBuffBar(unitEl, state.side, state.unitIndex),
 				now = Date.now(),
-				entries = Array.from(state.effects.values())
+				activeEffects = Array.from(state.effects.values())
 					.filter((effect) => effect.expiresAt > now)
 					.sort((a, b) => a.expiresAt - b.expiresAt);
+			state.effects = new Map(activeEffects.map((effect) => [effectKey(effect.kind, effect.abilityHrid), effect]));
+			let entries = activeEffects.filter(
+				(effect) => runtime.settings.get("battleBuffShowAuras") !== !1 || !String(effect.abilityHrid).endsWith("_aura"),
+			);
 			if (
-				((state.effects = new Map(entries.map((effect) => [effectKey(effect.kind, effect.abilityHrid), effect]))),
-				state.displayMode !== "buffs" &&
+				(state.displayMode !== "buffs" &&
 					(state.side !== "players" || runtime.api.dps?.enabled !== !0) &&
 					(state.displayMode = "buffs"),
 				state.displayMode !== "buffs")
@@ -17724,6 +18471,7 @@ ${preview}`,
 			});
 		}
 		function removeAllBuffBars() {
+			displayModes.clear();
 			let units = getBattleUnits();
 			for (let unitEl of [...units.players, ...units.monsters]) {
 				let shell2 = unitEl?.querySelector(".mwi-buff-shell"),
@@ -17771,7 +18519,14 @@ ${preview}`,
 					initialize({ scope }) {
 						let ensureCountdown = () => {},
 							tracker = createBuffTracker(scope, () => ensureCountdown());
-						(ensureBuffStyles(scope), tracker.mountBuffBars());
+						(runtime.settings.onChange &&
+							scope.add(
+								runtime.settings.onChange("battleBuffShowAuras", () => {
+									(tracker.tickCountdowns(), ensureCountdown());
+								}),
+							),
+							ensureBuffStyles(scope),
+							tracker.mountBuffBars());
 						let countdownTimer = null,
 							tick = () => {
 								((countdownTimer = null), tracker.tickCountdowns() && (countdownTimer = setTimeout(tick, 1e3)));
@@ -17821,6 +18576,9 @@ ${preview}`,
       line-height: 1.2;
       text-align: left;
     }
+    #script_inventory_summary[data-empty="true"],
+    #script_inventory_summary .mwi-summary-card[hidden] { display:none!important; }
+    .mwi-summary-seven-average { display:block; margin-top:3px; font-size:.72rem; color:var(--color-text-secondary,#aeb5c0); }
     #script_inv_sort_controls { display: block !important; }
     #script_inv_sort_controls button {
       margin: 0 2px;
@@ -18128,8 +18886,11 @@ ${preview}`,
 		return `<span class="mwi-summary-today-profit ${className}" title="${exact}">${open}${sign}${formatted}${close}</span>`;
 	}
 	function currentInventoryRenderVersion() {
-		let display = frozenInventoryDisplays.get(inventoryDisplayKey());
-		return display ? `${display.version}:${runtime.config.isZH ? "zh" : "en"}` : "";
+		let display = frozenInventoryDisplays.get(inventoryDisplayKey()),
+			flags = INVENTORY_SUMMARY_SETTINGS.map(([, setting]) => +(runtime.settings.get?.(setting) !== !1)).join("");
+		return display
+			? `${display.version}:${runtime.config.isZH ? "zh" : "en"}:${flags}:${inventoryHistoryRevision}`
+			: "";
 	}
 	function hasInventoryMark(itemHrid, level, kind) {
 		return (runtime.state.characterItemMarks ?? []).some(
@@ -18248,15 +19009,32 @@ ${preview}`,
 							return sum + getInventoryStackAssetValue(owned);
 						}, 0)
 					: (categoryValues.get(categoryHrid) ?? 0);
-			((grid.dataset.mwitoolsInventoryCategory = "true"),
-				heading.classList.add("mwi-inventory-category-heading"),
-				heading.querySelector(":scope > .mwi-inventory-category-value")?.remove());
-			let value = document.createElement("span");
-			((value.className = "mwi-inventory-category-value"),
-				(value.title = `${runtime.config.isZH ? "分类价值" : "Category value"}: ${runtime.api.formatExactNumber(total, 0)}`),
-				(value.textContent = `${runtime.config.isZH ? "价值" : "Value"} ${runtime.api.numberFormatter(total)}`),
+			((grid.dataset.mwitoolsInventoryCategory = "true"), heading.classList.add("mwi-inventory-category-heading"));
+			let value = heading.querySelector(":scope > .mwi-inventory-category-value");
+			value ||
+				((value = document.createElement("span")),
+				(value.className = "mwi-inventory-category-value"),
 				heading.appendChild(value));
+			let title = `${runtime.config.isZH ? "分类价值" : "Category value"}: ${runtime.api.formatExactNumber(total, 0)}`,
+				text = `${runtime.config.isZH ? "价值" : "Value"} ${runtime.api.numberFormatter(total)}`;
+			(value.title !== title && (value.title = title), value.textContent !== text && (value.textContent = text));
 		}
+	}
+	function freezeInventoryDisplay(key, snapshot) {
+		let display = {
+			snapshot,
+			categoryValues: calculateInventoryCategoryValues(),
+			itemValues: new Map(
+				(runtime.state.initData_characterItems ?? [])
+					.filter((item) => item.itemLocationHrid === "/item_locations/inventory")
+					.map((item) => [`${item.itemHrid}:${item.enhancementLevel ?? 0}`, getInventoryStackAssetValue(item)]),
+			),
+			version: ++inventoryDisplayVersion,
+		};
+		return (frozenInventoryDisplays.set(key, display), display);
+	}
+	function inventoryNeedsCompleteSnapshot() {
+		return frozenInventoryDisplays.get(inventoryDisplayKey())?.snapshot.complete === !1;
 	}
 	async function getFrozenInventoryDisplay(force = !1) {
 		let key = inventoryDisplayKey();
@@ -18265,20 +19043,13 @@ ${preview}`,
 		if (!force && frozenInventoryDisplayPromises.has(key)) return frozenInventoryDisplayPromises.get(key);
 		let pendingDisplay = runtime.api
 			.refreshAssetSnapshot()
-			.then((snapshot) => {
-				if (!snapshot) return frozenInventoryDisplays.get(key) ?? null;
-				let display = {
-					snapshot,
-					categoryValues: calculateInventoryCategoryValues(),
-					itemValues: new Map(
-						(runtime.state.initData_characterItems ?? [])
-							.filter((item) => item.itemLocationHrid === "/item_locations/inventory")
-							.map((item) => [`${item.itemHrid}:${item.enhancementLevel ?? 0}`, getInventoryStackAssetValue(item)]),
-					),
-					version: ++inventoryDisplayVersion,
-				};
-				return (frozenInventoryDisplays.set(key, display), display);
-			})
+			.then((snapshot) =>
+				inventoryDisplayKey() !== key
+					? null
+					: snapshot
+						? freezeInventoryDisplay(key, snapshot)
+						: (frozenInventoryDisplays.get(key) ?? null),
+			)
 			.finally(() => frozenInventoryDisplayPromises.delete(key));
 		return (frozenInventoryDisplayPromises.set(key, pendingDisplay), pendingDisplay);
 	}
@@ -18291,7 +19062,11 @@ ${preview}`,
 		if (showWorth && !display) return;
 		let targetNodes = document.querySelectorAll('div[class*="Inventory_items"]');
 		if (!targetNodes.length) return;
-		let snapshot = display?.snapshot;
+		let snapshot = display?.snapshot,
+			sevenDayAverage =
+				showWorth && runtime.settings.get?.("showInventoryTotalAssets") !== !1
+					? runtime.api.assetHistory?.getSevenDayAverage?.()
+					: null;
 		addInventorySummaryStyles();
 		let addInventorySummary = (invElem) => {
 			let { scores, values } = snapshot,
@@ -18344,7 +19119,7 @@ ${preview}`,
               <span class="mwi-summary-chevron" aria-hidden="true"></span>
               <span class="mwi-summary-heading">
                 <span class="mwi-summary-label">${runtime.config.isZH ? "总资产：" : "Total assets: "}</span>
-                <span class="mwi-summary-value">${numberHtml(values.total)}${inventoryTodayProfitHtml(values)}</span>
+                <span class="mwi-summary-value">${numberHtml(values.total)}${inventoryTodayProfitHtml(values)}<span class="mwi-summary-seven-average">${runtime.config.isZH ? "近7日平均：" : "7-day average: "}${Number.isFinite(sevenDayAverage) ? numberHtml(sevenDayAverage) : "—"}</span></span>
               </span>
             </button>
             <div class="mwi-summary-details" id="netWorthDetails" style="display: none;" hidden>
@@ -18374,8 +19149,11 @@ ${preview}`,
 			previousSortControls
 				? previousSortControls.insertAdjacentHTML("afterend", summaryHTML)
 				: invElem.insertAdjacentHTML("beforebegin", summaryHTML);
-			let summary = invElem.parentElement.querySelector("#script_inventory_summary"),
-				toggleScores = summary.querySelector("#toggleScores"),
+			let summary = invElem.parentElement.querySelector("#script_inventory_summary");
+			for (let [kind, setting] of INVENTORY_SUMMARY_SETTINGS)
+				summary.querySelector(`.mwi-summary-card--${kind}`).hidden = runtime.settings.get?.(setting) === !1;
+			summary.dataset.empty = String([...summary.querySelectorAll(".mwi-summary-card")].every((card) => card.hidden));
+			let toggleScores = summary.querySelector("#toggleScores"),
 				ScoreDetails = summary.querySelector("#buildScores"),
 				toggleSkillingScores = summary.querySelector("#toggleSkillingScores"),
 				skillingScoreDetails = summary.querySelector("#skillingScores"),
@@ -18423,7 +19201,7 @@ ${preview}`,
 			for (let node of targetNodes) {
 				if (showWorth) {
 					node.classList.add("script_buildScore_added");
-					let renderVersion = `${display.version}:${runtime.config.isZH ? "zh" : "en"}`,
+					let renderVersion = currentInventoryRenderVersion(),
 						summary2 = node.parentElement?.querySelector("#script_inventory_summary");
 					(node.dataset.mwitoolsInventoryDisplayVersion !== renderVersion || !summary2) &&
 						(addInventorySummary(node), (node.dataset.mwitoolsInventoryDisplayVersion = renderVersion));
@@ -18477,7 +19255,13 @@ ${preview}`,
 		if (!Number.isFinite(currentValue) || !Number.isFinite(previousValue)) return null;
 		let change = currentValue - previousValue,
 			percent = previousValue ? (change / previousValue) * 100 : null;
-		return Number.isFinite(percent) ? { change, percent, gapDays: comparison.gapDays } : null;
+		return {
+			change,
+			percent,
+			gapDays: comparison.gapDays,
+			mode: runtime.api.assetHistory?.getProfitMode?.() ?? "components",
+			zeroBaseline: previousValue === 0,
+		};
 	}
 	function syncInventoryShareButton(invElem) {
 		let button = invElem.parentElement?.querySelector("#script_share_inventory_btn");
@@ -18855,9 +19639,11 @@ ${preview}`,
 	}
 	var inventoryRefreshTimer,
 		inventoryDisplayVersion,
+		inventoryHistoryRevision,
 		frozenInventoryDisplays,
 		frozenInventoryDisplayPromises,
 		INVENTORY_SUMMARY_STYLE_ID,
+		INVENTORY_SUMMARY_SETTINGS,
 		INVENTORY_CATEGORY_ALIASES,
 		init_inventory = __esm({
 			"src/features/inventory.js"() {
@@ -18866,9 +19652,15 @@ ${preview}`,
 				init_panel();
 				((inventoryRefreshTimer = null),
 					(inventoryDisplayVersion = 0),
+					(inventoryHistoryRevision = 0),
 					(frozenInventoryDisplays = /* @__PURE__ */ new Map()),
 					(frozenInventoryDisplayPromises = /* @__PURE__ */ new Map()),
-					(INVENTORY_SUMMARY_STYLE_ID = "mwitools-inventory-summary-style"));
+					(INVENTORY_SUMMARY_STYLE_ID = "mwitools-inventory-summary-style"),
+					(INVENTORY_SUMMARY_SETTINGS = [
+						["combat", "showInventoryCombatScore"],
+						["skilling", "showInventorySkillingScore"],
+						["assets", "showInventoryTotalAssets"],
+					]));
 				INVENTORY_CATEGORY_ALIASES = {
 					"/item_categories/currency": ["currency", "currencies", "货币"],
 					"/item_categories/loot": ["loot", "loots", "战利品"],
@@ -18885,6 +19677,7 @@ ${preview}`,
 					calculateNetworth,
 					calculateInventoryCategoryValues,
 					scheduleNetworthRefresh,
+					inventoryNeedsCompleteSnapshot,
 					addInventoryCategoryValues,
 					getInventorySortUnitValue,
 					getInventoryItemEnhancementLevel,
@@ -18893,7 +19686,19 @@ ${preview}`,
 					addInvSortButton,
 					addGuildCreditConversionsSortButton,
 				});
-				runtime.api.assetHistory?.subscribe?.(() => scheduleNetworthRefresh());
+				runtime.api.onAssetSnapshot?.((snapshot) => {
+					let key = inventoryDisplayKey();
+					!snapshot.complete ||
+						`${snapshot.server}:${snapshot.characterId}` !== key ||
+						!inventoryNeedsCompleteSnapshot() ||
+						frozenInventoryDisplayPromises.has(key) ||
+						(freezeInventoryDisplay(key, snapshot), scheduleNetworthRefresh());
+				});
+				runtime.api.assetHistory?.subscribe?.(() => {
+					((inventoryHistoryRevision += 1), scheduleNetworthRefresh());
+				});
+				for (let [, setting] of INVENTORY_SUMMARY_SETTINGS)
+					runtime.settings.onChange?.(setting, () => scheduleNetworthRefresh());
 				runtime.onMessage("item_marks_updated", () => {
 					for (let grid of document.querySelectorAll('[class*="Inventory_itemGrid"]'))
 						delete grid.dataset.mwitoolsGridMounted;
@@ -20640,7 +21445,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			let actionHrid = gatheringActionHrid(value[key]);
 			if (actionHrid) return actionHrid;
 		}
-		for (let key of ["actionDetail", "action", "detail", "selectedAction", "children", "props"]) {
+		for (let key of ["actionDetail", "action", "detail", "children", "props"]) {
 			let nested = value[key];
 			if (Array.isArray(nested)) {
 				for (let entry of nested) {
@@ -20655,25 +21460,30 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		return "";
 	}
 	function resolveGatheringActionFromElement(element) {
+		let candidates = [];
 		for (let current = element; current; current = current.parentElement) {
-			let direct = gatheringActionHrid(current.dataset?.actionHrid ?? current.getAttribute?.("data-action-hrid"));
-			if (direct) return direct;
+			let explicitHrid = current.dataset?.actionHrid ?? current.getAttribute?.("data-action-hrid");
+			if (explicitHrid?.startsWith("/actions/")) return gatheringActionHrid(explicitHrid);
+			if ((candidates.push(current), current.classList?.contains("MuiTooltip-popper"))) break;
+		}
+		for (let current of candidates) {
 			let key = reactFiberKey(current),
-				fiber = key ? current[key] : null;
-			for (let depth = 0; fiber && depth < 8; depth += 1) {
-				for (let value of [
-					fiber.memoizedProps,
-					fiber.pendingProps,
-					fiber.memoizedState,
-					fiber.stateNode?.props,
-					fiber.stateNode?.state,
-				]) {
+				firstFiber = key ? current[key] : null,
+				fiber = firstFiber;
+			for (
+				let depth = 0;
+				fiber && depth < 8 && !(fiber !== firstFiber && fiber.stateNode?.nodeType === 1);
+				depth += 1
+			) {
+				for (let value of [fiber.memoizedProps, fiber.pendingProps, fiber.stateNode?.props]) {
+					let targetHrid = value?.actionHrid ?? value?.actionDetail?.hrid;
+					if (typeof targetHrid == "string" && targetHrid.startsWith("/actions/"))
+						return gatheringActionHrid(targetHrid);
 					let fromFiber = actionHridFromReactValue(value);
 					if (fromFiber) return fromFiber;
 				}
 				fiber = fiber.return;
 			}
-			if (current.classList?.contains("MuiTooltip-popper")) break;
 		}
 		let texts = [
 			runtime.api.getOriTextFromElement?.(element),
@@ -20913,12 +21723,15 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 								if (added.querySelector("div.ItemTooltipText_name__2JAHA")) await handleTooltipItem(added);
 								else if (runtime.settings.settingsMap.itemTooltip_profit.isTrue) {
 									let actionHrid = resolveGatheringActionFromElement(added);
-									actionHrid &&
-										setHoverPanelContext({
-											kind: "profit",
-											anchor: added,
-											actionHrid,
-										});
+									actionHrid
+										? setHoverPanelContext({
+												kind: "profit",
+												anchor: added,
+												actionHrid,
+											})
+										: clearHoverPanelContext(null, "profit", {
+												preserveTouchPress: !0,
+											});
 								}
 							}
 				})),
@@ -21169,7 +21982,11 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 							let card = gatheringCardFromEventTarget(event.target);
 							if (!card || card.contains(event.relatedTarget)) return;
 							let actionHrid = resolveGatheringActionFromElement(card);
-							actionHrid && setHoverPanelContext({ kind: "profit", anchor: card, actionHrid });
+							if (!actionHrid) {
+								clearHoverPanelContext(null, "profit", { preserveTouchPress: !0 });
+								return;
+							}
+							setHoverPanelContext({ kind: "profit", anchor: card, actionHrid });
 						}),
 							scope.event(document, "mouseout", (event) => {
 								let card = gatheringCardFromEventTarget(event.target);
@@ -21208,6 +22025,8 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	}
 	async function handleActionPanel(panel) {
 		if (!runtime.settings.settingsMap.actionPanel_totalTime.isTrue) return !1;
+		(!runtime.settings.get("productionSummary") || runtime.settings.getPreference("productionSummaryMode") === "off") &&
+			runtime.api.renderProductionDuration?.();
 		let expElement = panel.querySelector('div[class*="SkillActionDetail_expGain"]'),
 			inputElem = panel.querySelector('div[class*="SkillActionDetail_maxActionCountInput"] input');
 		if (!expElement || !inputElem) return !1;
@@ -21438,15 +22257,21 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			? actionFunction.includes("gathering") || actionFunction.includes("production")
 			: !!(detail?.levelRequirement && (detail?.dropTable || detail?.outputItems));
 	}
-	function getAuthoritativeEfficiency(actionHrid, buffs) {
+	function efficiencyLevelRequirement(detail, primaryItemHrid) {
+		if (detail?.function !== ALCHEMY_FUNCTION) return detail?.levelRequirement;
+		let itemLevel = runtime.state.initData_itemDetailMap?.[primaryItemHrid]?.itemLevel;
+		return Number.isFinite(itemLevel) ? { skillHrid: "/skills/alchemy", level: itemLevel } : null;
+	}
+	function getAuthoritativeEfficiency(actionHrid, buffs, primaryItemHrid) {
 		let detail = runtime.state.initData_actionDetailMap?.[actionHrid],
+			levelRequirement = efficiencyLevelRequirement(detail, primaryItemHrid),
 			directEfficiency = sumBuffValue(buffs, EFFICIENCY_BUFF_TYPE).flatBoost * 100,
 			levelEfficiency = 0,
 			boostedSkillLevel = null,
 			requiredLevel = null,
 			skillLevelRatio = 0;
-		if (supportsLevelEfficiency(detail) && detail?.levelRequirement) {
-			let skillHrid = detail.levelRequirement.skillHrid,
+		if (levelRequirement && (supportsLevelEfficiency(detail) || detail.function === ALCHEMY_FUNCTION)) {
+			let skillHrid = levelRequirement.skillHrid,
 				skill = (runtime.state.initData_characterSkills ?? []).find((candidate) => candidate.skillHrid === skillHrid),
 				baseSkillLevel = Number(skill?.level);
 			if (Number.isFinite(baseSkillLevel)) {
@@ -21454,8 +22279,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 					levelBuff = sumBuffValue(buffs, `/buff_types/${skillName}_level`);
 				((skillLevelRatio = levelBuff.ratioBoost),
 					(boostedSkillLevel = (1 + levelBuff.ratioBoost) * baseSkillLevel + levelBuff.flatBoost),
-					(requiredLevel =
-						Number(detail.levelRequirement.level || 0) + sumBuffValue(buffs, ACTION_LEVEL_BUFF_TYPE).flatBoost),
+					(requiredLevel = Number(levelRequirement.level || 0) + sumBuffValue(buffs, ACTION_LEVEL_BUFF_TYPE).flatBoost),
 					(levelEfficiency = Math.max(0, boostedSkillLevel - requiredLevel)));
 			}
 		}
@@ -21469,16 +22293,16 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			skillLevelRatio,
 		};
 	}
-	function getLegacyEfficiency(actionHrid) {
+	function getLegacyEfficiency(actionHrid, primaryItemHrid) {
 		let detail = runtime.state.initData_actionDetailMap?.[actionHrid];
 		if (!detail?.levelRequirement) return { source: "legacy", total: 0, levelEfficiency: 0 };
-		let requiredLevel = Number(detail.levelRequirement.level) || 0,
+		let levelRequirement = efficiencyLevelRequirement(detail, primaryItemHrid),
+			requiredLevel = Number(levelRequirement?.level) || 0,
 			currentLevel = Number(
-				(runtime.state.initData_characterSkills ?? []).find(
-					(skill) => skill.skillHrid === detail.levelRequirement.skillHrid,
-				)?.level ?? requiredLevel,
+				(runtime.state.initData_characterSkills ?? []).find((skill) => skill.skillHrid === levelRequirement?.skillHrid)
+					?.level ?? requiredLevel,
 			),
-			levelEfficiency = Math.max(0, currentLevel - requiredLevel),
+			levelEfficiency = levelRequirement ? Math.max(0, currentLevel - requiredLevel) : 0,
 			houseEfficiency = Number(runtime.api.getHousesEffBuffByActionHrid?.(actionHrid)) || 0,
 			teaEfficiency = Number(runtime.api.getTeaBuffsByActionHrid?.(actionHrid)?.efficiency) || 0,
 			equipmentEfficiency = Number(runtime.api.getItemEffiBuffByActionHrid?.(actionHrid)) || 0;
@@ -21491,12 +22315,14 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			equipmentEfficiency,
 		};
 	}
-	function getActionEfficiencyDetails(actionHrid) {
+	function getActionEfficiencyDetails(actionHrid, { primaryItemHrid } = {}) {
 		let buffs = getAuthoritativeActionBuffs(actionHrid);
-		return buffs ? getAuthoritativeEfficiency(actionHrid, buffs) : getLegacyEfficiency(actionHrid);
+		return buffs
+			? getAuthoritativeEfficiency(actionHrid, buffs, primaryItemHrid)
+			: getLegacyEfficiency(actionHrid, primaryItemHrid);
 	}
-	function getTotalEffiPercentage(actionHrid, debug = !1) {
-		let details = getActionEfficiencyDetails(actionHrid);
+	function getTotalEffiPercentage(actionHrid, debug = !1, context) {
+		let details = getActionEfficiencyDetails(actionHrid, context);
 		return (
 			debug &&
 				console.log(
@@ -21526,6 +22352,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	var ACTION_PANEL_STYLE_ID,
 		EFFICIENCY_BUFF_TYPE,
 		ACTION_LEVEL_BUFF_TYPE,
+		ALCHEMY_FUNCTION,
 		ACTION_PANEL_SELECTOR,
 		ACTION_PANEL_RETRY_DELAYS,
 		actionPanelRetryStates,
@@ -21539,6 +22366,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				((ACTION_PANEL_STYLE_ID = "mwitools-action-panel-style"),
 					(EFFICIENCY_BUFF_TYPE = "/buff_types/efficiency"),
 					(ACTION_LEVEL_BUFF_TYPE = "/buff_types/action_level"),
+					(ALCHEMY_FUNCTION = "/action_functions/alchemy"),
 					(ACTION_PANEL_SELECTOR =
 						'div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]'),
 					(ACTION_PANEL_RETRY_DELAYS = [0, 100, 300, 1e3]),
@@ -21669,7 +22497,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 								targetLevelSelections.clear(),
 								document
 									.querySelectorAll(
-										"#showTotalTime,#quickInputHourButtons,#quickInputCountButtons,#mwi-level-progress,#tillLevel,#expPerHour,#currentEfficiency,#totalProfit,.mwi-native-level-stat",
+										"#showTotalTime,#quickInputHourButtons,#quickInputCountButtons,#mwi-level-progress,#tillLevel,#expPerHour,#currentEfficiency,#totalProfit,.mwi-native-level-stat,.mwi-production-duration-inline",
 									)
 									.forEach((node) => node.remove()),
 								document
@@ -21885,12 +22713,13 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		);
 		if (!bar) return { durationPerAction: null, currentCycleRemaining: null };
 		let durationPerAction = Number(bar.style?.getPropertyValue?.("--duration"));
-		if (!Number.isFinite(durationPerAction) || durationPerAction <= 0) {
-			let text = runtime.api.getOriTextFromElement?.(bar.querySelector('[class*="ProgressBar_text"]')),
-				match2 = String(text ?? "").match(/[\d.,\s\u00a0\u202f]+/);
-			durationPerAction = match2 ? parseCompactNumber(match2[0]) : null;
-		}
-		if (!Number.isFinite(durationPerAction) || durationPerAction <= 0)
+		if (
+			((!Number.isFinite(durationPerAction) || durationPerAction <= 0) &&
+				(durationPerAction = parseProductionDurationSeconds(
+					bar.querySelector('[class*="ProgressBar_text"]')?.textContent,
+				)),
+			!Number.isFinite(durationPerAction) || durationPerAction <= 0)
+		)
 			return { durationPerAction: null, currentCycleRemaining: null };
 		let active = bar.querySelector('[class*="ProgressBar_active"]'),
 			transform = active
@@ -21911,7 +22740,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		return Number.isSafeInteger(count) && count >= 0 ? count : null;
 	}
 	function parseProductionDurationSeconds(value) {
-		let token = String(value ?? "").match(/[-+]?\d[\d\s\u00a0\u202f.,]*/)?.[0];
+		let token = String(value ?? "")
+			.trim()
+			.match(/^(\d[\d.,]*(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*s$/i)?.[1];
 		if (!token) return null;
 		let number3 = runtime.api.parseGameNumber(token);
 		return Number.isFinite(number3) && number3 > 0 ? number3 : null;
@@ -21940,13 +22771,29 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		};
 	}
 	function getProductionPanelDuration(panel) {
-		for (let value of panel?.querySelectorAll('div[class*="SkillActionDetail_value"]') ?? []) {
-			let text = String(runtime.api.getOriTextFromElement?.(value) ?? "").trim();
-			if (!/s\s*$/i.test(text)) continue;
-			let duration = parseProductionDurationSeconds(text);
-			if (duration) return duration;
+		let durationLabels = /* @__PURE__ */ new Set([
+				"duration",
+				"持续时间",
+				"duração",
+				getGameTranslation("skillActionDetail.duration").trim().toLowerCase(),
+			]),
+			valueSelector = 'div[class*="SkillActionDetail_value"]',
+			fallback = null,
+			foundDurationLabel = !1;
+		for (let value of panel?.querySelectorAll(valueSelector) ?? []) {
+			if (value.classList.contains("mwi-native-level-stat")) continue;
+			let duration = parseProductionDurationSeconds(value.textContent),
+				labelElement = value.previousElementSibling,
+				label = labelElement?.matches('div[class*="SkillActionDetail_label"]')
+					? labelElement.textContent
+							.trim()
+							.replace(/[:：]$/, "")
+							.toLowerCase()
+					: "";
+			if (label && durationLabels.has(label) && ((foundDurationLabel = !0), duration !== null)) return duration;
+			fallback ??= duration;
 		}
-		return null;
+		return foundDurationLabel ? null : fallback;
 	}
 	function clearActionDashboard() {
 		(document.querySelector("#mwi-action-dashboard")?.remove(),
@@ -22478,16 +23325,25 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			) ?? panel?.querySelector('div[class*="SkillActionDetail_actionContainer"]');
 		if (!target) return null;
 		let duration = panel.querySelector(".mwi-production-duration-inline");
+		duration || ((duration = document.createElement("span")), (duration.className = "mwi-production-duration-inline"));
+		let text = `${t8("耗时", "Duration")} ${formatDuration(totalSeconds)}`;
 		return (
-			duration ||
-				((duration = document.createElement("span")), (duration.className = "mwi-production-duration-inline")),
-			(duration.textContent = `${t8("耗时", "Duration")} ${formatDuration(totalSeconds)}`),
-			target.append(duration),
+			duration.textContent !== text && (duration.textContent = text),
+			duration.parentElement !== target && target.append(duration),
 			duration
 		);
 	}
 	function removeProductionDuration() {
 		document.querySelectorAll(".mwi-production-duration-inline").forEach((element) => element.remove());
+	}
+	function renderProductionDuration() {
+		if (!runtime.settings.get("actionPanel_totalTime")) return (removeProductionDuration(), null);
+		let context = resolveActiveProductionPanelContext();
+		if (!context?.panel || !isProductionAction(context.actionHrid)) return (removeProductionDuration(), null);
+		let projection = runtime.api.projectActionTiming(context.actionHrid, context.count ?? 1 / 0, {
+			durationPerAction: getProductionPanelDuration(context.panel),
+		});
+		return syncProductionDuration(context.panel, context.input, projection.totalSeconds);
 	}
 	function resolvePanelAction(panel) {
 		let nameElement = panel?.querySelector('div[class*="SkillActionDetail_name"]');
@@ -22536,7 +23392,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		if (!runtime.settings.get("productionSummary") || summaryMode === "off") {
 			(document.querySelectorAll("#mwi-production-summary").forEach((card2) => card2.remove()),
 				document.querySelectorAll(".mwi-max-action-button").forEach((button) => button.remove()),
-				removeProductionDuration());
+				renderProductionDuration());
 			return;
 		}
 		let context = resolveActiveProductionPanelContext(),
@@ -22584,7 +23440,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 					item.count ?? 0,
 				]),
 			]),
-			hasDuration = !!panel.querySelector(".mwi-production-duration-inline"),
+			showDuration = runtime.settings.get("actionPanel_totalTime"),
+			duration = panel.querySelector(".mwi-production-duration-inline"),
+			hasDuration = !!duration === showDuration,
 			needsMaxButton = !!(input && findInfinityButton(panel, input) && !panel.querySelector(".mwi-max-action-button"));
 		if (existingCard?.dataset.renderSignature === signature && hasDuration && !needsMaxButton) return existingCard;
 		let projection = runtime.api.projectAction(actionHrid, count, {
@@ -22593,7 +23451,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		});
 		if (
 			(syncMaxButton(panel, input, projection.maxCraftable),
-			syncProductionDuration(panel, input, projection.totalSeconds),
+			showDuration ? syncProductionDuration(panel, input, projection.totalSeconds) : duration?.remove(),
 			existingCard?.dataset.renderSignature === signature)
 		)
 			return existingCard;
@@ -22885,6 +23743,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				Object.assign(runtime.api, {
 					renderActionDashboard,
 					renderProductionPanel,
+					renderProductionDuration,
 					getProductionPanelDuration,
 					parseProductionDurationSeconds,
 					parseProductionQuickPresets,
@@ -23082,8 +23941,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	}
 	function renderShell() {
 		if (!shadow) return;
-		let settings2 = procurement3.getSettings(),
-			activeCount = procurement3.getCartItems().filter((item) => item.quantity > 0).length,
+		let settings2 = procurement3.getSettings();
+		shadow.querySelector(".pin")?.setAttribute("aria-pressed", String(!!settings2.pinDrawerEnabled));
+		let activeCount = procurement3.getCartItems().filter((item) => item.quantity > 0).length,
 			handle = shadow.querySelector(".handle"),
 			drawer = shadow.querySelector(".drawer");
 		if (!handle || !drawer) return;
@@ -23365,8 +24225,26 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			button.addEventListener("pointerup", stopForPointer),
 			button.addEventListener("pointercancel", stopForPointer));
 	}
+	function sortProductionPlans(plans2) {
+		let groups = /* @__PURE__ */ new Map();
+		for (let [index, plan] of plans2.entries()) {
+			let output =
+					plan.outputItemHrid ??
+					runtime.api.getExpectedOutputs?.(runtime.state.initData_actionDetailMap?.[plan.actionHrid])?.[0]?.itemHrid,
+				isTeaOrCoffee = /_(?:tea|coffee)$/.test(output ?? ""),
+				family = isTeaOrCoffee ? (runtime.api.trainPlanning?.trainChainRoot(output) ?? output) : `other:${index}`;
+			(groups.has(family) || groups.set(family, []),
+				groups.get(family).push({
+					plan,
+					depth: isTeaOrCoffee ? (runtime.api.trainPlanning?.trainChainDepth(output) ?? 0) : 0,
+				}));
+		}
+		return [...groups.values()].flatMap((group) =>
+			group.sort((left, right) => left.depth - right.depth).map(({ plan }) => plan),
+		);
+	}
 	function renderPlans(body) {
-		let plans2 = procurement3.getPlans();
+		let plans2 = sortProductionPlans(procurement3.getPlans());
 		body.replaceChildren();
 		let footer = prepareFooter("plans");
 		if (!plans2.length) {
@@ -23567,7 +24445,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
     <button class="handle" aria-label="${t9("购物车（可拖动）", "Shopping cart (drag to move)")}" aria-expanded="false">${CART_ICON}<span class="handle-badge"></span></button>
     <aside class="drawer" data-open="false" aria-label="${t9("购物车", "Shopping cart")}">
       <div class="resize"></div>
-      <header class="header"><div class="title">${t9("购物车", "Shopping Cart")}</div><span class="head-count"></span><button class="close" aria-label="${t9("收起", "Collapse")}">»</button></header>
+      <header class="header"><div class="title">${t9("购物车", "Shopping Cart")}</div><span class="head-count"></span><button class="pin" aria-label="${t9("固定展开购物车", "Keep shopping cart open")}" aria-pressed="false">📌</button><button class="close" aria-label="${t9("收起", "Collapse")}">»</button></header>
       <nav class="tabs"><button class="tab" data-tab="cart">${t9("清单", "Cart")}</button><button class="tab" data-tab="plans">${t9("项目", "Projects")}</button><button class="tab" data-tab="settings">${t9("设置", "Settings")}</button></nav>
       <main class="body"></main>
       <footer class="panel-footer"></footer>
@@ -23575,7 +24453,18 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			shadow.prepend(style),
 			document.body.appendChild(shell));
 		let handle = shadow.querySelector(".handle"),
-			drawer = shadow.querySelector(".drawer"),
+			drawer = shadow.querySelector(".drawer");
+		((drawerOpen = !!procurement3.getSettings().pinDrawerEnabled),
+			shadow.querySelector(".pin").addEventListener("click", () => {
+				let pinned = !procurement3.getSettings().pinDrawerEnabled;
+				(pinned && (drawerOpen = !0), procurement3.setSetting("pinDrawerEnabled", pinned));
+			}));
+		let closeDrawer = () => {
+				(stopActiveHoldRepeat(),
+					(drawerOpen = !1),
+					procurement3.getSettings().pinDrawerEnabled && procurement3.setSetting("pinDrawerEnabled", !1),
+					renderShell());
+			},
 			dragStart = null;
 		(handle.addEventListener("pointerdown", (event) => {
 			((dragStart = { y: event.clientY, top: handle.getBoundingClientRect().top }),
@@ -23591,11 +24480,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				let moved = Math.abs(event.clientY - dragStart.y) > 5;
 				((dragStart = null),
 					procurement3.setSetting("handleY", parseFloat(handle.style.top)),
-					moved || ((drawerOpen = !drawerOpen), drawerOpen || stopActiveHoldRepeat(), renderShell()));
+					moved || (drawerOpen ? closeDrawer() : ((drawerOpen = !0), renderShell())));
 			}),
-			shadow.querySelector(".close").addEventListener("click", () => {
-				(stopActiveHoldRepeat(), (drawerOpen = !1), renderShell());
-			}));
+			shadow.querySelector(".close").addEventListener("click", closeDrawer));
 		for (let tab of shadow.querySelectorAll(".tab"))
 			tab.addEventListener("click", () => {
 				(stopActiveHoldRepeat(), (activeTab = tab.dataset.tab), renderShell());
@@ -23619,10 +24506,11 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			}),
 			scope.event(window, "resize", renderShell),
 			scope.event(document, "keydown", (event) => {
-				event.key === "Escape" && drawerOpen && (stopActiveHoldRepeat(), (drawerOpen = !1), renderShell());
+				event.key === "Escape" && drawerOpen && closeDrawer();
 			}),
 			scope.event(document, "pointerdown", (event) => {
 				!drawerOpen ||
+					procurement3.getSettings().pinDrawerEnabled ||
 					event.composedPath().includes(shell) ||
 					(stopActiveHoldRepeat(), (drawerOpen = !1), renderShell());
 			}),
@@ -23905,13 +24793,6 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			activeModal = modalPanel?.closest?.('[class*="Modal_modal__"]:not([class*="Modal_modalContainer"])');
 		return activeModal ? { host: activeModal, sourcePanel: modalPanel } : null;
 	}
-	function resetAutoInventoryRefresh() {
-		((autoInventoryRefreshHost = null),
-			(autoInventoryRefreshDone = !1),
-			(autoInventoryRefreshInProgress = !1),
-			autoInventoryRefreshRetry !== null &&
-				(clearTimeout(autoInventoryRefreshRetry), (autoInventoryRefreshRetry = null)));
-	}
 	function refreshInventorySnapshot(sourcePanel, { silent = !1 } = {}) {
 		let liveItems = resolveLiveCharacterItems(sourcePanel);
 		if (liveItems === null)
@@ -23940,24 +24821,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			result
 		);
 	}
-	function maybeAutoRefreshInventory(host, sourcePanel) {
-		(autoInventoryRefreshHost !== host && (resetAutoInventoryRefresh(), (autoInventoryRefreshHost = host)),
-			!(autoInventoryRefreshDone || autoInventoryRefreshInProgress || autoInventoryRefreshRetry !== null) &&
-				((autoInventoryRefreshInProgress = !0),
-				(autoInventoryRefreshDone = refreshInventorySnapshot(sourcePanel, { silent: !0 }) !== null),
-				(autoInventoryRefreshInProgress = !1),
-				!autoInventoryRefreshDone &&
-					(autoInventoryRefreshRetry = setTimeout(() => {
-						((autoInventoryRefreshRetry = null),
-							!(autoInventoryRefreshHost !== host || !host.isConnected) &&
-								((autoInventoryRefreshInProgress = !0),
-								(autoInventoryRefreshDone = refreshInventorySnapshot(sourcePanel, { silent: !0 }) !== null),
-								(autoInventoryRefreshInProgress = !1)));
-					}, 180))));
-	}
 	function ensureInventoryRefreshButton(panel) {
 		let resolved = resolveInventoryRefreshHost(panel);
-		if (!resolved) return (removeInventoryRefreshButtons(), resetAutoInventoryRefresh(), null);
+		if (!resolved) return (removeInventoryRefreshButtons(), null);
 		let { host, sourcePanel } = resolved;
 		removeInventoryRefreshButtons(host);
 		let computedPosition = document.defaultView?.getComputedStyle?.(host)?.position ?? "",
@@ -23968,7 +24834,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		(host.classList.add("mwi-procurement-refresh-host"),
 			host.classList.toggle("mwi-procurement-refresh-position-anchor", needsPositionAnchor));
 		let button = host.querySelector(`#${PRODUCTION_REFRESH_ID}`);
-		if (button) return (maybeAutoRefreshInventory(host, sourcePanel), button);
+		if (button) return button;
 		((button = document.createElement("button")),
 			(button.id = PRODUCTION_REFRESH_ID),
 			(button.type = "button"),
@@ -23990,7 +24856,6 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 						button.isConnected && (button.disabled = !1)));
 			}),
 			host.append(button),
-			maybeAutoRefreshInventory(host, sourcePanel),
 			button
 		);
 	}
@@ -24013,7 +24878,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	function renderProductionProcurement() {
 		let context = resolveActionPanel();
 		if (!context) {
-			(removeInventoryRefreshButtons(), resetAutoInventoryRefresh());
+			removeInventoryRefreshButtons();
 			let houseModal = findActiveHouseModal();
 			if (!houseModal) {
 				clearProductionUi();
@@ -24023,7 +24888,12 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			return;
 		}
 		if (context.count === null) {
-			clearProductionUi();
+			let signature2 = JSON.stringify(["waiting", runtime.config.isZH]);
+			if (signature2 === lastProductionSignature && context.panel.querySelector(`#${PRODUCTION_ID}`)) {
+				ensureInventoryRefreshButton(context.panel);
+				return;
+			}
+			(clearProductionUi(), (lastProductionSignature = signature2));
 			let root3 = document.createElement("section");
 			((root3.id = PRODUCTION_ID),
 				(root3.dataset.mwitoolsProductionExtension = "true"),
@@ -24146,14 +25016,21 @@ ${locks}`
 				let scopedMaterials = selectedMaterials(),
 					missing = scopedMaterials.filter((material) => material.purchasable && material.shortage > 0),
 					addable = scopedMaterials.filter((material) => material.purchasable && material.addableShortage > 0);
-				((summaryState.innerHTML = missing.length
+				summaryState.innerHTML = missing.length
 					? `${t9("缺少", "Missing")} <strong>${missing.length}</strong> ${materialNoun(missing.length)} · ${t9("建议准备已包含安全余量", "Suggested amounts include a safety margin")}`
-					: t9("材料充足", "Materials ready")),
-					(root2.hidden = !!(!missing.length && runtime.settings.get("hideReadyProductionShortage"))),
-					(add.disabled = addable.length === 0),
+					: t9("材料充足", "Materials ready");
+				let canCreateProject =
+					!isEnhancing &&
+					settings2.createPlansByDefault &&
+					scopedMaterials.some((material) => material.purchasable && material.suggested > 0) &&
+					!procurement3.hasMatchingPlan(context.actionHrid, context.count, scopedMaterials);
+				((root2.hidden = !!(!missing.length && runtime.settings.get("hideReadyProductionShortage"))),
+					(add.disabled = !canCreateProject && addable.length === 0),
 					(add.textContent = addable.length
 						? t9("加入购物清单", "Add to shopping list")
-						: t9("已在清单中", "Already listed")));
+						: canCreateProject
+							? t9("建立制作项目", "Create production project")
+							: t9("已在清单中", "Already listed")));
 			};
 		if (
 			(chainModeInput?.addEventListener("change", updateSummary),
@@ -24169,7 +25046,9 @@ ${locks}`
 				showToast(
 					result.added
 						? t9(`已加入 ${result.added} 种材料`, `Added ${result.added} ${materialNoun(result.added)}`)
-						: t9("没有新的缺料", "No new shortages"),
+						: project && !project.reused
+							? t9("已建立制作项目", "Production project created")
+							: t9("没有新的缺料", "No new shortages"),
 				);
 			}),
 			summary.append(add),
@@ -24474,7 +25353,7 @@ ${locks}`
 				revision === marketNavigationRevision && marketSessionActive && updateMarketUi(!0);
 			}, delay);
 	}
-	function openMarketplace(itemHrid, enhancementLevel = 0) {
+	function openMarketplace(itemHrid, enhancementLevel = 0, { preferCurrentPage = !1 } = {}) {
 		if (marketFeaturesSuppressed()) return !1;
 		let resolved = resolveMarketplaceHandler();
 		if (!resolved)
@@ -24488,6 +25367,18 @@ ${locks}`
 			argumentSets = [[target, level], [target], [bareItemId, level], [bareItemId]],
 			revision = ++marketNavigationRevision,
 			lastError = null;
+		if (preferCurrentPage && resolved.host.state?.navTarget === "marketplace") {
+			clearMarketUi({ closeModal: !1 });
+			try {
+				return (resolved.fn.call(resolved.host, target, level), !0);
+			} catch (error) {
+				return (
+					console.warn("[MWITools] Current market-page navigation failed", error),
+					showToast(t9("市场跳转失败", "Marketplace navigation failed")),
+					!1
+				);
+			}
+		}
 		if (resolved.floating)
 			try {
 				let restoreNavTarget =
@@ -24524,7 +25415,9 @@ ${locks}`
 						: resolved.host.state?.showMarketplaceModal || continuingSession
 							? resolved.host.setState({ showMarketplaceModal: !1 }, showFloatingModal)
 							: showFloatingModal(),
-					window.matchMedia?.("(max-width:760px)").matches && ((drawerOpen = !1), renderShell()),
+					window.matchMedia?.("(max-width:760px)").matches &&
+						!procurement3.getSettings().pinDrawerEnabled &&
+						((drawerOpen = !1), renderShell()),
 					scheduleMarketUiUpdates(revision),
 					!0
 				);
@@ -24539,7 +25432,9 @@ ${locks}`
 					(fulfilledNextKey = ""),
 					(currentMarketTarget = target),
 					(currentMarketLevel = level),
-					window.matchMedia?.("(max-width:760px)").matches && ((drawerOpen = !1), renderShell()),
+					window.matchMedia?.("(max-width:760px)").matches &&
+						!procurement3.getSettings().pinDrawerEnabled &&
+						((drawerOpen = !1), renderShell()),
 					scheduleMarketUiUpdates(revision),
 					!0
 				);
@@ -24865,7 +25760,8 @@ ${locks}`
 			scope.add(procurement3.on("inventory:change", rerender)),
 			scope.add(
 				procurement3.on("settings:change", ({ id: id2, value }) => {
-					(id2 === "badgesEnabled" && !value && clearProductionUi(),
+					(id2 === "pinDrawerEnabled" && value && (drawerOpen = !0),
+						id2 === "badgesEnabled" && !value && clearProductionUi(),
 						id2 === "locateEnabled" &&
 							!value &&
 							document
@@ -24901,7 +25797,10 @@ ${locks}`
 			),
 			scope.add(
 				procurement3.on("all:fulfilled", () => {
-					(clearMarketUi(), procurement3.getSettings().autoCollapseEnabled && ((drawerOpen = !1), renderShell()));
+					(clearMarketUi(),
+						procurement3.getSettings().autoCollapseEnabled &&
+							!procurement3.getSettings().pinDrawerEnabled &&
+							((drawerOpen = !1), renderShell()));
 				}),
 			));
 	}
@@ -24924,10 +25823,6 @@ ${locks}`
 		marketSessionActive,
 		marketSessionRequiresModal,
 		marketSessionStartedAt,
-		autoInventoryRefreshHost,
-		autoInventoryRefreshDone,
-		autoInventoryRefreshInProgress,
-		autoInventoryRefreshRetry,
 		marketSessionModalSeen,
 		marketSessionHost,
 		marketSessionRestoreNavTarget,
@@ -24968,10 +25863,6 @@ ${locks}`
 					(marketSessionActive = !1),
 					(marketSessionRequiresModal = !1),
 					(marketSessionStartedAt = 0),
-					(autoInventoryRefreshHost = null),
-					(autoInventoryRefreshDone = !1),
-					(autoInventoryRefreshInProgress = !1),
-					(autoInventoryRefreshRetry = null),
 					(marketSessionModalSeen = !1),
 					(marketSessionHost = null),
 					(marketSessionRestoreNavTarget = ""),
@@ -25073,51 +25964,58 @@ ${locks}`
 								(renderShell(), renderProductionProcurement(), updateMarketUi());
 							}),
 							scheduleRender = () => renderScheduler.schedule(),
+							pendingRetryDelays = /* @__PURE__ */ new Set(),
 							MutationObserverRef = globalThis.MutationObserver ?? document.defaultView?.MutationObserver,
 							observer = new MutationObserverRef((records) => {
-								records.some((record) => {
-									let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement,
-										changed = [...record.addedNodes, ...record.removedNodes].filter((node) => node?.nodeType === 1);
-									return [...record.removedNodes].some(
-										(node) =>
-											node?.nodeType === 1 &&
-											(node.matches?.(
-												`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`,
-											) ||
-												node.querySelector?.(
-													`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`,
-												)),
-									) ||
-										changed.some(
+								if (
+									records.some((record) => {
+										let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement,
+											changed = [...record.addedNodes, ...record.removedNodes].filter((node) => node?.nodeType === 1);
+										return [...record.removedNodes].some(
 											(node) =>
-												node.matches?.(
-													'.mwi-production-extensions,div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]',
+												node?.nodeType === 1 &&
+												(node.matches?.(
+													`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`,
 												) ||
-												node.querySelector?.(
-													'.mwi-production-extensions,div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]',
-												),
-										)
-										? !0
-										: target?.closest?.(OWNED_PROCUREMENT_SELECTOR) ||
-											  (changed.length &&
-													changed.every(
-														(node) =>
-															node.matches?.(OWNED_PROCUREMENT_SELECTOR) || node.closest?.(OWNED_PROCUREMENT_SELECTOR),
-													))
-											? !1
-											: target?.closest?.(PROCUREMENT_SURFACE_SELECTOR)
-												? !0
-												: changed.some(
-														(node) =>
-															node.matches?.(PROCUREMENT_SURFACE_SELECTOR) ||
-															node.querySelector?.(PROCUREMENT_SURFACE_SELECTOR),
-													);
-								}) &&
-									(runtime.api.scheduleProductionUiRecovery?.(),
-									scheduleRender(),
-									scope.timeout(scheduleRender, 80),
-									scope.timeout(scheduleRender, 220),
-									scope.timeout(scheduleRender, 450));
+													node.querySelector?.(
+														`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`,
+													)),
+										) ||
+											changed.some(
+												(node) =>
+													node.matches?.(
+														'.mwi-production-extensions,div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]',
+													) ||
+													node.querySelector?.(
+														'.mwi-production-extensions,div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]',
+													),
+											)
+											? !0
+											: target?.closest?.(OWNED_PROCUREMENT_SELECTOR) ||
+												  (changed.length &&
+														changed.every(
+															(node) =>
+																node.matches?.(OWNED_PROCUREMENT_SELECTOR) ||
+																node.closest?.(OWNED_PROCUREMENT_SELECTOR),
+														))
+												? !1
+												: target?.closest?.(PROCUREMENT_SURFACE_SELECTOR)
+													? !0
+													: changed.some(
+															(node) =>
+																node.matches?.(PROCUREMENT_SURFACE_SELECTOR) ||
+																node.querySelector?.(PROCUREMENT_SURFACE_SELECTOR),
+														);
+									})
+								) {
+									(runtime.api.scheduleProductionUiRecovery?.(), scheduleRender());
+									for (let delay of [80, 220, 450])
+										pendingRetryDelays.has(delay) ||
+											(pendingRetryDelays.add(delay),
+											scope.timeout(() => {
+												(pendingRetryDelays.delete(delay), scheduleRender());
+											}, delay));
+								}
 							});
 						scope.observer(observer, document.body, {
 							childList: !0,
@@ -25150,7 +26048,6 @@ ${locks}`
 								(renderScheduler.cancel(),
 									stopActiveHoldRepeat(),
 									removeInventoryRefreshButtons(),
-									resetAutoInventoryRefresh(),
 									clearProductionUi(),
 									clearMarketUi(),
 									document.getElementById(STYLE_ID9)?.remove(),
@@ -25292,13 +26189,15 @@ ${locks}`
 			((indicator = document.createElement("button")),
 			(indicator.id = ACTIVE_INDICATOR_ID),
 			(indicator.type = "button"),
-			indicator.addEventListener("click", () => cancelTrain(t10("用户取消", "Cancelled by user"))),
+			indicator.addEventListener("click", () => {
+				activeTrain && (goToCurrentStep(), showTrainDetail(activeTrain, activeTrain.index));
+			}),
 			document.body.appendChild(indicator));
 		let copy = runtime.config.isZH
-			? `🚂 正在进行火车 (${activeTrain.index + 1}/${activeTrain.steps.length}) · 点击退出`
-			: `🚂 Train in progress (${activeTrain.index + 1}/${activeTrain.steps.length}) · Click to cancel`;
+			? `🚂 正在进行火车 (${activeTrain.index + 1}/${activeTrain.steps.length}) · 返回当前站`
+			: `🚂 Train in progress (${activeTrain.index + 1}/${activeTrain.steps.length}) · Return to current stop`;
 		(indicator.textContent !== copy && (indicator.textContent = copy),
-			(indicator.title = t10("点击退出当前火车", "Click to cancel the current train")));
+			(indicator.title = t10("返回当前站并查看详情", "Return to the current stop and view details")));
 	}
 	function showTrainDetail(plan, currentIndex = null) {
 		closeDetail();
@@ -25335,6 +26234,13 @@ ${locks}`
 		return (
 			close.classList.add("mwi-train-detail-close"),
 			box.appendChild(close),
+			activeTrain &&
+				currentIndex !== null &&
+				box.appendChild(
+					createButton(t10("取消火车", "Cancel train"), "cancel", () => {
+						(cancelTrain(t10("用户取消", "Cancelled by user")), closeDetail());
+					}),
+				),
 			modal.appendChild(box),
 			modal.addEventListener("click", (event) => {
 				event.target === modal && closeDetail();
@@ -25561,16 +26467,12 @@ ${locks}`
 			!0
 		);
 	}
-	function clearTrainListeners() {
+	function clearTrainStepListeners() {
 		activeTrain &&
-			(clearTrainShopHighlight(),
-			activeTrain.queueButton &&
-				activeTrain.queueListener &&
-				activeTrain.queueButton.removeEventListener("click", activeTrain.queueListener, !0),
-			(activeTrain.queueButton = null),
-			(activeTrain.queueListener = null),
-			activeTrain.inventoryUnsubscribe?.(),
-			(activeTrain.inventoryUnsubscribe = null));
+			(clearTrainShopHighlight(), activeTrain.inventoryUnsubscribe?.(), (activeTrain.inventoryUnsubscribe = null));
+	}
+	function clearTrainListeners() {
+		(clearTrainStepListeners(), document.removeEventListener("click", watchQueueSubmission, !0));
 	}
 	function resetTrainTimeout() {
 		if (activeTrain) {
@@ -25595,15 +26497,21 @@ ${locks}`
 			)
 		);
 	}
-	function isNativeQueueSubmission(event, host) {
+	function watchQueueSubmission(event) {
 		let button = event.target?.closest?.("button");
-		return !!(
-			button &&
-			host.contains(button) &&
-			!button.closest(`.${CONTROL_CLASS}`) &&
-			!button.disabled &&
-			button.getAttribute("aria-disabled") !== "true"
-		);
+		if (
+			!button ||
+			button.closest(`.${CONTROL_CLASS}`) ||
+			button.disabled ||
+			button.getAttribute("aria-disabled") === "true"
+		)
+			return;
+		let panel = button.closest(PANEL_SELECTOR);
+		if (!panel || !queueSubmissionHost(panel)?.contains(button)) return;
+		let input = panel.querySelector(INPUT_SELECTOR);
+		if (!visible(input)) return;
+		let actionHrid = runtime.api.resolveProductionAction?.(panel);
+		actionHrid && notifyCurrentTrainStepQueued({ panel, input, actionHrid });
 	}
 	function activeStepCount(context) {
 		let step = activeTrain?.steps?.[activeTrain.index];
@@ -25686,7 +26594,7 @@ ${locks}`
 	}
 	function advanceTrain() {
 		if (activeTrain) {
-			if ((clearTrainListeners(), activeTrain.index >= activeTrain.steps.length - 1)) {
+			if ((clearQueueConfirmation(), clearTrainStepListeners(), activeTrain.index >= activeTrain.steps.length - 1)) {
 				finishTrain();
 				return;
 			}
@@ -25697,35 +26605,71 @@ ${locks}`
 				goToCurrentStep());
 		}
 	}
+	function queuedActionLimit(action) {
+		return action.hasMaxCount === !1
+			? 1 / 0
+			: Number(action.targetCount ?? action.maxCount ?? action.count ?? action.actionCount ?? 0);
+	}
+	function matchingQueuedActions(actionHrid) {
+		return new Map(
+			(runtime.state.currentActionsHridList ?? [])
+				.filter((action) => action?.actionHrid === actionHrid && action.id != null && action.isDone !== !0)
+				.map((action) => [String(action.id), queuedActionLimit(action)]),
+		);
+	}
+	function clearQueueConfirmation() {
+		let confirmation = activeTrain?.queueConfirmation;
+		confirmation &&
+			(confirmation.unsubscribe(), clearTimeout(confirmation.timeout), (activeTrain.queueConfirmation = null));
+	}
 	function notifyCurrentTrainStepQueued(context = panelContext()) {
-		return activeTrain ? (activeStepCount(context), setTimeout(advanceTrain, 0), !0) : !1;
+		let train = activeTrain,
+			step = train?.steps[train.index];
+		if (!step?.actionHrid || (context?.actionHrid && step.actionHrid !== context.actionHrid)) return !1;
+		(activeStepCount(context), clearQueueConfirmation());
+		let before = matchingQueuedActions(step.actionHrid),
+			unsubscribe = runtime.onMessage("actions_updated", (payload) => {
+				if (!Array.isArray(payload.endCharacterActions)) return;
+				let after = matchingQueuedActions(step.actionHrid);
+				payload.endCharacterActions.some((action) => {
+					if (action?.id == null || action.isDone === !0) return !1;
+					let id2 = String(action.id);
+					return after.has(id2) && (!before.has(id2) || after.get(id2) > before.get(id2));
+				}) &&
+					(clearQueueConfirmation(),
+					setTimeout(() => {
+						activeTrain === train && train.steps[train.index] === step && advanceTrain();
+					}, 0));
+			}),
+			timeout = setTimeout(() => {
+				(clearQueueConfirmation(),
+					showToast2(
+						t10(
+							"游戏尚未确认入队，火车仍停在当前站",
+							"The game did not confirm the queue action; the train is still at this stop",
+						),
+					));
+			}, QUEUE_CONFIRMATION_TIMEOUT_MS);
+		return ((train.queueConfirmation = { unsubscribe, timeout }), !0);
 	}
 	function wirePanel(context) {
 		if (!activeTrain) return;
 		let step = activeTrain.steps[activeTrain.index];
-		if (step.kind === "shop" || context.actionHrid !== step.actionHrid) return;
-		activeTrain.readyActionHrid !== step.actionHrid &&
-			((activeTrain.readyActionHrid = step.actionHrid),
-			Number.isFinite(step.count) &&
-				step.count > 0 &&
-				setTimeout(() => {
-					if (activeTrain?.steps?.[activeTrain.index] !== step) return;
-					let latest = panelContext();
-					latest?.actionHrid === step.actionHrid && setInput(latest.input, step.count);
-				}, 100),
-			activeTrain.index === activeTrain.steps.length - 1 &&
-				!activeTrain.arrivalShown &&
-				((activeTrain.arrivalShown = !0),
-				showToast2(t10("火车已到终点，请手动加入队列", "Final stop reached; add it to the queue manually"))));
-		let submissionHost = queueSubmissionHost(context.panel);
-		(submissionHost &&
-			submissionHost !== activeTrain.queueButton &&
-			(clearTrainListeners(),
-			(activeTrain.queueButton = submissionHost),
-			(activeTrain.queueListener = (event) => {
-				isNativeQueueSubmission(event, submissionHost) && notifyCurrentTrainStepQueued(context);
-			}),
-			submissionHost.addEventListener("click", activeTrain.queueListener, !0)),
+		step.kind === "shop" ||
+			context.actionHrid !== step.actionHrid ||
+			(activeTrain.readyActionHrid !== step.actionHrid &&
+				((activeTrain.readyActionHrid = step.actionHrid),
+				Number.isFinite(step.count) &&
+					step.count > 0 &&
+					setTimeout(() => {
+						if (activeTrain?.steps?.[activeTrain.index] !== step) return;
+						let latest = panelContext();
+						latest?.actionHrid === step.actionHrid && setInput(latest.input, step.count);
+					}, 100),
+				activeTrain.index === activeTrain.steps.length - 1 &&
+					!activeTrain.arrivalShown &&
+					((activeTrain.arrivalShown = !0),
+					showToast2(t10("火车已到终点，请手动加入队列", "Final stop reached; add it to the queue manually")))),
 			maybeAutoAddCurrentStep(context),
 			resetTrainTimeout());
 	}
@@ -25798,8 +26742,6 @@ ${locks}`
 					index: 0,
 					cartStepIndexes: /* @__PURE__ */ new Set(),
 					allOutputHrids: new Set(allSteps.map((step) => step.outputHrid)),
-					queueButton: null,
-					queueListener: null,
 					inventoryUnsubscribe: null,
 					timeout: null,
 					readyActionHrid: "",
@@ -25809,6 +26751,7 @@ ${locks}`
 					navigateAction: options.navigateAction,
 					navigateShop: options.navigateShop,
 				}),
+				document.addEventListener("click", watchQueueSubmission, !0),
 				renderActiveIndicator(),
 				goToCurrentStep(),
 				!0)
@@ -25817,6 +26760,7 @@ ${locks}`
 	function cancelTrain(reason = "") {
 		return activeTrain
 			? ((navigationRequestId += 1),
+				clearQueueConfirmation(),
 				clearTrainListeners(),
 				clearTimeout(activeTrain.timeout),
 				(activeTrain = null),
@@ -25830,6 +26774,7 @@ ${locks}`
 	function finishTrain() {
 		return activeTrain
 			? ((navigationRequestId += 1),
+				clearQueueConfirmation(),
 				clearTrainListeners(),
 				clearTimeout(activeTrain.timeout),
 				(activeTrain = null),
@@ -25984,6 +26929,7 @@ ${locks}`
 		LOADOUT_SELECTOR,
 		BUTTONS_SELECTOR,
 		TRAIN_TIMEOUT_MS,
+		QUEUE_CONFIRMATION_TIMEOUT_MS,
 		ACTION_NAVIGATION_HANDLERS,
 		activeTrain,
 		scanScheduler,
@@ -26004,6 +26950,7 @@ ${locks}`
 					(LOADOUT_SELECTOR = '[class*="SkillActionDetail_loadoutDropdown"]'),
 					(BUTTONS_SELECTOR = '[class*="SkillActionDetail_buttonsContainer"]'),
 					(TRAIN_TIMEOUT_MS = 6e4),
+					(QUEUE_CONFIRMATION_TIMEOUT_MS = 15e3),
 					(ACTION_NAVIGATION_HANDLERS = [
 						"handleGoToActionTypeDetail",
 						"handleClickActionTypeDetail",
@@ -27794,31 +28741,33 @@ ${locks}`
 				));
 		});
 	}
+	function matchesPendingMerge(input, pending) {
+		let panel =
+				input.closest('div[class*="SkillActionDetail_regularComponent"]') ??
+				input
+					.closest('div[class*="Modal_modalContainer"]')
+					?.querySelector('div[class*="SkillActionDetail_regularComponent"]') ??
+				input.parentElement,
+			name = runtime.api.getOriTextFromElement?.(panel?.querySelector('div[class*="SkillActionDetail_name"]')),
+			actionHrid = resolveLocalizedEntity("action", name) || runtime.api.getActionHridFromItemName?.(name);
+		return actionHrid === pending.actionHrid || actionContainsMonster(actionHrid, pending.monsterHrid);
+	}
 	function applyPendingMerge() {
 		let pending = runtime.state.pendingMergedTask;
 		if (!pending) return;
-		let input = [...document.querySelectorAll('div[class*="SkillActionDetail_maxActionCountInput"] input')].find(
-			(candidate) => {
-				let panel =
-						candidate.closest('div[class*="SkillActionDetail_regularComponent"]') ??
-						candidate
-							.closest('div[class*="Modal_modalContainer"]')
-							?.querySelector('div[class*="SkillActionDetail_regularComponent"]') ??
-						candidate.parentElement,
-					name = runtime.api.getOriTextFromElement?.(panel?.querySelector('div[class*="SkillActionDetail_name"]')),
-					actionHrid = resolveLocalizedEntity("action", name) || runtime.api.getActionHridFromItemName?.(name);
-				return actionHrid === pending.actionHrid || actionContainsMonster(actionHrid, pending.monsterHrid);
-			},
+		let input = [...document.querySelectorAll(ACTION_COUNT_INPUT_SELECTOR)].find((candidate) =>
+			matchesPendingMerge(candidate, pending),
 		);
 		if (!input) return;
-		(runtime.api.reactInputTriggerHack
-			? runtime.api.reactInputTriggerHack(input, pending.count)
-			: ((input.value = String(pending.count)),
-				input.dispatchEvent(
-					new (input.ownerDocument?.defaultView?.Event ?? Event)("input", {
-						bubbles: !0,
-					}),
-				)),
+		((runtime.state.pendingMergedTask = null),
+			runtime.api.reactInputTriggerHack
+				? runtime.api.reactInputTriggerHack(input, pending.count)
+				: ((input.value = String(pending.count)),
+					input.dispatchEvent(
+						new (input.ownerDocument?.defaultView?.Event ?? Event)("input", {
+							bubbles: !0,
+						}),
+					)),
 			document.querySelectorAll(".mwi-task-merged-note,.mwi-task-merge-toast").forEach((node) => node.remove()));
 		let toast = document.createElement("div");
 		((toast.className = "mwi-task-merge-toast"),
@@ -27828,8 +28777,7 @@ ${locks}`
 				`Merged ${pending.taskCount} matching tasks for ${runtime.api.formatExactNumber(pending.count)} actions.`,
 			)),
 			document.body.append(toast),
-			setTimeout(() => toast.remove(), 3200)?.unref?.(),
-			(runtime.state.pendingMergedTask = null));
+			setTimeout(() => toast.remove(), 3200)?.unref?.());
 	}
 	function shouldRenderTaskMutations(records, now = Date.now()) {
 		if (
@@ -28216,6 +29164,7 @@ ${locks}`
 		((lastTaskRenderSignature = ""), renderTasks({ forceSort: !0 }));
 	}
 	function cleanupTasks() {
+		runtime.state.pendingMergedTask = null;
 		for (let button of document.querySelectorAll('[data-mwitools-task-lock-disabled="true"]'))
 			restoreRerollButton(button);
 		(cleanupListDecorations(),
@@ -28258,6 +29207,7 @@ ${locks}`
 	}
 	var STYLE_ID11,
 		TASK_SELECTOR,
+		ACTION_COUNT_INPUT_SELECTOR,
 		REROLL_OPTIONS_SELECTOR,
 		RANGED_REROLL_BUTTON_SELECTOR,
 		TASK_FILTER_LOCK_STORAGE_PREFIX,
@@ -28315,6 +29265,7 @@ ${locks}`
 				init_game_assets();
 				((STYLE_ID11 = "mwitools-task-style"),
 					(TASK_SELECTOR = 'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])'),
+					(ACTION_COUNT_INPUT_SELECTOR = 'div[class*="SkillActionDetail_maxActionCountInput"] input'),
 					(REROLL_OPTIONS_SELECTOR = '[class*="RandomTask_rerollOptionsContainer"]'),
 					(RANGED_REROLL_BUTTON_SELECTOR = ".RangedWayIdleTaskButton[data-more-expensive]"),
 					(TASK_FILTER_LOCK_STORAGE_PREFIX = "MWITools_task_filter_locks_v1"),
@@ -28403,6 +29354,18 @@ ${locks}`
 									repairRangedWayIdleRerollButtons(),
 									shouldRenderTaskMutations(records) && scheduleRender({ settle: !0 }));
 							}),
+							scope.event(
+								document,
+								"input",
+								({ target }) => {
+									let pending = runtime.state.pendingMergedTask;
+									pending &&
+										target?.matches?.(ACTION_COUNT_INPUT_SELECTOR) &&
+										matchesPendingMerge(target, pending) &&
+										(runtime.state.pendingMergedTask = null);
+								},
+								!0,
+							),
 							scope.add(
 								runtime.onMessage("quests_updated", () => {
 									((nativeResetChoiceUntil = 0),
@@ -29699,7 +30662,8 @@ ${locks}`
 	// src/features/inventory-market-double-click.js
 	function inventoryItemTarget(target) {
 		let item = target?.closest?.(ITEM_SELECTOR2);
-		if (!item?.closest(INVENTORY_SELECTOR)) return null;
+		if (!item?.closest(INVENTORY_SELECTOR) || item.closest('[class*="Modal_modalContainer"],[role="dialog"]'))
+			return null;
 		let categoryButton = item
 				.closest('div:has(> button[class*="Inventory_categoryButton"],> div[class*="Inventory_label"])')
 				?.querySelector('button[class*="Inventory_categoryButton"]'),
@@ -29734,7 +30698,11 @@ ${locks}`
 								if (!target) return;
 								let open = runtime.api.openProcurementMarketplace;
 								typeof open == "function" &&
-									(event.preventDefault(), event.stopPropagation(), open(target.itemHrid, target.enhancementLevel));
+									(event.preventDefault(),
+									event.stopPropagation(),
+									open(target.itemHrid, target.enhancementLevel, {
+										preferCurrentPage: !0,
+									}));
 							},
 							!0,
 						);
@@ -29767,6 +30735,37 @@ ${locks}`
 			"src/features/opinion-center/announcements.js"() {
 				((STORAGE_KEY = "MWITools_opinion_center_seen_announcements_v1"),
 					(ANNOUNCEMENTS = Object.freeze([
+						Object.freeze({
+							id: "26.4.24",
+							version: "26.4.24",
+							publishedAt: "2026-12-06",
+							title: Object.freeze({
+								zh: "26.4.24 更新公告",
+								en: "Version 26.4.24 update",
+							}),
+							body: Object.freeze({
+								zh: Object.freeze([
+									"DPS：正式服与测试服共享 500 KB 战斗存储上限，定期清理并优先保留收藏。访问旧站点时迁移记录，手动采集有上限，早期重连片段会合并并保留累计数据。",
+									"战斗界面：队员的 DPS 或 HPS 视图跨波保留。光环更清楚且可隐藏，怪物提示不再显示采集利润。",
+									"任务：普通怪和首领的地图编号可独立使用。任务火车自动开启所需功能。从任务页打开行动后，手动输入的次数会保留。",
+									"采购与规划：项目按顺序预留库存，购齐后保留项目。仓库手动刷新，购物车可固定打开，火车可返回当前站。切配装后仍等游戏确认入队再换站。房屋目标更易删除，重绘时合并刷新。空数量的缺料提示保持原位。",
+									"生产与队列：摘要使用游戏的采集和加工加成。耗时读取游戏时长，支持葡语小数逗号和点金材料等级。关闭摘要仍可按次数查看耗时。队列单列耗时，前序无限或未知时仍显示后续行动自身的耗时。",
+									"库存与市场：减少识别和估值开销。饰品和精炼装备显示实际穿戴等级。市场内双击库存装备可定位物品及强化等级。",
+									"资产与盈亏：标准强化采用 148 级和 +18 星辰强化器。精炼宝箱只扣钥匙。公会代币可计资产，变动不计利润。新增现金变化、库存近 7 日日均及三张评分／资产卡开关。登录后自动补齐今日浮动。",
+									"设置与导出：全量或分类重置设置会保留记录和规划。启动会重试读取设置，仅在确认未完成时打开引导，读回已保存状态后才重新载入。公会兑换偏好暂时不可读时仍可载入设置。导出至 shykai 模拟器包含可用的神龛等级。",
+								]),
+								en: Object.freeze([
+									"DPS: Live and test share a 500 KB combat storage limit with periodic cleanup that favors favorites. Older data migrates when you visit its site. Manual captures are capped, and merged reconnect fragments preserve cumulative stats.",
+									"Combat display: Each teammate's DPS or HPS view stays selected across waves. Aura icons are clearer and can be hidden. Monster tooltips omit gathering profit.",
+									"Tasks: Normal and boss zone numbers work independently. Task trains enable their required features. Counts entered manually after opening an action from a task are kept.",
+									"Shopping and planning: Projects reserve stock in order and stay after shopping. Refresh stock manually, pin the cart, or return to the current train stop. Trains wait for queue confirmation after loadout changes. House goals are easier to remove, redraws combine refreshes, and the shortage prompt stays in place with an empty count.",
+									"Production and queues: Summaries use game gathering and processing buffs. Estimates use game durations, Portuguese decimal commas, and material levels for Coinify. Count estimates work with summaries off. Queue durations have their own row and remain visible after infinite or unknown earlier actions.",
+									"Inventory and market: Item lookup and valuation cost less. Accessory and refined gear badges show equip levels. Double-click inventory gear in the market to select its item and enhancement.",
+									"Assets and profit: The baseline uses level 148 and a +18 Celestial Enhancer. Refined chests deduct only keys. Guild tokens can count as assets while their changes are excluded from profit. Added cash change, seven-day inventory averages, and three score and asset card switches. Today's change fills in after login.",
+									"Settings and export: Full or category resets keep records and plans. Startup retries settings reads, opens setup when confirmed incomplete, and checks the saved completion before reloading. An unreadable guild credit preference leaves settings usable. shykai exports include available shrine levels.",
+								]),
+							}),
+						}),
 						Object.freeze({
 							id: "26.4.23",
 							version: "26.4.23",
@@ -31502,32 +32501,18 @@ ${locks}`
 			}
 			let requirements = itemDetail?.equipmentDetail?.levelRequirements ?? [],
 				itemLevel = Math.max(0, ...requirements.map((requirement) => Number(requirement.level) || 0)),
-				itemAbilityLevel = itemDetail?.abilityBookDetail?.levelRequirements?.[0]?.level;
-			if (
-				(!itemLevel && !itemAbilityLevel && div.querySelector(".script_itemLevel")?.remove(),
-				itemDetail?.equipmentDetail && itemLevel && itemLevel > 0)
-			) {
-				div.querySelector("div.script_itemLevel") ||
-					((div.style.position = "relative"),
-					div.insertAdjacentHTML(
-						"beforeend",
-						`<div class="script_itemLevel" style="z-index: 1; position: absolute; top: 2px; right: 2px; text-align: right; color: ${runtime.config.SCRIPT_COLOR_MAIN};">${itemLevel}</div>`,
-					));
-				let badge = div.querySelector(".script_itemLevel");
-				badge &&
-					((badge.textContent = String(itemLevel)),
-					(badge.title = requirements.map(
+				itemAbilityLevel = itemDetail?.abilityBookDetail?.levelRequirements?.[0]?.level,
+				badgeText = "",
+				badgeTitle = "",
+				badgeClass = "script_itemLevel";
+			if (itemDetail?.equipmentDetail && itemLevel && itemLevel > 0)
+				((badgeText = String(itemLevel)),
+					(badgeTitle = requirements.map(
 						(entry) =>
 							`${runtime.api.skillName?.(entry.skillHrid) ?? entry.skillHrid?.split("/").at(-1)}: ${entry.level}`,
 					).join(`
 `)));
-			} else if (itemAbilityLevel && itemAbilityLevel > 0)
-				div.querySelector("div.script_itemLevel") ||
-					((div.style.position = "relative"),
-					div.insertAdjacentHTML(
-						"beforeend",
-						`<div class="script_itemLevel" style="z-index: 1; position: absolute; top: 2px; right: 2px; text-align: right; color: ${runtime.config.SCRIPT_COLOR_MAIN};">${itemAbilityLevel}</div>`,
-					));
+			else if (itemAbilityLevel && itemAbilityLevel > 0) badgeText = String(itemAbilityLevel);
 			else if (
 				runtime.settings.settingsMap.showsKeyInfoInIcon.isTrue &&
 				(itemHrid.includes("_key_fragment") || itemHrid.includes("_key"))
@@ -31550,15 +32535,29 @@ ${locks}`
 					map.set("/items/sinister_chest_key", "5.7.8.10"),
 					map.set("/items/enchanted_chest_key", "7.8.9.11"),
 					map.set("/items/pirate_chest_key", "6.9.10.11"),
-					div.querySelector("div.script_key") ||
-						((div.style.position = "relative"),
-						div.insertAdjacentHTML(
-							"beforeend",
-							`<div class="script_key" style="z-index: 1; position: absolute; top: 2px; right: 2px; text-align: right; color: ${runtime.config.SCRIPT_COLOR_MAIN};">${map.get(
-								itemHrid,
-							)}</div>`,
-						)));
+					(badgeText = map.get(itemHrid) ?? ""),
+					(badgeClass = "script_key"));
 			}
+			let currentBadge = div.querySelector(".script_itemLevel,.script_key");
+			if (!badgeText) {
+				currentBadge?.remove();
+				continue;
+			}
+			let badge = currentBadge ?? document.createElement("div");
+			((badge.className = badgeClass),
+				badge.textContent !== badgeText && (badge.textContent = badgeText),
+				(badge.title = badgeTitle),
+				currentBadge ||
+					((div.style.position = "relative"),
+					Object.assign(badge.style, {
+						zIndex: "1",
+						position: "absolute",
+						top: "2px",
+						right: "2px",
+						textAlign: "right",
+						color: runtime.config.SCRIPT_COLOR_MAIN,
+					}),
+					div.append(badge)));
 		}
 	}
 	function addMarketFilterButtons() {
@@ -31734,12 +32733,15 @@ ${locks}`
 					if (action.hrid === actionHrid || action.name.toLowerCase() === monsterName.toLowerCase()) {
 						actionObj = action;
 						break;
-					} else if (
-						action.combatZoneInfo.fightInfo.battlesPerBoss === 10 &&
-						(actionHrid?.replaceAll("/actions/combat/", "/monsters/") ===
-							action.combatZoneInfo.fightInfo.bossSpawns[0].combatMonsterHrid ||
-							"/monsters/" + monsterName.toLowerCase().replaceAll(" ", "_") ===
-								action.combatZoneInfo.fightInfo.bossSpawns[0].combatMonsterHrid)
+					}
+					let fightInfo = action.combatZoneInfo?.fightInfo;
+					if (
+						fightInfo?.battlesPerBoss === 10 &&
+						fightInfo.bossSpawns?.some(
+							({ combatMonsterHrid }) =>
+								combatMonsterHrid === actionHrid.replaceAll("/actions/combat/", "/monsters/") ||
+								combatMonsterHrid === "/monsters/" + monsterName.toLowerCase().replaceAll(" ", "_"),
+						)
 					) {
 						actionObj = action;
 						break;
@@ -32012,15 +33014,44 @@ ${locks}`
 		) {
 			let style = document.createElement("style");
 			((style.id = "mwi-adaptive-queue-style"),
-				(style.textContent =
-					'.mwi-adaptive-queue{width:max-content!important;max-width:min(calc(100vw - 24px),calc(100vw - var(--mwi-queue-left,12px) - 12px))!important;box-sizing:border-box}.mwi-adaptive-queue [class*="QueuedActions_action"]{min-width:0;max-width:100%;flex-wrap:wrap}.mwi-adaptive-queue .script_actionTime,.mwi-adaptive-queue [class*="count"],.mwi-adaptive-queue [class*="Count"]{white-space:nowrap;flex-shrink:0}.mwi-adaptive-queue [class*="name"],.mwi-adaptive-queue [class*="Name"]{max-width:min(35vw,300px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'),
+				(style.textContent = `
+      .mwi-adaptive-queue {
+        width: max-content !important;
+        max-width: min(calc(100vw - 24px), calc(100vw - var(--mwi-queue-left, 12px) - 12px)) !important;
+        box-sizing: border-box;
+      }
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD {
+        min-width: 0;
+        max-width: 100%;
+        flex-wrap: wrap;
+        row-gap: 2px;
+      }
+      .mwi-adaptive-queue .script_actionTime {
+        flex: 0 0 100%;
+        grid-column: 1 / -1;
+        order: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .mwi-adaptive-queue [class*="count"], .mwi-adaptive-queue [class*="Count"] {
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .mwi-adaptive-queue [class*="name"], .mwi-adaptive-queue [class*="Name"] {
+        max-width: min(35vw, 300px);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    `),
 				document.head.append(style));
 		}
 		added.querySelectorAll('[class*="name"],[class*="Name"]').forEach((node) => {
 			node.title = node.textContent;
 		});
 		let actionDivList = added.querySelectorAll("div.QueuedActions_action__r3HlD"),
-			actions = orderCharacterActions(runtime.state.currentActionsHridList);
+			actions = orderCharacterActions(runtime.state.currentActionsHridList),
+			isZH3 = runtime.config.isZH;
 		if (!actionDivList.length && actions.length > 1) return !1;
 		if (actionDivList.length !== Math.max(0, actions.length - 1))
 			return (
@@ -32036,54 +33067,42 @@ ${locks}`
 			now = Date.now();
 		for (let [index, actionObj] of actions.entries()) {
 			let queuedRow = index > 0 ? actionDivList[index - 1] : null,
-				target = queuedRow?.querySelector("div"),
-				current = target?.querySelector("div.script_actionTime");
-			if (blockedBy) {
-				if (queuedRow) {
-					let output = current ?? document.createElement("div");
-					((output.className = "script_actionTime"),
-						(output.style.color = runtime.config.SCRIPT_COLOR_MAIN),
-						(output.textContent =
-							blockedBy === "infinite"
-								? runtime.config.isZH
-									? "前序动作无限，无法预计"
-									: "After an infinite action"
-								: runtime.config.isZH
-									? "前序动作无法预计"
-									: "After an unavailable estimate"),
-						current || target?.append(output));
-				}
-				continue;
-			}
-			let actionHrid = String(actionObj.actionHrid ?? ""),
+				priorBlock = blockedBy,
+				actionHrid = String(actionObj.actionHrid ?? ""),
 				count = runtime.api.getActionRemainingCount(actionObj),
 				isInfinite = !Number.isFinite(count) || actionHrid.includes("/combat/"),
 				totalTimeSec = (
-					runtime.state.initData_actionDetailMap[actionHrid]
+					runtime.state.initData_actionDetailMap?.[actionHrid]
 						? runtime.api.projectActionTiming?.(actionHrid, isInfinite ? 1 / 0 : count)
 						: null
 				)?.totalSeconds,
 				unavailable = !Number.isFinite(totalTimeSec);
 			if (
-				(isInfinite || unavailable
-					? (blockedBy = isInfinite ? "infinite" : "unavailable")
-					: (finitePrefixSeconds += totalTimeSec),
+				(priorBlock ||
+					(isInfinite || unavailable
+						? (blockedBy = isInfinite ? "infinite" : "unavailable")
+						: (finitePrefixSeconds += totalTimeSec)),
 				queuedRow)
 			) {
-				let output = current ?? document.createElement("div");
-				((output.className = "script_actionTime"),
-					(output.style.color = runtime.config.SCRIPT_COLOR_MAIN),
-					(output.textContent = isInfinite
-						? "∞"
-						: unavailable
-							? runtime.config.isZH
-								? "无法预计"
-								: "Unavailable"
-							: formatRemainingTiming(totalTimeSec, now + finitePrefixSeconds * 1e3, {
-									isZH: runtime.config.isZH,
-									now,
-								})),
-					current || target?.append(output));
+				let output = queuedRow.querySelector("div.script_actionTime") ?? document.createElement("div");
+				((output.className = "script_actionTime"), (output.style.color = runtime.config.SCRIPT_COLOR_MAIN));
+				let estimate;
+				if (isInfinite) estimate = "∞";
+				else if (unavailable) estimate = isZH3 ? "无法预计" : "Unavailable";
+				else if (priorBlock) {
+					let duration = formatRemainingDuration(totalTimeSec, isZH3),
+						reason =
+							priorBlock === "infinite"
+								? isZH3
+									? "前序动作无限"
+									: "an earlier action is infinite"
+								: isZH3
+									? "前序动作无法预计"
+									: "an earlier estimate is unavailable";
+					estimate = isZH3 ? `${duration}（完成时间未知：${reason}）` : `${duration} (finish time unknown: ${reason})`;
+				} else estimate = formatRemainingTiming(totalTimeSec, now + finitePrefixSeconds * 1e3, { isZH: isZH3, now });
+				(output.textContent !== estimate && (output.textContent = estimate),
+					output.parentElement !== queuedRow && queuedRow.append(output));
 			}
 		}
 		let currentTotal = added.parentElement?.querySelector(":scope > div#script_queueTotalTime"),
@@ -32835,9 +33854,9 @@ ${locks}`
 			"src/features/enhancement-planner.js"() {
 				init_runtime();
 				((ENHANCEMENT_PROFILE = Object.freeze({
-					playerLevel: 140,
+					playerLevel: 148,
 					houseLevel: 8,
-					tool: { hrid: "/items/celestial_enhancer", enhancementLevel: 14 },
+					tool: { hrid: "/items/celestial_enhancer", enhancementLevel: 18 },
 					top: { hrid: "/items/enhancers_top", enhancementLevel: 10 },
 					bottoms: { hrid: "/items/enhancers_bottoms", enhancementLevel: 10 },
 					gloves: { hrid: "/items/enchanted_gloves", enhancementLevel: 10 },
@@ -33218,11 +34237,14 @@ ${locks}`
 		let count = Math.floor(Number(value));
 		return Number.isFinite(count) ? Math.min(8, Math.max(1, count)) : 3;
 	}
-	function loadGuildCreditRecommendationCount() {
-		let stored = sharedStorage.getItem(GUILD_CREDIT_RECOMMENDATION_COUNT_KEY);
-		return stored === null ? 3 : normalizeGuildCreditRecommendationCount(stored);
-	}
 	function getGuildCreditRecommendationCount() {
+		if (guildCreditRecommendationCount === void 0)
+			try {
+				let stored = sharedStorage.getItem(GUILD_CREDIT_RECOMMENDATION_COUNT_KEY);
+				guildCreditRecommendationCount = stored === null ? 3 : normalizeGuildCreditRecommendationCount(stored);
+			} catch {
+				return 3;
+			}
 		return guildCreditRecommendationCount;
 	}
 	function setGuildCreditRecommendationCount(value) {
@@ -33294,9 +34316,25 @@ ${locks}`
 					id2,
 					runtime.settings.getPreference(id2),
 				]),
+			),
+			encoded = JSON.stringify({ version: 2, values, preferences });
+		sharedStorage.setItem(SETTINGS_V2_KEY, encoded);
+		let saved = JSON.parse(sharedStorage.getItem(SETTINGS_V2_KEY, { fresh: !0 }) || "null");
+		if (
+			saved?.version !== 2 ||
+			Object.entries(values).some(([key, value]) => saved.values?.[key] !== value) ||
+			Object.entries(preferences).some(([key, value]) => saved.preferences?.[key] !== value)
+		)
+			throw new Error(
+				runtime.config.isZH
+					? "设置未能保存，请检查脚本管理器的存储权限。"
+					: "Settings could not be saved. Check your userscript manager storage permissions.",
 			);
-		(sharedStorage.setItem(SETTINGS_V2_KEY, JSON.stringify({ version: 2, values, preferences })),
-			sharedStorage.setItem("script_settingsMap", JSON.stringify(runtime.settings.settingsMap)));
+		try {
+			sharedStorage.setItem("script_settingsMap", JSON.stringify(runtime.settings.settingsMap));
+		} catch (error) {
+			console.warn("[MWITools] Legacy settings copy could not be updated", error);
+		}
 	}
 	function applyStoredSetting(id2, value) {
 		let setting = runtime.settings.settingsMap[id2];
@@ -33334,9 +34372,21 @@ ${locks}`
 	}
 	function readSettings() {
 		let loadedV2 = !1,
-			storedPreferences = null;
+			storedPreferences = null,
+			storageReadFailed = !1,
+			readStartupValue = (key) => {
+				try {
+					return sharedStorage.getItem(key);
+				} catch {
+					try {
+						return sharedStorage.getItem(key, { fresh: !0 });
+					} catch (error) {
+						throw ((storageReadFailed = !0), error);
+					}
+				}
+			};
 		try {
-			let storedV2 = JSON.parse(sharedStorage.getItem(SETTINGS_V2_KEY) || "null");
+			let storedV2 = JSON.parse(readStartupValue(SETTINGS_V2_KEY) || "null");
 			if (storedV2?.version === 2 && storedV2.values) {
 				for (let [id2, value] of Object.entries(storedV2.values)) applyStoredSetting(id2, value);
 				((storedPreferences = storedV2.preferences ?? null), (loadedV2 = !0));
@@ -33349,7 +34399,7 @@ ${locks}`
 		}
 		if (!loadedV2)
 			try {
-				let legacy = JSON.parse(sharedStorage.getItem("script_settingsMap") || "null");
+				let legacy = JSON.parse(readStartupValue("script_settingsMap") || "null");
 				for (let option of Object.values(legacy ?? {})) option?.id && applyStoredSetting(option.id, option.isTrue);
 			} catch (error) {
 				console.warn(
@@ -33364,13 +34414,35 @@ ${locks}`
 				(id2 === "productionSummaryMode" && !legacyProductionSummaryEnabled ? "off" : definition.defaultValue);
 			runtime.settings.setPreference(id2, value, { persist: !1 });
 		}
-		((runtime.settings.settingsMap.productionSummary.isTrue =
-			runtime.settings.getPreference("productionSummaryMode") !== "off"),
-			sharedStorage.getItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY) ||
-				((runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = !1),
-				sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1")),
+		runtime.settings.settingsMap.productionSummary.isTrue =
+			runtime.settings.getPreference("productionSummaryMode") !== "off";
+		let correctBackMirror = !1;
+		if (!storageReadFailed)
+			try {
+				correctBackMirror = !readStartupValue(BACK_MIRROR_DEFAULT_CORRECTION_KEY);
+			} catch (error) {
+				console.warn(
+					runtime.config.isZH
+						? "[MWITools] 启动时未能读取设置迁移状态。"
+						: "[MWITools] Could not read the settings migration state on startup.",
+					error,
+				);
+			}
+		if (
+			(correctBackMirror && (runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = !1),
 			applyVisualSettings(),
-			persistSettings());
+			!storageReadFailed)
+		)
+			try {
+				(persistSettings(), correctBackMirror && sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1"));
+			} catch (error) {
+				console.warn(
+					runtime.config.isZH
+						? "[MWITools] 启动时未能更新设置存储，将继续使用当前设置。"
+						: "[MWITools] Could not update stored settings on startup; continuing with the current settings.",
+					error,
+				);
+			}
 	}
 	function addSettingsStyles() {
 		if (document.getElementById(SETTINGS_STYLE_ID)) return;
@@ -33390,7 +34462,9 @@ ${locks}`
     [${SETTINGS_PANEL_ATTRIBUTE}] { width:100%; box-sizing:border-box; }
     [${SETTINGS_TAB_ATTRIBUTE}][aria-selected="true"] { color:var(--color-primary,#fff); }
     .mwi-settings-hero { display:flex; justify-content:space-between; gap:14px; align-items:end; margin-bottom:11px; }
-    .mwi-settings-hero-actions { display:flex; align-items:center; gap:7px; }
+    .mwi-settings-hero-actions { display:flex; align-items:center; gap:7px; min-width:0; }
+    .mwi-settings-reset { flex:none; color:inherit; border:1px solid rgba(255,255,255,.16); border-radius:5px; background:rgba(255,255,255,.07); padding:5px 8px; cursor:pointer; }
+    .mwi-settings-reset:disabled { cursor:wait; opacity:.6; }
     .mwi-settings-close { display:inline-flex; width:30px; height:30px; flex:0 0 30px; align-items:center; justify-content:center; border:0; border-radius:5px; background:rgba(255,255,255,.06); color:var(--color-text-secondary,#aaa); font-size:19px; cursor:pointer; }
     .mwi-settings-close:hover { background:rgba(255,255,255,.12); color:var(--color-text-primary,#fff); }
     .mwi-settings-title { font-size:1.2rem; font-weight:700; letter-spacing:.01em; }
@@ -33398,6 +34472,7 @@ ${locks}`
     .mwi-settings-search { width:min(320px,100%); box-sizing:border-box; border:1px solid rgba(255,255,255,.16); border-radius:5px; background:rgba(0,0,0,.2); color:inherit; padding:7px 9px; }
     .mwi-settings-group { margin:0 0 10px; border:1px solid rgba(255,255,255,.12); border-radius:7px; background:rgba(0,0,0,.13); overflow:hidden; }
     .mwi-settings-group-head { padding:10px 13px 8px; border-bottom:1px solid rgba(255,255,255,.08); }
+    .mwi-settings-group-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
     .mwi-settings-group-title { font-size:1rem; font-weight:700; }
     .mwi-settings-group-summary { color:var(--color-text-secondary,#aaa); font-size:calc(.75rem * var(--mwi-ui-font-scale,1)); margin-top:2px; line-height:1.35; }
     .mwi-settings-grid { display:flex; flex-direction:column; padding:0 10px; }
@@ -33858,6 +34933,52 @@ ${locks}`
 			card
 		);
 	}
+	async function resetSettingsFromPage(groupId) {
+		(await runtime.settings.reset(groupId),
+			(groupId === null || groupId === "guild") && setGuildCreditRecommendationCount(3),
+			(groupId === null || groupId === "market") &&
+				(setTooltipProfitShortcut(null), runtime.api.procurement?.setSetting?.("pinDrawerEnabled", !1)),
+			renderAllSettings());
+	}
+	function createSettingsResetButton(root2, groupId = null, groupTitle = "") {
+		let button = document.createElement("button");
+		((button.type = "button"),
+			(button.className = "mwi-settings-reset"),
+			(button.dataset.mwitoolsSettingsReset = groupId ?? "all"),
+			(button.disabled = settingsResetPending));
+		let isZH3 = runtime.config.isZH;
+		return (
+			(button.textContent =
+				groupId === null ? (isZH3 ? "重置全部设置" : "Reset all") : isZH3 ? "重置本类" : "Reset category"),
+			groupTitle && button.setAttribute("aria-label", isZH3 ? `重置${groupTitle}设置` : `Reset ${groupTitle} settings`),
+			button.addEventListener("click", async () => {
+				if (settingsResetPending) return;
+				let scope = groupTitle || (isZH3 ? "全部" : "all MWITools");
+				if (
+					!window.confirm(
+						isZH3
+							? `将${scope}设置恢复为默认值？记录和规划会保留。`
+							: `Restore default values for ${scope} settings? History and plans will be kept.`,
+					)
+				)
+					return;
+				settingsResetPending = !0;
+				let controls = [...document.querySelectorAll(".mwi-settings-reset")];
+				for (let control of controls) control.disabled = !0;
+				try {
+					await resetSettingsFromPage(groupId);
+				} catch (error) {
+					(console.error("[MWITools] Settings reset failed", error),
+						window.alert(isZH3 ? "设置重置未完成，请重试。" : "Settings reset did not finish. Please try again."));
+				} finally {
+					settingsResetPending = !1;
+					for (let control of document.querySelectorAll(".mwi-settings-reset")) control.disabled = !1;
+					root2.querySelector(`[data-mwitools-settings-reset="${groupId ?? "all"}"]`)?.focus();
+				}
+			}),
+			button
+		);
+	}
 	function renderSettings(root2) {
 		if (!root2) return;
 		(cleanupSettingsRoot(root2), root2.replaceChildren());
@@ -33879,7 +35000,7 @@ ${locks}`
 		let heroActions = document.createElement("div");
 		if (
 			((heroActions.className = "mwi-settings-hero-actions"),
-			heroActions.append(search),
+			heroActions.append(search, createSettingsResetButton(root2)),
 			root2.hasAttribute(SETTINGS_ROOT_ATTRIBUTE))
 		) {
 			let close = document.createElement("button");
@@ -33908,8 +35029,11 @@ ${locks}`
 			((groupTitle.className = "mwi-settings-group-title"), (groupTitle.textContent = localizedText2(group.title)));
 			let groupSummary = document.createElement("div");
 			((groupSummary.className = "mwi-settings-group-summary"),
-				(groupSummary.textContent = localizedText2(group.summary)),
-				head.append(groupTitle, groupSummary));
+				(groupSummary.textContent = localizedText2(group.summary)));
+			let titleRow = document.createElement("div");
+			((titleRow.className = "mwi-settings-group-title-row"),
+				titleRow.append(groupTitle, createSettingsResetButton(root2, groupId, groupTitle.textContent)),
+				head.append(titleRow, groupSummary));
 			let grid = document.createElement("div");
 			((grid.className = "mwi-settings-grid"),
 				groupId === "general" && grid.append(createPerformanceSettingsCard(), createDuplicateWarningSettingsCard()));
@@ -34336,6 +35460,7 @@ ${locks}`
 		GUILD_CREDIT_RECOMMENDATION_COUNT_KEY,
 		guildCreditRecommendationCount,
 		tooltipProfitShortcut,
+		settingsResetPending,
 		init_settings_and_notifications = __esm({
 			"src/features/settings-and-notifications.js"() {
 				init_shared_storage();
@@ -34356,11 +35481,11 @@ ${locks}`
 					(SETTINGS_POPOVER_SCROLL_KEY = "MWITools_settings_popover_scroll_v1"),
 					(TOOLTIP_PROFIT_SHORTCUT_KEY = "MWITools_tooltip_profit_key_v1"),
 					(GUILD_CREDIT_RECOMMENDATION_COUNT_KEY = "MWITools_guild_credit_recommendation_count_v1"));
-				guildCreditRecommendationCount = loadGuildCreditRecommendationCount();
 				tooltipProfitShortcut = loadTooltipProfitShortcut();
 				runtime.settings.onPreferenceChange?.("chatFontScale", applyVisualSettings);
 				runtime.settings.onPreferenceChange?.("uiFontScale", applyVisualSettings);
 				runtime.settings.onPreferenceChange?.("hoverFontScale", applyVisualSettings);
+				settingsResetPending = !1;
 				Object.assign(runtime.api, {
 					persistSettings,
 					readSettings,
@@ -34453,6 +35578,13 @@ ${locks}`
 		});
 
 	// src/core/performance-profile.js
+	function detectExistingSettings() {
+		try {
+			return !!(sharedStorage.getItem("MWITools_settings_v2") || sharedStorage.getItem("script_settingsMap"));
+		} catch {
+			return !0;
+		}
+	}
 	function normalizeUsage(value) {
 		return USAGES.includes(value) ? value : "balanced";
 	}
@@ -34489,23 +35621,41 @@ ${locks}`
 			choices: normalizeChoices(profile.choices),
 		};
 	}
-	function loadStoredProfile() {
+	function refreshStoredProfile({ fresh = !1 } = {}) {
+		let encoded;
 		try {
-			return normalizeStoredProfile(JSON.parse(sharedStorage?.getItem(PERFORMANCE_PROFILE_STORAGE_KEY) || "null"));
+			encoded = sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, { fresh });
 		} catch {
-			return normalizeStoredProfile(null);
+			storedProfileReadable = !1;
+			return;
+		}
+		storedProfileReadable = !0;
+		try {
+			storedProfile = normalizeStoredProfile(JSON.parse(encoded || "null"));
+		} catch {
+			storedProfile = normalizeStoredProfile(null);
 		}
 	}
 	function saveStoredProfile(profile) {
-		return (
-			(storedProfile = normalizeStoredProfile({
+		let next = normalizeStoredProfile({
 				...profile,
 				version: PERFORMANCE_PROFILE_VERSION,
 				completed: !0,
-			})),
-			sharedStorage?.setItem(PERFORMANCE_PROFILE_STORAGE_KEY, JSON.stringify(storedProfile)),
-			storedProfile
+			}),
+			encoded = JSON.stringify(next);
+		sharedStorage.setItem(PERFORMANCE_PROFILE_STORAGE_KEY, encoded);
+		let saved = normalizeStoredProfile(
+			JSON.parse(
+				sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, {
+					fresh: !0,
+				}) || "null",
+			),
 		);
+		if (JSON.stringify(saved) !== encoded)
+			throw new Error(
+				runtime.config.isZH ? "性能设置完成状态未能保存。" : "Performance setup completion could not be saved.",
+			);
+		return ((storedProfile = next), (storedProfileReadable = !0), storedProfile);
 	}
 	function resolveConditionalRule(rule, usage) {
 		let normalizedUsage = normalizeUsage(usage);
@@ -34621,7 +35771,7 @@ ${locks}`
 		};
 	}
 	function shouldRunPerformanceOnboarding() {
-		return !storedProfile.completed;
+		return storedProfileReadable && !storedProfile.completed;
 	}
 	function recommendPerformanceTier(windowRef = globalThis.window ?? globalThis) {
 		let coarse = !!windowRef.matchMedia?.("(any-pointer: coarse)")?.matches,
@@ -34674,7 +35824,11 @@ ${locks}`
 		);
 	}
 	function initializePerformancePolicy() {
-		return (applyDecorativeMotion(storedProfile.choices.decorativeAnimations), getProfileState());
+		return (
+			storedProfile.completed || refreshStoredProfile({ fresh: !0 }),
+			applyDecorativeMotion(storedProfile.choices.decorativeAnimations),
+			getProfileState()
+		);
 	}
 	var PERFORMANCE_PROFILE_STORAGE_KEY,
 		PERFORMANCE_PROFILE_VERSION,
@@ -34686,6 +35840,7 @@ ${locks}`
 		COMPLEX_CALCULATION_SETTINGS,
 		DEFAULT_CHOICES,
 		storedProfile,
+		storedProfileReadable,
 		init_performance_profile = __esm({
 			"src/core/performance-profile.js"() {
 				init_shared_storage();
@@ -34694,10 +35849,8 @@ ${locks}`
 					(PERFORMANCE_PROFILE_VERSION = 1),
 					(USAGES = Object.freeze(["life", "combat", "balanced"])),
 					(TIERS = Object.freeze(["smooth", "standard", "full", "custom"])),
-					(REFRESH_INTERVALS = Object.freeze([1e3, 2e3])),
-					(EXISTING_SETTINGS_AT_LOAD = !!(
-						sharedStorage?.getItem("MWITools_settings_v2") || sharedStorage?.getItem("script_settingsMap")
-					)),
+					(REFRESH_INTERVALS = Object.freeze([1e3, 2e3])));
+				((EXISTING_SETTINGS_AT_LOAD = detectExistingSettings()),
 					(LEADERBOARD_SETTINGS = Object.freeze(["leaderboardOverlay", "leaderboardXpRate"])),
 					(COMPLEX_CALCULATION_SETTINGS = Object.freeze([
 						"actionBarProfit",
@@ -34720,7 +35873,8 @@ ${locks}`
 						dpsGraph: !1,
 						refreshIntervalMs: 1e3,
 					})));
-				storedProfile = loadStoredProfile();
+				((storedProfile = normalizeStoredProfile(null)), (storedProfileReadable = !1));
+				refreshStoredProfile();
 				Object.assign(runtime.api, {
 					performanceProfiles: {
 						apply: applyPerformanceProfile,
@@ -35425,6 +36579,13 @@ ${locks}`
 							this.closing = !0;
 							try {
 								this.firstRun && (await completePerformanceOnboardingWithoutChanges());
+							} catch (error) {
+								console.warn(
+									isZH2()
+										? "[MWITools] 未能保存性能引导完成状态。"
+										: "[MWITools] Could not save performance setup completion.",
+									error,
+								);
 							} finally {
 								this.finish("cancelled");
 							}
@@ -35457,7 +36618,7 @@ ${locks}`
 		return typeof value == "string" ? value : (value?.[runtime.config.isZH ? "zh" : "en"] ?? value?.en ?? "");
 	}
 	function currentVersion() {
-		return String(globalThis.GM_info?.script?.version ?? "26.4.23");
+		return String(globalThis.GM_info?.script?.version ?? "26.4.24");
 	}
 	function isTestBuild() {
 		let info = globalThis.GM_info?.script;
@@ -35699,10 +36860,10 @@ ${locks}`
 		});
 
 	// src/features/dps/player-cache.js
-	function createPlayerCache(storage = globalThis.localStorage) {
+	function createPlayerCache(storage = battleStorage) {
 		let entries = /* @__PURE__ */ new Map(),
 			trim = () => {
-				for (; entries.size > 256;) entries.delete(entries.keys().next().value);
+				for (; entries.size > PLAYER_CACHE_LIMIT;) entries.delete(entries.keys().next().value);
 			},
 			save = () => {
 				try {
@@ -35741,10 +36902,12 @@ ${locks}`
 			},
 		};
 	}
-	var KEY,
+	var PLAYER_CACHE_LIMIT,
+		KEY,
 		init_player_cache = __esm({
 			"src/features/dps/player-cache.js"() {
-				KEY = "kikimeter:player-cache:v1";
+				init_battle_storage();
+				((PLAYER_CACHE_LIMIT = 256), (KEY = "kikimeter:player-cache:v1"));
 			},
 		});
 
@@ -36142,6 +37305,7 @@ ${locks}`
 		TakenSources,
 		init_combat_sources = __esm({
 			"src/features/dps/10-combat-sources.js"() {
+				init_battle_storage();
 				init_player_cache();
 				init_bootstrap();
 				init_runtime();
@@ -36433,7 +37597,7 @@ ${locks}`
 					function setDetected(name, classId, source = "被动战斗数据") {
 						if (!name || !definitions[classId] || classId === UNKNOWN) return !1;
 						let changed = (detected.get(name) || Settings.getCachedClass(name)) !== classId;
-						for (detected.delete(name), detected.set(name, classId); detected.size > 256;)
+						for (detected.delete(name), detected.set(name, classId); detected.size > PLAYER_CACHE_LIMIT;)
 							detected.delete(detected.keys().next().value);
 						return (
 							Settings.getCachedClass(name) !== classId && Settings.setCachedClass(name, classId),
@@ -36592,7 +37756,7 @@ ${locks}`
 							bus = new EventTarget(),
 							events = [];
 						try {
-							let saved = JSON.parse(localStorage.getItem(KEY2) || "[]");
+							let saved = JSON.parse(battleStorage.getItem(KEY2) || "[]");
 							Array.isArray(saved) && (events = saved.slice(0, 12));
 						} catch {}
 						function tail2(v) {
@@ -36660,7 +37824,7 @@ ${locks}`
 						}
 						function save() {
 							try {
-								localStorage.setItem(KEY2, JSON.stringify(events));
+								battleStorage.setItem(KEY2, JSON.stringify(events));
 							} catch {}
 						}
 						function record(type, payload) {
@@ -36797,8 +37961,8 @@ ${locks}`
 						}
 						function load() {
 							try {
-								let raw = localStorage.getItem(KEY2) || "null";
-								if (raw.length > 1e6 * 1.5) return (localStorage.removeItem(KEY2), null);
+								let raw = battleStorage.getItem(KEY2) || "null";
+								if (raw.length > 1e6 * 1.5) return (battleStorage.removeItem(KEY2), null);
 								let value = JSON.parse(raw);
 								return value && value.schemaVersion === 4 ? ((value.fullMessages = []), value) : null;
 							} catch {
@@ -36810,7 +37974,7 @@ ${locks}`
 								state.storageNotice = "全量消息正文仅保留在当前页面内存中，请在刷新或关闭页面前下载";
 								let summary = { ...state, fullMessages: [] },
 									encoded = JSON.stringify(summary);
-								localStorage.setItem(KEY2, encoded.length <= 1e6 * 1.5 ? encoded : JSON.stringify(emptyState()));
+								battleStorage.setItem(KEY2, encoded.length <= 1e6 * 1.5 ? encoded : JSON.stringify(emptyState()));
 							} catch {}
 						}
 						function addUnique(array, value, limit = 16) {
@@ -40999,6 +42163,7 @@ ${locks}`
 		ViewData,
 		init_history = __esm({
 			"src/features/dps/30-history.js"() {
+				init_battle_storage();
 				init_shared_storage();
 				init_bootstrap();
 				init_combat_sources();
@@ -41007,48 +42172,8 @@ ${locks}`
 				((langText = (zh, en) => (Settings.getLanguage() === "en" ? en : zh)), (UNATTRIBUTED_EPSILON = 1e-4));
 				((HistoryStore = /* @__PURE__ */ (() => {
 					let KEY2 = "kikimeter:history:v2",
-						LEGACY_KEY = "kikimeter:history:v1",
 						ACTIVE_KEY = "kikimeter:active:v2",
 						revision = 0;
-					function utf8ByteLength(value) {
-						let text = String(value ?? "");
-						if (typeof globalThis.TextEncoder == "function")
-							return new globalThis.TextEncoder().encode(text).byteLength;
-						let bytes = 0;
-						for (let index = 0; index < text.length; index += 1) {
-							let code = text.charCodeAt(index);
-							code <= 127
-								? (bytes += 1)
-								: code <= 2047
-									? (bytes += 2)
-									: code >= 55296 && code <= 56319
-										? ((bytes += 4), (index += 1))
-										: (bytes += 3);
-						}
-						return bytes;
-					}
-					function serializedBytes(entries) {
-						return utf8ByteLength(JSON.stringify(entries));
-					}
-					function entryTimestamp(entry) {
-						let timestamp2 = Date.parse(entry?.endedAt ?? entry?.date ?? entry?.startedAt ?? "");
-						return Number.isFinite(timestamp2) ? timestamp2 : Number.NEGATIVE_INFINITY;
-					}
-					function oldestEntryIndex(entries) {
-						let oldestIndex = -1,
-							oldestTime = 1 / 0;
-						for (let index = 0; index < entries.length; index += 1) {
-							let timestamp2 = entryTimestamp(entries[index]);
-							(timestamp2 < oldestTime || timestamp2 === oldestTime) &&
-								((oldestTime = timestamp2), (oldestIndex = index));
-						}
-						return oldestIndex;
-					}
-					function trimToByteLimit(entries) {
-						let data = [...entries];
-						for (; data.length && serializedBytes(data) > 1e6;) data.splice(oldestEntryIndex(data), 1);
-						return data;
-					}
 					function validArray(raw) {
 						try {
 							let v = JSON.parse(raw || "[]");
@@ -41057,64 +42182,20 @@ ${locks}`
 							return [];
 						}
 					}
-					function migrateLegacy() {
-						if (sharedStorage.getItem(KEY2) !== null) return;
-						let migrated = validArray(sharedStorage.getItem(LEGACY_KEY)).map((e, i) => ({
-							...e,
-							schemaVersion: 2,
-							id: "legacy-" + (e.date || i),
-							type: e.type || "combat",
-							characterId: "legacy",
-							combatKey: "legacy-" + i,
-							startedAt: e.date,
-							endedAt: e.date,
-							durationMs: (e.durationSeconds || 0) * 1e3,
-							fragments: [
-								{
-									reason: "旧版记录",
-									startedAt: e.date,
-									endedAt: e.date,
-									durationMs: (e.durationSeconds || 0) * 1e3,
-									teamDamage: e.teamDamage || 0,
-								},
-							],
-						}));
-						writeWithQuotaRetry(migrated);
-					}
 					function entryKey(entry, index = 0) {
 						return String(
 							(entry && (entry.id || entry.combatKey || entry.date || entry.startedAt)) || "history-" + index,
 						);
 					}
-					function trim(entries) {
-						let counts = { combat: 0, labyrinth: 0, trial: 0 };
-						return entries.filter((entry) => {
-							if (entry && entry.favorite === !0) return !0;
-							let type = (entry && entry.type) || "combat";
-							return ((counts[type] = (counts[type] || 0) + 1), counts[type] <= 10);
-						});
-					}
 					function load() {
-						migrateLegacy();
-						let raw = validArray(sharedStorage.getItem(KEY2)),
-							data = trimToByteLimit(trim(raw));
-						if (data.length !== raw.length)
-							try {
-								sharedStorage.setItem(KEY2, JSON.stringify(data));
-							} catch {}
-						return data;
+						return validArray(sharedStorage.getItem(KEY2));
 					}
-					function writeWithQuotaRetry(entries) {
-						let data = trimToByteLimit(trim(entries));
-						for (; data.length >= 0;)
-							try {
-								return (sharedStorage.setItem(KEY2, JSON.stringify(data)), !0);
-							} catch {
-								let idx = oldestEntryIndex(data);
-								if (idx < 0) return !1;
-								data.splice(idx, 1);
-							}
-						return !1;
+					function writeHistory(entries) {
+						try {
+							return (sharedStorage.setItem(KEY2, JSON.stringify(entries)), !0);
+						} catch (error) {
+							return (console.warn("[MWITools] Battle history could not be saved", error), !1);
+						}
 					}
 					function save(entry) {
 						let type = entry.type || "combat";
@@ -41124,7 +42205,7 @@ ${locks}`
 							previous = all.find((item, index) => entryKey(item, index) === key);
 						previous && previous.favorite === !0 && entry.favorite !== !1 && (entry.favorite = !0);
 						let h = all.filter((item, index) => entryKey(item, index) !== key);
-						(h.unshift(entry), writeWithQuotaRetry(h), revision++);
+						(h.unshift(entry), writeHistory(h), revision++);
 					}
 					function updateEntry(id2, updater) {
 						let all = load(),
@@ -41132,7 +42213,7 @@ ${locks}`
 						if (index < 0) return !1;
 						let next = updater({ ...all[index] });
 						next === null ? all.splice(index, 1) : (all[index] = next);
-						let ok = writeWithQuotaRetry(all);
+						let ok = writeHistory(all);
 						return (ok && revision++, ok);
 					}
 					return {
@@ -41197,8 +42278,9 @@ ${locks}`
 							} catch {}
 						},
 						getRevision: () => revision,
-						getStoredByteSize: () => serializedBytes(validArray(sharedStorage.getItem(KEY2))),
-						maxHistoryBytes: 1e6,
+						getStoredByteSize: () => battleStorage.status().bytes,
+						maxHistoryBytes: MAX_BATTLE_STORAGE_BYTES,
+						getStorageStatus: () => battleStorage.status(),
 						keys: { history: KEY2, active: ACTIVE_KEY },
 					};
 				})()),
@@ -41210,7 +42292,7 @@ ${locks}`
 							bus = new EventTarget(),
 							fightKey = (id2) => "fight:" + encodeURIComponent(String(id2)),
 							fragmentKey = (id2, index) => "fragment:" + encodeURIComponent(String(id2)) + ":" + index;
-						function entryId(entry, index) {
+						function entryId2(entry, index) {
 							return entry.id || entry.combatKey || entry.date || "history-" + index;
 						}
 						function dateLabel(entry) {
@@ -41255,7 +42337,7 @@ ${locks}`
 										return typeDiff || left.index - right.index;
 									})
 									.forEach(({ entry, index: entryIndex }) => {
-										let id2 = entryId(entry, entryIndex),
+										let id2 = entryId2(entry, entryIndex),
 											favorite = entry.favorite === !0,
 											group = favorite ? "favorite" : entry.type || "combat",
 											displayName = favorite && entry.customName ? entry.customName : dateLabel(entry);
@@ -43734,6 +44816,36 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								filterRow.appendChild(btn));
 						}),
 							container.appendChild(filterRow));
+						let storage = HistoryStore.getStorageStatus(),
+							notice = el("div", {
+								opacity: ".65",
+								fontSize: "11px",
+								marginBottom: "8px",
+							});
+						if (
+							(storage.persistent
+								? (!storage.legacyCleanupAvailable || storage.uncheckedOrigins.length) &&
+									(notice.textContent = langText4(
+										"当前战斗存储上限为 500 KB。尚有站点的旧副本待清理。",
+										"Current battle storage is capped at 500 KB. Some sites still need a legacy storage check.",
+									))
+								: (notice.textContent = langText4(
+										"脚本管理器存储不可用。新战斗记录仅保留在当前页面。",
+										"Userscript storage is unavailable. New battles are kept for this page only.",
+									)),
+							storage.lastRemoval)
+						) {
+							let { history, favorites } = storage.lastRemoval;
+							notice.append(
+								document.createTextNode(
+									langText4(
+										` 最近清除了 ${history} 条旧记录和 ${favorites} 条收藏。`,
+										` Last cleanup removed ${history} old records and ${favorites} favorites.`,
+									),
+								),
+							);
+						}
+						notice.textContent.trim() && container.appendChild(notice);
 						let entries = HistoryStore.getAll(historyFilter);
 						if (!entries.length) {
 							let empty = el("div", {
@@ -44326,6 +45438,47 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 	});
 
 	// src/features/external-tools.js
+	function normalizeSimulatorGuildBuffs(levels, details) {
+		let entries = Array.isArray(levels)
+				? levels.map((record) => [record?.guildBuffHrid ?? record?.hrid, record])
+				: Object.entries(levels ?? {}),
+			buffs = {};
+		for (let [hrid, record] of entries) {
+			if (typeof hrid != "string" || !hrid.startsWith("/guild_buffs/") || details?.[hrid]?.isCombat === !1) continue;
+			let level = Number(typeof record == "object" ? (record?.level ?? record?.currentLevel) : record);
+			Number.isSafeInteger(level) && level > 0 && (buffs[hrid] = level);
+		}
+		return buffs;
+	}
+	function getSelfSimulatorGuildBuffs(character, client) {
+		let characterId = character.character?.id,
+			details = client.guildBuffDetailMap;
+		if (
+			characterId != null &&
+			String(characterId) === String(runtime.state.currentCharacterId) &&
+			runtime.state.guildDataLoaded
+		)
+			return normalizeSimulatorGuildBuffs(runtime.state.guildBuffLevels, details);
+		let saved = GM_getValue(SIMULATOR_SHRINE_CACHE_KEY, null);
+		return saved && saved.characterId === characterId
+			? normalizeSimulatorGuildBuffs(saved.buffs, details)
+			: normalizeSimulatorGuildBuffs(
+					character.characterGuildBuffLevelMap ??
+						character.characterGuildBuffMap ??
+						character.guild?.characterGuildBuffLevelMap ??
+						character.guildBuffLevelMap,
+					details,
+				);
+	}
+	function saveSimulatorGuildBuffs() {
+		let characterId = runtime.state.currentCharacterId;
+		characterId == null ||
+			characterId === "" ||
+			GM_setValue(SIMULATOR_SHRINE_CACHE_KEY, {
+				characterId,
+				buffs: normalizeSimulatorGuildBuffs(runtime.state.guildBuffLevels, runtime.state.initData_guildBuffDetailMap),
+			});
+	}
 	function addImportButtonForAmvoidguy() {
 		let timer = setInterval(() => {
 			let selectedElement = document.querySelector("button#buttonImportExport");
@@ -44428,9 +45581,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 	function constructGroupExportObj() {
 		let characterObj = JSON.parse(GM_getValue("init_character_data", "")),
 			clientObj = JSON.parse(GM_getValue("init_client_data", "")),
-			battleObj = null;
-		GM_getValue("new_battle", "") && (battleObj = JSON.parse(GM_getValue("new_battle", "")));
-		let storedProfileList = JSON.parse(GM_getValue("profile_export_list", "[]")),
+			battleObj = runtime.api.getLatestBattleSnapshot?.(),
+			storedProfileList = JSON.parse(GM_getValue("profile_export_list", "[]")),
 			BLANK_PLAYER_JSON =
 				'{"player":{"attackLevel":1,"magicLevel":1,"meleeLevel":1,"rangedLevel":1,"defenseLevel":1,"staminaLevel":1,"intelligenceLevel":1,"equipment":[]},"food":{"/action_types/combat":[{"itemHrid":""},{"itemHrid":""},{"itemHrid":""}]},"drinks":{"/action_types/combat":[{"itemHrid":""},{"itemHrid":""},{"itemHrid":""}]},"abilities":[{"abilityHrid":"","level":"1"},{"abilityHrid":"","level":"1"},{"abilityHrid":"","level":"1"},{"abilityHrid":"","level":"1"},{"abilityHrid":"","level":"1"}],"triggerMap":{},"zone":"/actions/combat/fly","simulationTime":"100","houseRooms":{"/house_rooms/dairy_barn":0,"/house_rooms/garden":0,"/house_rooms/log_shed":0,"/house_rooms/forge":0,"/house_rooms/workshop":0,"/house_rooms/sewing_parlor":0,"/house_rooms/kitchen":0,"/house_rooms/brewery":0,"/house_rooms/laboratory":0,"/house_rooms/observatory":0,"/house_rooms/dining_room":0,"/house_rooms/library":0,"/house_rooms/dojo":0,"/house_rooms/gym":0,"/house_rooms/armory":0,"/house_rooms/archery_range":0,"/house_rooms/mystical_study":0}}',
 			exportObj = {};
@@ -44582,7 +45734,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 			(playerObj.houseRooms = {}));
 		for (let house of Object.values(characterObj.characterHouseRoomMap))
 			playerObj.houseRooms[house.houseRoomHrid] = house.level;
-		playerObj.achievements = {};
+		((playerObj.guildBuffs = getSelfSimulatorGuildBuffs(characterObj, clientObj)), (playerObj.achievements = {}));
 		for (let achievement of Object.values(characterObj.characterAchievements))
 			playerObj.achievements[achievement.achievementHrid] = achievement.isCompleted;
 		return playerObj;
@@ -44757,7 +45909,11 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 			(playerObj.houseRooms = {}));
 		for (let house of Object.values(profile.profile.characterHouseRoomMap))
 			playerObj.houseRooms[house.houseRoomHrid] = house.level;
-		playerObj.achievements = {};
+		((playerObj.guildBuffs = normalizeSimulatorGuildBuffs(
+			profile.profile.guildBuffLevelMap,
+			clientObj.guildBuffDetailMap,
+		)),
+			(playerObj.achievements = {}));
 		for (let achievement of Object.values(profile.profile.characterAchievements))
 			playerObj.achievements[achievement.achievementHrid] = achievement.isCompleted;
 		return playerObj;
@@ -45119,13 +46275,9 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						return;
 					}
 					profile = profileList[0];
-					let battlePlayer = null;
-					if (GM_getValue("new_battle", "")) {
-						let battlePlayerList = JSON.parse(GM_getValue("new_battle", "")).players.filter(
-							(item) => item.character.id === playerID,
-						);
-						battlePlayerList.length === 1 && (battlePlayer = battlePlayerList[0]);
-					}
+					let battlePlayer = runtime.api
+						.getLatestBattleSnapshot?.()
+						?.players?.find((item) => item.character?.id === playerID);
 					exportString = JSON.stringify(constructPlayerExportObjFromStoredProfile(profile, clientObj, battlePlayer));
 				}
 				return (
@@ -45136,12 +46288,16 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				);
 			}));
 	}
-	var profileExportRequest,
+	var SIMULATOR_SHRINE_CACHE_KEY,
+		profileExportRequest,
 		addImportButtonFor9Battles,
 		init_external_tools = __esm({
 			"src/features/external-tools.js"() {
 				init_runtime();
 				init_profile_panel();
+				SIMULATOR_SHRINE_CACHE_KEY = "MWITools_simulator_guild_buffs_v1";
+				runtime.onMessage("init_character_data", saveSimulatorGuildBuffs);
+				runtime.onMessage("guild_updated", saveSimulatorGuildBuffs);
 				profileExportRequest = 0;
 				addImportButtonFor9Battles = addImportButtonForAmvoidguy;
 				Object.assign(runtime.api, {
@@ -45341,10 +46497,15 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 		});
 
 	// src/features/message-effects.js
-	function refreshAssets() {
+	function refreshAssets(retryPartialInventory = !1) {
 		let settings2 = runtime.settings.settingsMap;
 		((settings2.invWorth.isTrue || settings2.invSort.isTrue) && runtime.api.scheduleNetworthRefresh(),
-			settings2.assetHistory.isTrue && runtime.api.assetHistory.scheduleRefresh());
+			settings2.assetHistory.isTrue
+				? runtime.api.assetHistory.scheduleRefresh()
+				: retryPartialInventory &&
+					settings2.invWorth.isTrue &&
+					runtime.api.inventoryNeedsCompleteSnapshot?.() &&
+					runtime.api.scheduleAssetSnapshotRefresh());
 	}
 	function enableIronCowAdaptation() {
 		sharedStorage.getItem("MWITools_ironCowChoice") !== null ||
@@ -45361,6 +46522,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 	}
 	var init_message_effects = __esm({
 		"src/features/message-effects.js"() {
+			init_battle_storage();
 			init_shared_storage();
 			init_runtime();
 			runtime.onMessage("init_client_data", (payload, message) => {
@@ -45380,7 +46542,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				runtime.settings.settingsMap.battlePanel.isTrue && runtime.api.handleBattleSummary(payload);
 			});
 			runtime.onMessage("new_battle", (_payload, message) => {
-				typeof message == "string" && GM_setValue("new_battle", message);
+				typeof message == "string" && battleStorage.setItem("new_battle", message);
 			});
 			runtime.onMessage("items_updated", () => {
 				(runtime.settings.settingsMap.checkEquipment.isTrue && runtime.api.checkEquipment(), refreshAssets());
@@ -45395,7 +46557,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				"character_abilities_updated",
 			])
 				runtime.onMessage(messageType, () => {
-					refreshAssets();
+					refreshAssets(!0);
 				});
 			runtime.onMessage("profile_shared", (payload) => {
 				let stored = GM_getValue("profile_export_list", null);
@@ -45419,6 +46581,14 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					runtime.api.addExportButton(payload),
 					runtime.settings.settingsMap.profileBuildScore.isTrue && runtime.api.showBuildScoreOnProfile(payload));
 			});
+			Object.assign(runtime.api, {
+				getLatestBattleSnapshot: () => JSON.parse(battleStorage.getItem("new_battle") || "null"),
+				setLatestBattleSnapshot: (value) =>
+					value == null
+						? battleStorage.removeItem("new_battle")
+						: battleStorage.setItem("new_battle", JSON.stringify(value)),
+				getBattleStorageStatus: () => battleStorage.status(),
+			});
 		},
 	});
 
@@ -45438,7 +46608,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				},
 			}),
 			runtime.api.loadMarketItemValuesFromStorage(),
-			runtime.api.hookWS());
+			runtime.api.hookWS(),
+			runtime.api.resumeGameMessages?.());
 		let currentApiVersion = 3,
 			storedApiVersion = localStorage.getItem("MWITools_marketAPI_ApiVersion");
 		((!storedApiVersion || parseInt(storedApiVersion) < currentApiVersion) &&
@@ -45534,10 +46705,32 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 	});
 
 	// src/main.js
+	init_messages();
+	init_battle_storage();
 	init_retired_guild_storage();
+	var gameOrigin = isBattleGameOrigin(globalThis.location?.origin);
+	gameOrigin && (pauseGameMessages(), hookWS());
+	function maintainBattleStorage() {
+		return battleStorage
+			.maintain()
+			.catch((error) => console.warn("[MWITools] Battle storage cleanup incomplete", error));
+	}
 	async function start2() {
-		let cleanup4 = cleanupRetiredGuildStorage();
-		(await (await Promise.resolve().then(() => (init_app(), app_exports))).startApp(), await cleanup4);
+		globalThis.document?.readyState === "loading" &&
+			(await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: !0 })));
+		let cleanup4 = cleanupRetiredGuildStorage(),
+			battleCleanup = gameOrigin ? maintainBattleStorage() : null;
+		if (gameOrigin) {
+			let timer = setInterval(() => {
+				globalThis.document?.hidden || maintainBattleStorage();
+			}, BATTLE_CLEANUP_INTERVAL_MS);
+			(timer?.unref?.(),
+				globalThis.addEventListener?.("pagehide", (event) => {
+					event.persisted || clearInterval(timer);
+				}));
+		}
+		(await (await Promise.resolve().then(() => (init_app(), app_exports))).startApp(),
+			await Promise.all([cleanup4, battleCleanup]));
 	}
 	start2().catch((error) => console.error("[MWITools] Startup failed", error));
 })();

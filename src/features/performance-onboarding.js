@@ -728,6 +728,13 @@ class PerformanceOnboarding {
     this.closing = true;
     try {
       if (this.firstRun) await completePerformanceOnboardingWithoutChanges();
+    } catch (error) {
+      console.warn(
+        isZH()
+          ? "[MWITools] 未能保存性能引导完成状态。"
+          : "[MWITools] Could not save performance setup completion.",
+        error,
+      );
     } finally {
       this.finish("cancelled");
     }

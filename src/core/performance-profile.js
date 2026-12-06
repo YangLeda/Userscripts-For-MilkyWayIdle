@@ -8,10 +8,19 @@ export const PERFORMANCE_PROFILE_VERSION = 1;
 const USAGES = Object.freeze(["life", "combat", "balanced"]);
 const TIERS = Object.freeze(["smooth", "standard", "full", "custom"]);
 const REFRESH_INTERVALS = Object.freeze([1000, 2000]);
-const EXISTING_SETTINGS_AT_LOAD = Boolean(
-  sharedStorage?.getItem("MWITools_settings_v2") ||
-  sharedStorage?.getItem("script_settingsMap"),
-);
+function detectExistingSettings() {
+  try {
+    return Boolean(
+      sharedStorage.getItem("MWITools_settings_v2") ||
+      sharedStorage.getItem("script_settingsMap"),
+    );
+  } catch {
+    // An interrupted read cannot establish that this is a new installation.
+    return true;
+  }
+}
+
+const EXISTING_SETTINGS_AT_LOAD = detectExistingSettings();
 
 const LEADERBOARD_SETTINGS = Object.freeze([
   "leaderboardOverlay",
@@ -97,30 +106,51 @@ function normalizeStoredProfile(value) {
   };
 }
 
-function loadStoredProfile() {
+let storedProfile = normalizeStoredProfile(null);
+let storedProfileReadable = false;
+
+function refreshStoredProfile({ fresh = false } = {}) {
+  let encoded;
   try {
-    return normalizeStoredProfile(
-      JSON.parse(
-        sharedStorage?.getItem(PERFORMANCE_PROFILE_STORAGE_KEY) || "null",
-      ),
-    );
+    encoded = sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, { fresh });
   } catch {
-    return normalizeStoredProfile(null);
+    storedProfileReadable = false;
+    return;
+  }
+  storedProfileReadable = true;
+  try {
+    storedProfile = normalizeStoredProfile(JSON.parse(encoded || "null"));
+  } catch {
+    storedProfile = normalizeStoredProfile(null);
   }
 }
 
-let storedProfile = loadStoredProfile();
+refreshStoredProfile();
 
 function saveStoredProfile(profile) {
-  storedProfile = normalizeStoredProfile({
+  const next = normalizeStoredProfile({
     ...profile,
     version: PERFORMANCE_PROFILE_VERSION,
     completed: true,
   });
-  sharedStorage?.setItem(
-    PERFORMANCE_PROFILE_STORAGE_KEY,
-    JSON.stringify(storedProfile),
+  const encoded = JSON.stringify(next);
+  sharedStorage.setItem(PERFORMANCE_PROFILE_STORAGE_KEY, encoded);
+  const saved = normalizeStoredProfile(
+    JSON.parse(
+      sharedStorage.getItem(PERFORMANCE_PROFILE_STORAGE_KEY, {
+        fresh: true,
+      }) || "null",
+    ),
   );
+  if (JSON.stringify(saved) !== encoded) {
+    throw new Error(
+      runtime.config.isZH
+        ? "性能设置完成状态未能保存。"
+        : "Performance setup completion could not be saved.",
+    );
+  }
+  storedProfile = next;
+  storedProfileReadable = true;
   return storedProfile;
 }
 
@@ -259,7 +289,7 @@ export function getProfileState() {
 }
 
 export function shouldRunPerformanceOnboarding() {
-  return !storedProfile.completed;
+  return storedProfileReadable && !storedProfile.completed;
 }
 
 export function recommendPerformanceTier(
@@ -327,12 +357,16 @@ export async function completePerformanceOnboardingWithoutChanges() {
 }
 
 export function initializePerformancePolicy() {
+  // The module can load while storage is temporarily unreadable. Recheck the
+  // durable completion marker immediately before deciding to show setup.
+  if (!storedProfile.completed) refreshStoredProfile({ fresh: true });
   applyDecorativeMotion(storedProfile.choices.decorativeAnimations);
   return getProfileState();
 }
 
 export function resetPerformanceProfileForTests() {
-  storedProfile = loadStoredProfile();
+  storedProfile = normalizeStoredProfile(null);
+  refreshStoredProfile();
   initializePerformancePolicy();
 }
 

@@ -104,6 +104,9 @@ const TYPE_ALIASES = Object.freeze({
 const localeResources = new Map();
 const reverseIndexes = new WeakMap();
 const warnedLocales = new Set();
+const localeRetryAfter = new Map();
+let englishAliasSource = null;
+let englishAliasIndex = new Map();
 let englishResourceCache = null;
 let englishResourceSignature = [];
 
@@ -416,15 +419,19 @@ export function getGameLocaleResources(locale = getGameLocale()) {
   if (localeResources.has(normalizedLocale)) {
     return localeResources.get(normalizedLocale);
   }
+  if ((localeRetryAfter.get(normalizedLocale) ?? 0) > Date.now())
+    return normalizedLocale === "en" ? englishResources() : null;
   const official =
     extractReactGameLocaleResources(normalizedLocale) ??
     extractGameLocaleResources(normalizedLocale) ??
     readCachedResources(normalizedLocale);
   if (official) {
+    localeRetryAfter.delete(normalizedLocale);
     localeResources.set(normalizedLocale, official);
     writeCachedResources(normalizedLocale, official);
     return official;
   }
+  localeRetryAfter.set(normalizedLocale, Date.now() + 1000);
   if (normalizedLocale === "en") return englishResources();
   if (!warnedLocales.has(normalizedLocale)) {
     warnedLocales.add(normalizedLocale);
@@ -441,6 +448,7 @@ export function getGameLocaleResources(locale = getGameLocale()) {
 export function registerGameLocaleResources(locale, resources) {
   const normalizedLocale = normalizeGameLocale(locale);
   if (!validateGameLocaleResources(resources)) return false;
+  localeRetryAfter.delete(normalizedLocale);
   localeResources.set(normalizedLocale, resources);
   writeCachedResources(normalizedLocale, resources);
   return true;
@@ -449,6 +457,7 @@ export function registerGameLocaleResources(locale, resources) {
 export function refreshGameLocaleResources(locale = getGameLocale()) {
   const normalizedLocale = normalizeGameLocale(locale);
   localeResources.delete(normalizedLocale);
+  localeRetryAfter.delete(normalizedLocale);
   warnedLocales.delete(normalizedLocale);
   if (normalizedLocale === "en") {
     englishResourceCache = null;
@@ -519,11 +528,19 @@ export function resolveLocalizedEntity(
     if (match) return match;
   }
   if (type === "item") {
-    for (const [englishName, hrid] of Object.entries(
-      runtime.state.itemEnNameToHridMap ?? {},
-    )) {
-      if (normalizedName(englishName, type) === key) return hrid;
+    const source = runtime.state.itemEnNameToHridMap;
+    if (source !== englishAliasSource) {
+      englishAliasSource = source;
+      englishAliasIndex = new Map();
+      for (const [englishName, hrid] of Object.entries(source ?? {})) {
+        const alias = normalizedName(englishName, type);
+        if (!englishAliasIndex.has(alias)) englishAliasIndex.set(alias, hrid);
+      }
     }
+    return (
+      englishAliasIndex.get(key) ??
+      (source && Object.hasOwn(source, key) ? source[key] : "")
+    );
   }
   return "";
 }
@@ -599,6 +616,8 @@ export function resolveEntityFromElement(
 ) {
   const type = entityType(kind);
   if (!type || !element) return "";
+  const direct = datasetHrid(type, element) || spriteHrid(type, element);
+  if (direct) return direct;
   const candidates = elementCandidates(element);
   for (const candidate of candidates) {
     const hrid = datasetHrid(type, candidate) || spriteHrid(type, candidate);
@@ -672,6 +691,9 @@ export function matchesGameTranslations(
 
 export function resetGameLocalizationCache() {
   localeResources.clear();
+  localeRetryAfter.clear();
+  englishAliasSource = null;
+  englishAliasIndex = new Map();
   warnedLocales.clear();
   englishResourceCache = null;
   englishResourceSignature = [];

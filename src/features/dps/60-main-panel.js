@@ -1651,6 +1651,39 @@ const KikiMeter = (() => {
     });
     container.appendChild(filterRow);
 
+    const storage = HistoryStore.getStorageStatus();
+    const notice = el("div", {
+      opacity: ".65",
+      fontSize: "11px",
+      marginBottom: "8px",
+    });
+    if (!storage.persistent) {
+      notice.textContent = langText(
+        "脚本管理器存储不可用。新战斗记录仅保留在当前页面。",
+        "Userscript storage is unavailable. New battles are kept for this page only.",
+      );
+    } else if (
+      !storage.legacyCleanupAvailable ||
+      storage.uncheckedOrigins.length
+    ) {
+      notice.textContent = langText(
+        "当前战斗存储上限为 500 KB。尚有站点的旧副本待清理。",
+        "Current battle storage is capped at 500 KB. Some sites still need a legacy storage check.",
+      );
+    }
+    if (storage.lastRemoval) {
+      const { history, favorites } = storage.lastRemoval;
+      notice.append(
+        document.createTextNode(
+          langText(
+            ` 最近清除了 ${history} 条旧记录和 ${favorites} 条收藏。`,
+            ` Last cleanup removed ${history} old records and ${favorites} favorites.`,
+          ),
+        ),
+      );
+    }
+    if (notice.textContent.trim()) container.appendChild(notice);
+
     const entries = HistoryStore.getAll(historyFilter);
     if (!entries.length) {
       const empty = el("div", {

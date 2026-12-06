@@ -181,7 +181,36 @@ function handleActionQueueMenueCalculateTime(added) {
   if (!document.getElementById("mwi-adaptive-queue-style")) {
     const style = document.createElement("style");
     style.id = "mwi-adaptive-queue-style";
-    style.textContent = `.mwi-adaptive-queue{width:max-content!important;max-width:min(calc(100vw - 24px),calc(100vw - var(--mwi-queue-left,12px) - 12px))!important;box-sizing:border-box}.mwi-adaptive-queue [class*="QueuedActions_action"]{min-width:0;max-width:100%;flex-wrap:wrap}.mwi-adaptive-queue .script_actionTime,.mwi-adaptive-queue [class*="count"],.mwi-adaptive-queue [class*="Count"]{white-space:nowrap;flex-shrink:0}.mwi-adaptive-queue [class*="name"],.mwi-adaptive-queue [class*="Name"]{max-width:min(35vw,300px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`;
+    style.textContent = `
+      .mwi-adaptive-queue {
+        width: max-content !important;
+        max-width: min(calc(100vw - 24px), calc(100vw - var(--mwi-queue-left, 12px) - 12px)) !important;
+        box-sizing: border-box;
+      }
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD {
+        min-width: 0;
+        max-width: 100%;
+        flex-wrap: wrap;
+        row-gap: 2px;
+      }
+      .mwi-adaptive-queue .script_actionTime {
+        flex: 0 0 100%;
+        grid-column: 1 / -1;
+        order: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .mwi-adaptive-queue [class*="count"], .mwi-adaptive-queue [class*="Count"] {
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .mwi-adaptive-queue [class*="name"], .mwi-adaptive-queue [class*="Name"] {
+        max-width: min(35vw, 300px);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    `;
     document.head.append(style);
   }
   added.querySelectorAll('[class*="name"],[class*="Name"]').forEach((node) => {
@@ -191,6 +220,7 @@ function handleActionQueueMenueCalculateTime(added) {
     "div.QueuedActions_action__r3HlD",
   );
   const actions = orderCharacterActions(runtime.state.currentActionsHridList);
+  const isZH = runtime.config.isZH;
   if (!actionDivList.length && actions.length > 1) return false;
   if (actionDivList.length !== Math.max(0, actions.length - 1)) {
     console.error(
@@ -206,30 +236,12 @@ function handleActionQueueMenueCalculateTime(added) {
   const now = Date.now();
   for (const [index, actionObj] of actions.entries()) {
     const queuedRow = index > 0 ? actionDivList[index - 1] : null;
-    const target = queuedRow?.querySelector("div");
-    const current = target?.querySelector("div.script_actionTime");
-    if (blockedBy) {
-      if (queuedRow) {
-        const output = current ?? document.createElement("div");
-        output.className = "script_actionTime";
-        output.style.color = runtime.config.SCRIPT_COLOR_MAIN;
-        output.textContent =
-          blockedBy === "infinite"
-            ? runtime.config.isZH
-              ? "前序动作无限，无法预计"
-              : "After an infinite action"
-            : runtime.config.isZH
-              ? "前序动作无法预计"
-              : "After an unavailable estimate";
-        if (!current) target?.append(output);
-      }
-      continue;
-    }
+    const priorBlock = blockedBy;
     const actionHrid = String(actionObj.actionHrid ?? "");
     const count = runtime.api.getActionRemainingCount(actionObj);
     const isInfinite =
       !Number.isFinite(count) || actionHrid.includes("/combat/");
-    const detail = runtime.state.initData_actionDetailMap[actionHrid];
+    const detail = runtime.state.initData_actionDetailMap?.[actionHrid];
     const timing = detail
       ? runtime.api.projectActionTiming?.(
           actionHrid,
@@ -238,26 +250,46 @@ function handleActionQueueMenueCalculateTime(added) {
       : null;
     const totalTimeSec = timing?.totalSeconds;
     const unavailable = !Number.isFinite(totalTimeSec);
-    const boundary = isInfinite || unavailable;
-    if (boundary) blockedBy = isInfinite ? "infinite" : "unavailable";
-    else finitePrefixSeconds += totalTimeSec;
+    if (!priorBlock) {
+      if (isInfinite || unavailable) {
+        blockedBy = isInfinite ? "infinite" : "unavailable";
+      } else {
+        finitePrefixSeconds += totalTimeSec;
+      }
+    }
 
     if (queuedRow) {
+      const current = queuedRow.querySelector("div.script_actionTime");
       const output = current ?? document.createElement("div");
       output.className = "script_actionTime";
       output.style.color = runtime.config.SCRIPT_COLOR_MAIN;
-      output.textContent = isInfinite
-        ? "∞"
-        : unavailable
-          ? runtime.config.isZH
-            ? "无法预计"
-            : "Unavailable"
-          : formatRemainingTiming(
-              totalTimeSec,
-              now + finitePrefixSeconds * 1000,
-              { isZH: runtime.config.isZH, now },
-            );
-      if (!current) target?.append(output);
+      let estimate;
+      if (isInfinite) {
+        estimate = "∞";
+      } else if (unavailable) {
+        estimate = isZH ? "无法预计" : "Unavailable";
+      } else if (priorBlock) {
+        const duration = formatRemainingDuration(totalTimeSec, isZH);
+        const reason =
+          priorBlock === "infinite"
+            ? isZH
+              ? "前序动作无限"
+              : "an earlier action is infinite"
+            : isZH
+              ? "前序动作无法预计"
+              : "an earlier estimate is unavailable";
+        estimate = isZH
+          ? `${duration}（完成时间未知：${reason}）`
+          : `${duration} (finish time unknown: ${reason})`;
+      } else {
+        estimate = formatRemainingTiming(
+          totalTimeSec,
+          now + finitePrefixSeconds * 1000,
+          { isZH, now },
+        );
+      }
+      if (output.textContent !== estimate) output.textContent = estimate;
+      if (output.parentElement !== queuedRow) queuedRow.append(output);
     }
   }
 

@@ -1,3 +1,7 @@
+import {
+  MAX_BATTLE_STORAGE_BYTES,
+  battleStorage,
+} from "../../core/battle-storage.js";
 import { sharedStorage } from "../../core/shared-storage.js";
 import {
   ACCENT,
@@ -48,57 +52,9 @@ function withUnattributedDamage(players, teamDamage, elapsed) {
 
 // ─── 战斗历史与活动缓存 ───────────────────────────────────────────────────────
 const HistoryStore = (() => {
-  const KEY = "kikimeter:history:v2",
-    LEGACY_KEY = "kikimeter:history:v1",
-    ACTIVE_KEY = "kikimeter:active:v2";
-  const MAX_PER_TYPE = 10;
-  const MAX_HISTORY_BYTES = 1_000_000;
+  const KEY = "kikimeter:history:v2";
+  const ACTIVE_KEY = "kikimeter:active:v2";
   let revision = 0;
-  function utf8ByteLength(value) {
-    const text = String(value ?? "");
-    if (typeof globalThis.TextEncoder === "function") {
-      return new globalThis.TextEncoder().encode(text).byteLength;
-    }
-    let bytes = 0;
-    for (let index = 0; index < text.length; index += 1) {
-      const code = text.charCodeAt(index);
-      if (code <= 0x7f) bytes += 1;
-      else if (code <= 0x7ff) bytes += 2;
-      else if (code >= 0xd800 && code <= 0xdbff) {
-        bytes += 4;
-        index += 1;
-      } else bytes += 3;
-    }
-    return bytes;
-  }
-  function serializedBytes(entries) {
-    return utf8ByteLength(JSON.stringify(entries));
-  }
-  function entryTimestamp(entry) {
-    const timestamp = Date.parse(
-      entry?.endedAt ?? entry?.date ?? entry?.startedAt ?? "",
-    );
-    return Number.isFinite(timestamp) ? timestamp : Number.NEGATIVE_INFINITY;
-  }
-  function oldestEntryIndex(entries) {
-    let oldestIndex = -1;
-    let oldestTime = Infinity;
-    for (let index = 0; index < entries.length; index += 1) {
-      const timestamp = entryTimestamp(entries[index]);
-      if (timestamp < oldestTime || timestamp === oldestTime) {
-        oldestTime = timestamp;
-        oldestIndex = index;
-      }
-    }
-    return oldestIndex;
-  }
-  function trimToByteLimit(entries) {
-    const data = [...entries];
-    while (data.length && serializedBytes(data) > MAX_HISTORY_BYTES) {
-      data.splice(oldestEntryIndex(data), 1);
-    }
-    return data;
-  }
   function validArray(raw) {
     try {
       const v = JSON.parse(raw || "[]");
@@ -107,32 +63,6 @@ const HistoryStore = (() => {
       return [];
     }
   }
-  function migrateLegacy() {
-    if (sharedStorage.getItem(KEY) !== null) return;
-    const migrated = validArray(sharedStorage.getItem(LEGACY_KEY)).map(
-      (e, i) => ({
-        ...e,
-        schemaVersion: 2,
-        id: "legacy-" + (e.date || i),
-        type: e.type || "combat",
-        characterId: "legacy",
-        combatKey: "legacy-" + i,
-        startedAt: e.date,
-        endedAt: e.date,
-        durationMs: (e.durationSeconds || 0) * 1000,
-        fragments: [
-          {
-            reason: "旧版记录",
-            startedAt: e.date,
-            endedAt: e.date,
-            durationMs: (e.durationSeconds || 0) * 1000,
-            teamDamage: e.teamDamage || 0,
-          },
-        ],
-      }),
-    );
-    writeWithQuotaRetry(migrated);
-  }
   function entryKey(entry, index = 0) {
     return String(
       (entry &&
@@ -140,39 +70,17 @@ const HistoryStore = (() => {
         "history-" + index,
     );
   }
-  function trim(entries) {
-    const counts = { combat: 0, labyrinth: 0, trial: 0 };
-    return entries.filter((entry) => {
-      if (entry && entry.favorite === true) return true;
-      const type = (entry && entry.type) || "combat";
-      counts[type] = (counts[type] || 0) + 1;
-      return counts[type] <= MAX_PER_TYPE;
-    });
-  }
   function load() {
-    migrateLegacy();
-    const raw = validArray(sharedStorage.getItem(KEY)),
-      data = trimToByteLimit(trim(raw));
-    if (data.length !== raw.length) {
-      try {
-        sharedStorage.setItem(KEY, JSON.stringify(data));
-      } catch (e) {}
-    }
-    return data;
+    return validArray(sharedStorage.getItem(KEY));
   }
-  function writeWithQuotaRetry(entries) {
-    const data = trimToByteLimit(trim(entries));
-    while (data.length >= 0) {
-      try {
-        sharedStorage.setItem(KEY, JSON.stringify(data));
-        return true;
-      } catch (e) {
-        const idx = oldestEntryIndex(data);
-        if (idx < 0) return false;
-        data.splice(idx, 1);
-      }
+  function writeHistory(entries) {
+    try {
+      sharedStorage.setItem(KEY, JSON.stringify(entries));
+      return true;
+    } catch (error) {
+      console.warn("[MWITools] Battle history could not be saved", error);
+      return false;
     }
-    return false;
   }
   function save(entry) {
     const type = entry.type || "combat";
@@ -184,7 +92,7 @@ const HistoryStore = (() => {
       entry.favorite = true;
     const h = all.filter((item, index) => entryKey(item, index) !== key);
     h.unshift(entry);
-    writeWithQuotaRetry(h);
+    writeHistory(h);
     revision++;
   }
   function updateEntry(id, updater) {
@@ -194,7 +102,7 @@ const HistoryStore = (() => {
     const next = updater({ ...all[index] });
     if (next === null) all.splice(index, 1);
     else all[index] = next;
-    const ok = writeWithQuotaRetry(all);
+    const ok = writeHistory(all);
     if (ok) revision++;
     return ok;
   }
@@ -262,9 +170,9 @@ const HistoryStore = (() => {
       } catch (e) {}
     },
     getRevision: () => revision,
-    getStoredByteSize: () =>
-      serializedBytes(validArray(sharedStorage.getItem(KEY))),
-    maxHistoryBytes: MAX_HISTORY_BYTES,
+    getStoredByteSize: () => battleStorage.status().bytes,
+    maxHistoryBytes: MAX_BATTLE_STORAGE_BYTES,
+    getStorageStatus: () => battleStorage.status(),
     keys: { history: KEY, active: ACTIVE_KEY },
   };
 })();

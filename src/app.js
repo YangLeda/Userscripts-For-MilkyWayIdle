@@ -66,6 +66,7 @@ async function startGame() {
   runtime.api.loadMarketItemValuesFromStorage();
 
   runtime.api.hookWS();
+  runtime.api.resumeGameMessages?.();
 
   const currentApiVersion = 3;
   const storedApiVersion = localStorage.getItem(

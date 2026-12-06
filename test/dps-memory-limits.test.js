@@ -105,10 +105,7 @@ test("derived class and weapon data stay bounded and local while manual override
   );
   assert.equal(Settings.getCachedClass("P0"), undefined);
   assert.equal(Settings.getCachedClass("P1999"), "fire");
-  assert.equal(
-    JSON.parse(localStorage.getItem("kikimeter:player-cache:v1")).length,
-    PLAYER_CACHE_LIMIT,
-  );
+  assert.equal(localStorage.getItem("kikimeter:player-cache:v1"), null);
   assert.equal(
     localStorage.getItem("kikimeter:settings:v4"),
     JSON.stringify(before),

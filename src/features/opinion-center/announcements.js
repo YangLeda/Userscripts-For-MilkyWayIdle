@@ -2,6 +2,37 @@ const STORAGE_KEY = "MWITools_opinion_center_seen_announcements_v1";
 
 export const ANNOUNCEMENTS = Object.freeze([
   Object.freeze({
+    id: "26.4.24",
+    version: "26.4.24",
+    publishedAt: "2026-12-06",
+    title: Object.freeze({
+      zh: "26.4.24 更新公告",
+      en: "Version 26.4.24 update",
+    }),
+    body: Object.freeze({
+      zh: Object.freeze([
+        "DPS：正式服与测试服共享 500 KB 战斗存储上限，定期清理并优先保留收藏。访问旧站点时迁移记录，手动采集有上限，早期重连片段会合并并保留累计数据。",
+        "战斗界面：队员的 DPS 或 HPS 视图跨波保留。光环更清楚且可隐藏，怪物提示不再显示采集利润。",
+        "任务：普通怪和首领的地图编号可独立使用。任务火车自动开启所需功能。从任务页打开行动后，手动输入的次数会保留。",
+        "采购与规划：项目按顺序预留库存，购齐后保留项目。仓库手动刷新，购物车可固定打开，火车可返回当前站。切配装后仍等游戏确认入队再换站。房屋目标更易删除，重绘时合并刷新。空数量的缺料提示保持原位。",
+        "生产与队列：摘要使用游戏的采集和加工加成。耗时读取游戏时长，支持葡语小数逗号和点金材料等级。关闭摘要仍可按次数查看耗时。队列单列耗时，前序无限或未知时仍显示后续行动自身的耗时。",
+        "库存与市场：减少识别和估值开销。饰品和精炼装备显示实际穿戴等级。市场内双击库存装备可定位物品及强化等级。",
+        "资产与盈亏：标准强化采用 148 级和 +18 星辰强化器。精炼宝箱只扣钥匙。公会代币可计资产，变动不计利润。新增现金变化、库存近 7 日日均及三张评分／资产卡开关。登录后自动补齐今日浮动。",
+        "设置与导出：全量或分类重置设置会保留记录和规划。启动会重试读取设置，仅在确认未完成时打开引导，读回已保存状态后才重新载入。公会兑换偏好暂时不可读时仍可载入设置。导出至 shykai 模拟器包含可用的神龛等级。",
+      ]),
+      en: Object.freeze([
+        "DPS: Live and test share a 500 KB combat storage limit with periodic cleanup that favors favorites. Older data migrates when you visit its site. Manual captures are capped, and merged reconnect fragments preserve cumulative stats.",
+        "Combat display: Each teammate's DPS or HPS view stays selected across waves. Aura icons are clearer and can be hidden. Monster tooltips omit gathering profit.",
+        "Tasks: Normal and boss zone numbers work independently. Task trains enable their required features. Counts entered manually after opening an action from a task are kept.",
+        "Shopping and planning: Projects reserve stock in order and stay after shopping. Refresh stock manually, pin the cart, or return to the current train stop. Trains wait for queue confirmation after loadout changes. House goals are easier to remove, redraws combine refreshes, and the shortage prompt stays in place with an empty count.",
+        "Production and queues: Summaries use game gathering and processing buffs. Estimates use game durations, Portuguese decimal commas, and material levels for Coinify. Count estimates work with summaries off. Queue durations have their own row and remain visible after infinite or unknown earlier actions.",
+        "Inventory and market: Item lookup and valuation cost less. Accessory and refined gear badges show equip levels. Double-click inventory gear in the market to select its item and enhancement.",
+        "Assets and profit: The baseline uses level 148 and a +18 Celestial Enhancer. Refined chests deduct only keys. Guild tokens can count as assets while their changes are excluded from profit. Added cash change, seven-day inventory averages, and three score and asset card switches. Today's change fills in after login.",
+        "Settings and export: Full or category resets keep records and plans. Startup retries settings reads, opens setup when confirmed incomplete, and checks the saved completion before reloading. An unreadable guild credit preference leaves settings usable. shykai exports include available shrine levels.",
+      ]),
+    }),
+  }),
+  Object.freeze({
     id: "26.4.23",
     version: "26.4.23",
     publishedAt: "2026-10-19",

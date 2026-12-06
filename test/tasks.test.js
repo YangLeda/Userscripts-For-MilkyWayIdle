@@ -2845,3 +2845,63 @@ test("a filtered reroll stays visible until the task page is re-entered", () => 
   runtime.state.currentCharacterId = originalCharacterId;
   runtime.settings.settingsMap.taskIcons.isTrue = false;
 });
+
+test("a manual count edit takes precedence over a pending task merge", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => ({ ok: false }));
+  runtime.settings.settingsMap.taskMergeActions.isTrue = true;
+  runtime.state.characterQuests = [
+    {
+      id: "manual-count-quest",
+      actionHrid: "/actions/crafting/lumber",
+      goalCount: 1528,
+      currentCount: 0,
+    },
+  ];
+  document.querySelector('[class*="TasksPanel_taskList"]')?.remove();
+  const list = document.createElement("div");
+  list.className = "TasksPanel_taskList__manual-count";
+  list.innerHTML = card("制作 - 木板", "0 / 1528");
+  document.body.append(list);
+
+  runtime.features.pauseInitialization();
+  await runtime.features.handleCharacterData({
+    character: { id: "manual-count" },
+  });
+  runtime.features.resumeInitialization();
+  assert.equal(await runtime.features.enable("taskInsights"), true);
+  t.after(() => runtime.features.disable("taskInsights"));
+
+  const existingToast = document.querySelector(".mwi-task-merge-toast");
+  [...list.querySelectorAll("button")]
+    .find((button) => button.textContent === "前往")
+    .click();
+  assert.equal(runtime.state.pendingMergedTask.count, 1528);
+
+  function addActionCount(name) {
+    const panel = document.createElement("div");
+    panel.className = "SkillActionDetail_regularComponent__manual-count";
+    panel.innerHTML = `
+      <div class="SkillActionDetail_name__manual-count">${name}</div>
+      <div class="SkillActionDetail_maxActionCountInput__manual-count">
+        <input value="∞">
+      </div>`;
+    document.body.append(panel);
+    t.after(() => panel.remove());
+    return panel.querySelector("input");
+  }
+
+  function editCount(input) {
+    input.value = "1";
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  }
+  editCount(addActionCount("奶牛"));
+  assert.equal(runtime.state.pendingMergedTask.count, 1528);
+  const taskInput = addActionCount("木板");
+  editCount(taskInput);
+
+  runtime.api.renderTasks();
+
+  assert.equal(taskInput.value, "1");
+  assert.equal(runtime.state.pendingMergedTask, null);
+  assert.equal(document.querySelector(".mwi-task-merge-toast"), existingToast);
+});

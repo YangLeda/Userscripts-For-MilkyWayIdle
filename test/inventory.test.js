@@ -110,6 +110,53 @@ test("inventory total assets expose signed today P/L only with a prior record", 
   runtime.api.assetHistory = originalHistory;
 });
 
+test("inventory summary cards are independently optional and show the profit average", async () => {
+  const originalHistory = runtime.api.assetHistory;
+  const previousShowWorth = runtime.settings.settingsMap.invWorth.isTrue;
+  const cards = [
+    ["combat", "showInventoryCombatScore"],
+    ["skilling", "showInventorySkillingScore"],
+    ["assets", "showInventoryTotalAssets"],
+  ];
+  const previous = cards.map(
+    ([, setting]) => runtime.settings.settingsMap[setting].isTrue,
+  );
+  runtime.api.assetHistory = { getSevenDayAverage: () => 2_000 };
+  runtime.settings.settingsMap.invWorth.isTrue = true;
+  try {
+    for (let mask = 0; mask < 8; mask += 1) {
+      for (const [index, [, setting]] of cards.entries()) {
+        runtime.settings.settingsMap[setting].isTrue = Boolean(
+          mask & (1 << index),
+        );
+      }
+      await runtime.api.calculateNetworth();
+      const summary = document.querySelector("#script_inventory_summary");
+      assert.equal(summary.dataset.empty, String(mask === 0));
+      for (const [index, [kind]] of cards.entries()) {
+        assert.equal(
+          summary.querySelector(`.mwi-summary-card--${kind}`).hidden,
+          !(mask & (1 << index)),
+        );
+      }
+      if (mask & 4) {
+        assert.match(
+          summary.querySelector(".mwi-summary-seven-average").textContent,
+          /2K/,
+        );
+      }
+    }
+  } finally {
+    runtime.api.assetHistory = originalHistory;
+    for (const [index, [, setting]] of cards.entries()) {
+      runtime.settings.settingsMap[setting].isTrue = previous[index];
+    }
+    runtime.settings.settingsMap.invWorth.isTrue = previousShowWorth;
+    document.querySelector("#script_inventory_summary")?.remove();
+    document.querySelector("#mwitools-inventory-summary-style")?.remove();
+  }
+});
+
 test("inventory sorting uses derived values when an item has no order-book price", () => {
   const originalGetAssetValue = runtime.api.getAssetValue;
   const originalGetFairValue = runtime.api.getFairValue;
@@ -587,6 +634,52 @@ test("inventory values stay frozen until an explicit forced refresh", async () =
   runtime.api.assetHistory = originalHistory;
   runtime.state.currentCharacterId = originalCharacterId;
   chatInput.remove();
+});
+
+test("inventory keeps its first complete valuation after late shrine data restores profit", async () => {
+  const previousCharacter = runtime.state.currentCharacterId;
+  const previousHistory = runtime.api.assetHistory;
+  const previousGetShrine = runtime.api.getGuildShrineValue;
+  const previousWorth = runtime.settings.settingsMap.invWorth.isTrue;
+  let shrine = null;
+  runtime.state.currentCharacterId = "inventory-before-guild-init";
+  runtime.settings.settingsMap.invWorth.isTrue = true;
+  runtime.api.getGuildShrineValue = () => shrine;
+  runtime.api.assetHistory = {
+    getComparison: () => ({
+      gapDays: 1,
+      record: { values: { total: 1, shrine: 0 } },
+    }),
+    profitValue: (values) =>
+      Number.isFinite(values?.shrine) ? values.total : null,
+  };
+  try {
+    await runtime.api.calculateNetworth();
+    assert.ok(document.querySelector("#script_inventory_summary"));
+    assert.equal(document.querySelector(".mwi-summary-today-profit"), null);
+    assert.equal(runtime.api.inventoryNeedsCompleteSnapshot(), true);
+
+    shrine = 100_000;
+    await runtime.api.refreshAssetSnapshot();
+    await runtime.api.calculateNetworth();
+    const recovered = document.querySelector(".mwi-summary-today-profit");
+    assert.ok(recovered, "profit should appear without refreshing inventory");
+    assert.equal(runtime.api.inventoryNeedsCompleteSnapshot(), false);
+    const recoveredValue = recovered.textContent;
+
+    shrine = 200_000;
+    await runtime.api.refreshAssetSnapshot();
+    await runtime.api.calculateNetworth();
+    assert.equal(
+      document.querySelector(".mwi-summary-today-profit").textContent,
+      recoveredValue,
+    );
+  } finally {
+    runtime.api.assetHistory = previousHistory;
+    runtime.api.getGuildShrineValue = previousGetShrine;
+    runtime.settings.settingsMap.invWorth.isTrue = previousWorth;
+    runtime.state.currentCharacterId = previousCharacter;
+  }
 });
 
 test("inventory summary returns when the game reuses a processed inventory node", async () => {

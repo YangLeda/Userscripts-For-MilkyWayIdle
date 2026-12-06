@@ -17,6 +17,7 @@ const PANEL_SELECTOR =
 const LOADOUT_SELECTOR = '[class*="SkillActionDetail_loadoutDropdown"]';
 const BUTTONS_SELECTOR = '[class*="SkillActionDetail_buttonsContainer"]';
 const TRAIN_TIMEOUT_MS = 60_000;
+const QUEUE_CONFIRMATION_TIMEOUT_MS = 15_000;
 const ACTION_NAVIGATION_HANDLERS = [
   "handleGoToActionTypeDetail",
   "handleClickActionTypeDetail",
@@ -182,16 +183,21 @@ function renderActiveIndicator() {
     indicator = document.createElement("button");
     indicator.id = ACTIVE_INDICATOR_ID;
     indicator.type = "button";
-    indicator.addEventListener("click", () =>
-      cancelTrain(t("用户取消", "Cancelled by user")),
-    );
+    indicator.addEventListener("click", () => {
+      if (!activeTrain) return;
+      goToCurrentStep();
+      showTrainDetail(activeTrain, activeTrain.index);
+    });
     document.body.appendChild(indicator);
   }
   const copy = runtime.config.isZH
-    ? `🚂 正在进行火车 (${activeTrain.index + 1}/${activeTrain.steps.length}) · 点击退出`
-    : `🚂 Train in progress (${activeTrain.index + 1}/${activeTrain.steps.length}) · Click to cancel`;
+    ? `🚂 正在进行火车 (${activeTrain.index + 1}/${activeTrain.steps.length}) · 返回当前站`
+    : `🚂 Train in progress (${activeTrain.index + 1}/${activeTrain.steps.length}) · Return to current stop`;
   if (indicator.textContent !== copy) indicator.textContent = copy;
-  indicator.title = t("点击退出当前火车", "Click to cancel the current train");
+  indicator.title = t(
+    "返回当前站并查看详情",
+    "Return to the current stop and view details",
+  );
 }
 
 export function showTrainDetail(plan, currentIndex = null) {
@@ -228,6 +234,14 @@ export function showTrainDetail(plan, currentIndex = null) {
   const close = createButton(t("关闭", "Close"), "detail", closeDetail);
   close.classList.add("mwi-train-detail-close");
   box.appendChild(close);
+  if (activeTrain && currentIndex !== null) {
+    box.appendChild(
+      createButton(t("取消火车", "Cancel train"), "cancel", () => {
+        cancelTrain(t("用户取消", "Cancelled by user"));
+        closeDetail();
+      }),
+    );
+  }
   modal.appendChild(box);
   modal.addEventListener("click", (event) => {
     if (event.target === modal) closeDetail();
@@ -544,20 +558,16 @@ function setInput(input, value) {
   return true;
 }
 
-function clearTrainListeners() {
+function clearTrainStepListeners() {
   if (!activeTrain) return;
   clearTrainShopHighlight();
-  if (activeTrain.queueButton && activeTrain.queueListener) {
-    activeTrain.queueButton.removeEventListener(
-      "click",
-      activeTrain.queueListener,
-      true,
-    );
-  }
-  activeTrain.queueButton = null;
-  activeTrain.queueListener = null;
   activeTrain.inventoryUnsubscribe?.();
   activeTrain.inventoryUnsubscribe = null;
+}
+
+function clearTrainListeners() {
+  clearTrainStepListeners();
+  document.removeEventListener("click", watchQueueSubmission, true);
 }
 
 function resetTrainTimeout() {
@@ -586,15 +596,22 @@ function queueSubmissionHost(panel) {
   );
 }
 
-function isNativeQueueSubmission(event, host) {
+function watchQueueSubmission(event) {
   const button = event.target?.closest?.("button");
-  return Boolean(
-    button &&
-    host.contains(button) &&
-    !button.closest(`.${CONTROL_CLASS}`) &&
-    !button.disabled &&
-    button.getAttribute("aria-disabled") !== "true",
-  );
+  if (
+    !button ||
+    button.closest(`.${CONTROL_CLASS}`) ||
+    button.disabled ||
+    button.getAttribute("aria-disabled") === "true"
+  ) {
+    return;
+  }
+  const panel = button.closest(PANEL_SELECTOR);
+  if (!panel || !queueSubmissionHost(panel)?.contains(button)) return;
+  const input = panel.querySelector(INPUT_SELECTOR);
+  if (!visible(input)) return;
+  const actionHrid = runtime.api.resolveProductionAction?.(panel);
+  if (actionHrid) notifyCurrentTrainStepQueued({ panel, input, actionHrid });
 }
 
 function activeStepCount(context) {
@@ -714,7 +731,8 @@ export function setTrainAutoCart(enabled, context = panelContext()) {
 
 function advanceTrain() {
   if (!activeTrain) return;
-  clearTrainListeners();
+  clearQueueConfirmation();
+  clearTrainStepListeners();
   if (activeTrain.index >= activeTrain.steps.length - 1) {
     finishTrain();
     return;
@@ -726,10 +744,79 @@ function advanceTrain() {
   goToCurrentStep();
 }
 
+function queuedActionLimit(action) {
+  return action.hasMaxCount === false
+    ? Infinity
+    : Number(
+        action.targetCount ??
+          action.maxCount ??
+          action.count ??
+          action.actionCount ??
+          0,
+      );
+}
+
+function matchingQueuedActions(actionHrid) {
+  return new Map(
+    (runtime.state.currentActionsHridList ?? [])
+      .filter(
+        (action) =>
+          action?.actionHrid === actionHrid &&
+          action.id != null &&
+          action.isDone !== true,
+      )
+      .map((action) => [String(action.id), queuedActionLimit(action)]),
+  );
+}
+
+function clearQueueConfirmation() {
+  const confirmation = activeTrain?.queueConfirmation;
+  if (!confirmation) return;
+  confirmation.unsubscribe();
+  clearTimeout(confirmation.timeout);
+  activeTrain.queueConfirmation = null;
+}
+
 export function notifyCurrentTrainStepQueued(context = panelContext()) {
-  if (!activeTrain) return false;
+  const train = activeTrain;
+  const step = train?.steps[train.index];
+  if (
+    !step?.actionHrid ||
+    (context?.actionHrid && step.actionHrid !== context.actionHrid)
+  ) {
+    return false;
+  }
   activeStepCount(context);
-  setTimeout(advanceTrain, 0);
+  clearQueueConfirmation();
+  // The native click can open a loadout chooser or fail to create an action.
+  const before = matchingQueuedActions(step.actionHrid);
+  const unsubscribe = runtime.onMessage("actions_updated", (payload) => {
+    if (!Array.isArray(payload.endCharacterActions)) return;
+    const after = matchingQueuedActions(step.actionHrid);
+    const confirmed = payload.endCharacterActions.some((action) => {
+      if (action?.id == null || action.isDone === true) return false;
+      const id = String(action.id);
+      return (
+        after.has(id) && (!before.has(id) || after.get(id) > before.get(id))
+      );
+    });
+    if (!confirmed) return;
+    clearQueueConfirmation();
+    setTimeout(() => {
+      if (activeTrain === train && train.steps[train.index] === step)
+        advanceTrain();
+    }, 0);
+  });
+  const timeout = setTimeout(() => {
+    clearQueueConfirmation();
+    showToast(
+      t(
+        "游戏尚未确认入队，火车仍停在当前站",
+        "The game did not confirm the queue action; the train is still at this stop",
+      ),
+    );
+  }, QUEUE_CONFIRMATION_TIMEOUT_MS);
+  train.queueConfirmation = { unsubscribe, timeout };
   return true;
 }
 
@@ -759,17 +846,6 @@ function wirePanel(context) {
         ),
       );
     }
-  }
-  const submissionHost = queueSubmissionHost(context.panel);
-  if (submissionHost && submissionHost !== activeTrain.queueButton) {
-    clearTrainListeners();
-    activeTrain.queueButton = submissionHost;
-    activeTrain.queueListener = (event) => {
-      if (isNativeQueueSubmission(event, submissionHost)) {
-        notifyCurrentTrainStepQueued(context);
-      }
-    };
-    submissionHost.addEventListener("click", activeTrain.queueListener, true);
   }
   maybeAutoAddCurrentStep(context);
   resetTrainTimeout();
@@ -875,8 +951,6 @@ export function startTrain(plan, options = {}) {
     index: 0,
     cartStepIndexes: new Set(),
     allOutputHrids: new Set(allSteps.map((step) => step.outputHrid)),
-    queueButton: null,
-    queueListener: null,
     inventoryUnsubscribe: null,
     timeout: null,
     readyActionHrid: "",
@@ -886,6 +960,8 @@ export function startTrain(plan, options = {}) {
     navigateAction: options.navigateAction,
     navigateShop: options.navigateShop,
   };
+  // The native loadout selector can replace the action panel before a rescan.
+  document.addEventListener("click", watchQueueSubmission, true);
   renderActiveIndicator();
   goToCurrentStep();
   return true;
@@ -894,6 +970,7 @@ export function startTrain(plan, options = {}) {
 export function cancelTrain(reason = "") {
   if (!activeTrain) return false;
   navigationRequestId += 1;
+  clearQueueConfirmation();
   clearTrainListeners();
   clearTimeout(activeTrain.timeout);
   activeTrain = null;
@@ -907,6 +984,7 @@ export function cancelTrain(reason = "") {
 export function finishTrain() {
   if (!activeTrain) return false;
   navigationRequestId += 1;
+  clearQueueConfirmation();
   clearTrainListeners();
   clearTimeout(activeTrain.timeout);
   activeTrain = null;

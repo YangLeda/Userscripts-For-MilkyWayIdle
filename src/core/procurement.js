@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   inventorySyncEnabled: true,
   autoCollapseEnabled: true,
   autoExpandOnAddEnabled: false,
+  pinDrawerEnabled: false,
   locateEnabled: true,
   autoPrefillEnabled: true,
   purchaseNavEnabled: true,
@@ -43,6 +44,8 @@ const cart = new Map();
 const plans = new Map();
 const inventoryEntries = new Map();
 const purchaseSuppressions = new Map();
+let inventoryCountSnapshot = null;
+let reservationSnapshot = null;
 let planningData = {
   goals: [],
   overrides: {},
@@ -316,6 +319,7 @@ function loadCharacterData(
     : "";
   cart.clear();
   plans.clear();
+  purchaseSuppressions.clear();
   planningData = normalizePlanningData(null);
   let storedVersion = 0;
   if (activeStorageKey) {
@@ -354,8 +358,18 @@ function loadCharacterData(
   rebuildInventorySnapshot(characterItems);
   if (storedVersion < 3) {
     if (storedVersion < 2) migrateLegacyCartAllocations();
-    persistData();
   }
+  let recoveredShopping = false;
+  for (const row of cart.values()) {
+    for (const id of projectIdsFromCartRow(row)) {
+      const plan = plans.get(id);
+      if (plan && plan.cartManaged == null) {
+        plan.cartManaged = true;
+        recoveredShopping = true;
+      }
+    }
+  }
+  if (storedVersion < 3 || recoveredShopping) persistData();
   refreshPlanProgress();
   ready = Boolean(activeCharacterId);
   emit("character:change", { characterId: activeCharacterId });
@@ -455,6 +469,8 @@ function sameInventorySlot(left, right) {
 }
 
 function rebuildInventorySnapshot(items) {
+  inventoryCountSnapshot = null;
+  reservationSnapshot = null;
   inventoryEntries.clear();
   for (const item of items ?? []) {
     if (!item?.itemHrid) continue;
@@ -463,6 +479,7 @@ function rebuildInventorySnapshot(items) {
 }
 
 function inventoryCounts() {
+  if (inventoryCountSnapshot) return inventoryCountSnapshot;
   const counts = new Map();
   for (const item of inventoryEntries.values()) {
     if (
@@ -477,11 +494,60 @@ function inventoryCounts() {
       (counts.get(key) ?? 0) + Math.max(0, Number(item.count) || 0),
     );
   }
-  return counts;
+  inventoryCountSnapshot = counts;
+  return inventoryCountSnapshot;
 }
 
 function getInventoryCount(itemHrid, enhancementLevel = 0) {
   return inventoryCounts().get(itemKey(itemHrid, enhancementLevel)) ?? 0;
+}
+
+function getRemainingPlanDemand(plan, amount) {
+  return Math.max(
+    0,
+    Math.ceil(
+      (Number(amount) || 0) *
+        Math.max(0, 1 - (plan.progress || 0) / plan.targetCount),
+    ),
+  );
+}
+
+function getActivePlansInOrder() {
+  // The saved array retains creation order even for plans made in one tick.
+  return [...plans.values()]
+    .filter((plan) => plan.status !== "completed")
+    .sort((left, right) =>
+      String(left.createdAt ?? "").localeCompare(String(right.createdAt ?? "")),
+    );
+}
+
+function getProjectReservations() {
+  if (reservationSnapshot) return reservationSnapshot;
+  const snapshot = new Map(
+    [...inventoryCounts()].map(([key, owned]) => [
+      key,
+      { owned, projectInventory: 0, byPlan: [] },
+    ]),
+  );
+  for (const plan of getActivePlansInOrder()) {
+    for (const [key, amount] of Object.entries(plan.materials ?? {})) {
+      if (isCoin(parseItemKey(key).itemHrid)) continue;
+      const supply = snapshot.get(key);
+      if (!supply) continue;
+      const demand = getRemainingPlanDemand(plan, amount);
+      const quantity = Math.min(demand, supply.owned - supply.projectInventory);
+      if (quantity <= 0) continue;
+      supply.projectInventory += quantity;
+      supply.byPlan.push({
+        id: plan.id,
+        actionHrid: plan.actionHrid,
+        name: plan.name,
+        quantity,
+      });
+    }
+  }
+  reservationSnapshot = snapshot;
+  return snapshot;
 }
 
 function getLockedDetails(
@@ -490,46 +556,47 @@ function getLockedDetails(
   excludePlanId = null,
   excludeActionHrids = null,
 ) {
-  const key = itemKey(itemHrid, enhancementLevel);
-  const byPlan = [];
-  let total = 0;
-  for (const plan of plans.values()) {
-    if (
-      plan.id === excludePlanId ||
-      plan.status === "completed" ||
-      excludeActionHrids?.has?.(plan.actionHrid)
-    ) {
-      continue;
-    }
-    const quantity = Math.max(
-      0,
-      Math.ceil(
-        (Number(plan.materials?.[key]) || 0) *
-          Math.max(0, 1 - (plan.progress || 0) / plan.targetCount),
-      ),
-    );
-    if (!quantity) continue;
-    total += quantity;
-    byPlan.push({
-      id: plan.id,
-      name: resolveActionName(plan.actionHrid) || plan.name,
+  const supply = getProjectReservations().get(
+    itemKey(itemHrid, enhancementLevel),
+  );
+  const byPlan = (supply?.byPlan ?? [])
+    .filter(
+      (plan) =>
+        plan.id !== excludePlanId && !excludeActionHrids?.has(plan.actionHrid),
+    )
+    .map(({ id, actionHrid, name, quantity }) => ({
+      id,
+      name: resolveActionName(actionHrid) || name,
       quantity,
-    });
-  }
-  return { total, byPlan };
+    }));
+  return {
+    total: byPlan.reduce((sum, plan) => sum + plan.quantity, 0),
+    byPlan,
+  };
 }
 
-function getEffectiveInventory(itemHrid, enhancementLevel = 0) {
-  return getInventoryCount(itemHrid, enhancementLevel);
+function getEffectiveInventory(
+  itemHrid,
+  enhancementLevel = 0,
+  excludePlanId = null,
+) {
+  return Math.max(
+    0,
+    getInventoryCount(itemHrid, enhancementLevel) -
+      getLockedDetails(itemHrid, enhancementLevel, excludePlanId).total,
+  );
 }
-function getProjectReservedInventory() {
-  return 0;
+function getProjectReservedInventory(itemHrid, enhancementLevel = 0) {
+  return (
+    getProjectReservations().get(itemKey(itemHrid, enhancementLevel))
+      ?.projectInventory ?? 0
+  );
 }
 function getInventoryAllocationSnapshot() {
   return new Map(
-    [...inventoryCounts()].map(([key, owned]) => [
+    [...getProjectReservations()].map(([key, supply]) => [
       key,
-      { owned, projectInventory: 0 },
+      { owned: supply.owned, projectInventory: supply.projectInventory },
     ]),
   );
 }
@@ -675,7 +742,7 @@ function materialRequirement(input, actionHrid, actionCount, options = {}) {
     options.excludePlanId,
     options.excludeActionHrids,
   );
-  const effectiveOwned = owned;
+  const effectiveOwned = Math.max(0, owned - locked.total);
   const cartRow = cart.get(itemKey(itemHrid, enhancementLevel));
   const cartQuantity = cartRow?.quantity ?? 0;
   return {
@@ -684,7 +751,7 @@ function materialRequirement(input, actionHrid, actionCount, options = {}) {
     name: resolveItemName(itemHrid),
     ...calculated,
     owned,
-    locked: 0,
+    locked: locked.total,
     lockedByPlans: locked.byPlan,
     effectiveOwned,
     cartQuantity,
@@ -1039,13 +1106,18 @@ function projectIdsFromCartRow(row) {
   return Object.keys(row?.allocations?.projects ?? {});
 }
 
-function deleteProjectsWithoutCartAllocations(candidateIds) {
+function pauseUnlistedProjectShopping(candidateIds) {
   let changed = false;
   for (const id of new Set(candidateIds ?? [])) {
     const stillListed = [...cart.values()].some(
       (row) => Number(row.allocations?.projects?.[id]) > 0,
     );
-    if (!stillListed && plans.delete(id)) changed = true;
+    const plan = plans.get(id);
+    // Removing shopping rows is not the same as completing a production goal.
+    if (!stillListed && plan?.cartManaged) {
+      plan.cartManaged = false;
+      changed = true;
+    }
   }
   if (changed) savePlansAndEmit();
   return changed;
@@ -1180,7 +1252,7 @@ function setCartItemQuantity(itemHrid, quantity, enhancementLevel = 0) {
     row.updatedAt = new Date().toISOString();
   }
   saveCartAndEmit();
-  deleteProjectsWithoutCartAllocations(affectedProjects);
+  pauseUnlistedProjectShopping(affectedProjects);
   return { ok: true };
 }
 
@@ -1200,7 +1272,7 @@ function updateCartItem(itemHrid, enhancementLevel, patch) {
         : Math.max(0, Math.ceil(Number(patch.threshold) || 0));
   }
   saveCartAndEmit();
-  deleteProjectsWithoutCartAllocations(affectedProjects);
+  pauseUnlistedProjectShopping(affectedProjects);
   return true;
 }
 
@@ -1210,7 +1282,7 @@ function removeFromCart(itemHrid, enhancementLevel = 0) {
   const removed = cart.delete(key);
   if (removed) {
     saveCartAndEmit();
-    deleteProjectsWithoutCartAllocations(affectedProjects);
+    pauseUnlistedProjectShopping(affectedProjects);
   }
   return { ok: removed };
 }
@@ -1224,7 +1296,7 @@ function clearCart({ includeStarred = false } = {}) {
     }
   }
   saveCartAndEmit();
-  deleteProjectsWithoutCartAllocations(affectedProjects);
+  pauseUnlistedProjectShopping(affectedProjects);
   return { ok: true };
 }
 
@@ -1236,7 +1308,6 @@ function applyAcquisition(itemHrid, enhancementLevel, quantity, options = {}) {
   const before = row.quantity;
   const orderedBefore = [...cart.values()].filter((item) => item.quantity > 0);
   const fulfilledIndex = orderedBefore.indexOf(row);
-  const affectedProjects = projectIdsFromCartRow(row);
   consumeCartAllocations(row, acquired);
   row.baselineStock = getInventoryCount(row.itemHrid, row.enhancementLevel);
   row.updatedAt = new Date().toISOString();
@@ -1247,7 +1318,6 @@ function applyAcquisition(itemHrid, enhancementLevel, quantity, options = {}) {
     else cart.delete(key);
   }
   saveCartAndEmit();
-  deleteProjectsWithoutCartAllocations(affectedProjects);
   if (fulfilled) {
     const next = [
       ...orderedBefore.slice(fulfilledIndex + 1),
@@ -1278,7 +1348,7 @@ function confirmMarketPurchase(itemHrid, quantity, enhancementLevel = 0) {
   });
   if (applied) {
     purchaseSuppressions.set(key, {
-      quantity: acquired,
+      quantity: getPendingPurchaseCount(key) + acquired,
       expiresAt: Date.now() + PURCHASE_SUPPRESSION_MS,
     });
   }
@@ -1297,62 +1367,64 @@ function consumePurchaseSuppression(key, delta) {
   return remaining;
 }
 
-function reconcileProjectCartAllocations() {
-  const desiredByKey = new Map();
-  const activePlans = [...plans.values()]
-    .filter(
-      (plan) =>
-        plan.status !== "completed" &&
-        (plan.cartManaged ||
-          [...cart.values()].some(
-            (row) => row.allocations?.projects?.[plan.id] > 0,
-          )),
-    )
-    .sort(
-      (left, right) =>
-        String(left.createdAt ?? "").localeCompare(
-          String(right.createdAt ?? ""),
-        ) || String(left.id).localeCompare(String(right.id)),
+function getPendingPurchaseCount(key) {
+  const pending = purchaseSuppressions.get(key);
+  return pending && Date.now() <= pending.expiresAt ? pending.quantity : 0;
+}
+
+function getProjectShortage(plan, key, reserved) {
+  const quantity =
+    reserved?.byPlan.find(({ id }) => id === plan.id)?.quantity ?? 0;
+  return Math.max(
+    0,
+    getRemainingPlanDemand(plan, plan.materials?.[key]) - quantity,
+  );
+}
+
+function getPlanningCartCoverage(itemHrid, enhancementLevel = 0) {
+  const key = itemKey(itemHrid, enhancementLevel);
+  const row = cart.get(key);
+  const allocations = normalizeAllocations(row?.allocations, row?.quantity);
+  if (!allocations.manual) return 0;
+  const reserved = getProjectReservations().get(key);
+  const projectShortage = getActivePlansInOrder()
+    .filter((plan) => plan.cartManaged)
+    .reduce(
+      (total, plan) => total + getProjectShortage(plan, key, reserved),
+      0,
     );
+  return Math.max(
+    0,
+    allocations.manual -
+      Math.max(0, projectShortage - getPendingPurchaseCount(key)),
+  );
+}
+
+function reconcileProjectCartAllocations() {
+  const activePlans = getActivePlansInOrder().filter(
+    (plan) => plan.cartManaged,
+  );
+  const reserved = getProjectReservations();
   const demandsByKey = new Map();
   for (const plan of activePlans) {
-    for (const [key, quantity] of Object.entries(plan.materials ?? {})) {
-      const demand = Math.max(
-        0,
-        Math.ceil(
-          (Number(quantity) || 0) *
-            Math.max(0, 1 - (plan.progress || 0) / plan.targetCount),
-        ),
-      );
+    for (const key of Object.keys(plan.materials ?? {})) {
+      const demand = getProjectShortage(plan, key, reserved.get(key));
       if (!demand || isCoin(parseItemKey(key).itemHrid)) continue;
       if (!demandsByKey.has(key)) demandsByKey.set(key, []);
       demandsByKey.get(key).push({ planId: String(plan.id), demand });
     }
   }
+  const desiredByKey = new Map();
   for (const [key, demands] of demandsByKey) {
-    const parsed = parseItemKey(key);
-    const available = getInventoryCount(
-      parsed.itemHrid,
-      parsed.enhancementLevel,
-    );
     const row = cart.get(key);
     const allocations = normalizeAllocations(row?.allocations, row?.quantity);
-    const planningDemand =
-      runtime.api.planning
-        ?.getResult?.()
-        ?.materials?.find(
-          (material) =>
-            itemKey(material.itemHrid, material.enhancementLevel ?? 0) === key,
-        )?.required ?? 0;
-    const shortage = Math.max(
-      0,
-      planningDemand +
-        demands.reduce((sum, entry) => sum + entry.demand, 0) -
-        available -
-        allocations.manual -
-        allocations.planning,
-    );
-    const desired = shortage ? { [demands[0].planId]: shortage } : {};
+    let coverage = allocations.manual + getPendingPurchaseCount(key);
+    const desired = {};
+    for (const { planId, demand } of demands) {
+      const applied = Math.min(demand, coverage);
+      if (demand > applied) desired[planId] = demand - applied;
+      coverage -= applied;
+    }
     desiredByKey.set(key, desired);
   }
 
@@ -1418,6 +1490,8 @@ function applyInventoryUpdates(items) {
     for (const currentKey of matchingKeys) inventoryEntries.delete(currentKey);
     if (Number(item.count) > 0) inventoryEntries.set(key, { ...item });
   }
+  inventoryCountSnapshot = null;
+  reservationSnapshot = null;
   const after = inventoryCounts();
   const keys = new Set([...before.keys(), ...after.keys()]);
   const changes = [...keys]
@@ -1521,9 +1595,35 @@ function getPlans() {
 }
 
 function savePlansAndEmit() {
+  refreshPlanProgress();
+  reservationSnapshot = null;
   reconcileProjectCartAllocations();
   persistData();
   emit("plan:change", { plans: getPlans() });
+}
+
+function collectPlanMaterials(materials) {
+  const totals = new Map();
+  for (const material of materials) {
+    if (!material.purchasable) continue;
+    const key = itemKey(material.itemHrid, material.enhancementLevel);
+    const demand = Math.max(0, Number(material.suggested) || 0);
+    if (!key || !demand || isCoin(material.itemHrid)) continue;
+    totals.set(key, (totals.get(key) ?? 0) + demand);
+  }
+  return Object.fromEntries(totals);
+}
+
+function findMatchingPlan(actionHrid, targetCount, lockedMaterials) {
+  const keys = Object.keys(lockedMaterials);
+  return [...plans.values()].find(
+    (plan) =>
+      plan.status !== "completed" &&
+      plan.actionHrid === actionHrid &&
+      plan.targetCount === targetCount &&
+      Object.keys(plan.materials ?? {}).length === keys.length &&
+      keys.every((key) => plan.materials[key] === lockedMaterials[key]),
+  );
 }
 
 function createPlan(actionHrid, count, materials = null) {
@@ -1535,21 +1635,8 @@ function createPlan(actionHrid, count, materials = null) {
     (settings.upgradeChainEnabled
       ? calculateUpgradeChain(actionHrid, targetCount).leaves
       : calculateRequirements(actionHrid, targetCount).materials);
-  const lockedMaterials = Object.fromEntries(
-    calculated
-      .filter((material) => material.purchasable)
-      .map((material) => [
-        itemKey(material.itemHrid, material.enhancementLevel),
-        material.suggested,
-      ]),
-  );
-  const matching = [...plans.values()].find(
-    (plan) =>
-      plan.status !== "completed" &&
-      plan.actionHrid === actionHrid &&
-      plan.targetCount === targetCount &&
-      JSON.stringify(plan.materials ?? {}) === JSON.stringify(lockedMaterials),
-  );
+  const lockedMaterials = collectPlanMaterials(calculated);
+  const matching = findMatchingPlan(actionHrid, targetCount, lockedMaterials);
   if (matching) return clone({ ...matching, reused: true });
   const output = runtime.api.getExpectedOutputs?.(detail)?.[0] ?? null;
   const id =
@@ -1576,54 +1663,15 @@ function createPlan(actionHrid, count, materials = null) {
 
 function addProjectRequirementsToCart(planId) {
   const plan = plans.get(planId);
-  if (!plan || plan.status === "completed") {
+  if (!plan || plan.status === "completed")
     return { ok: false, added: 0, skipped: 0 };
-  }
+  const before = new Map([...cart].map(([key, row]) => [key, row.quantity]));
   plan.cartManaged = true;
-  const demandByKey = new Map();
-  for (const candidate of plans.values()) {
-    if (candidate.status === "completed") continue;
-    candidate.cartManaged = true;
-    for (const [key, quantity] of Object.entries(candidate.materials ?? {})) {
-      demandByKey.set(
-        key,
-        (demandByKey.get(key) ?? 0) +
-          Math.max(
-            0,
-            Math.ceil(
-              (Number(quantity) || 0) *
-                Math.max(
-                  0,
-                  1 - (candidate.progress || 0) / candidate.targetCount,
-                ),
-            ),
-          ),
-      );
-    }
-  }
-  const rows = [];
-  for (const [key, demand] of demandByKey) {
-    const parsed = parseItemKey(key);
-    const desired = Math.max(
-      0,
-      demand - getInventoryCount(parsed.itemHrid, parsed.enhancementLevel),
-    );
-    const summary = getCartAllocationSummary(
-      parsed.itemHrid,
-      parsed.enhancementLevel,
-    );
-    const addable = Math.max(0, desired - summary.total);
-    if (!addable || isCoin(parsed.itemHrid)) continue;
-    rows.push({
-      itemHrid: parsed.itemHrid,
-      enhancementLevel: parsed.enhancementLevel,
-      name: resolveItemName(parsed.itemHrid),
-      quantity: addable,
-      source: "project",
-      allocation: { kind: "project", projectId: String(planId) },
-    });
-  }
-  return addToCart(rows);
+  savePlansAndEmit();
+  const added = [...cart].filter(
+    ([key, row]) => row.quantity > (before.get(key) ?? 0),
+  ).length;
+  return { ok: true, added, skipped: 0 };
 }
 
 function releaseExcessProjectAllocations(plan) {
@@ -1649,25 +1697,14 @@ function releaseExcessProjectAllocations(plan) {
 function refreshPlanProgress() {
   for (const plan of plans.values()) {
     if (plan.status === "completed") continue;
-    const inventoryProgress =
-      plan.outputItemHrid &&
-      plan.outputPerAction > 0 &&
-      [...plans.values()].filter(
-        (entry) =>
-          entry.status !== "completed" &&
-          entry.outputItemHrid === plan.outputItemHrid,
-      ).length === 1
-        ? Math.floor(
-            Math.max(
-              0,
-              getInventoryCount(plan.outputItemHrid, 0) - plan.baselineOutput,
-            ) / plan.outputPerAction,
-          )
-        : 0;
+    const previous = plan.progress;
     plan.progress = Math.min(
       plan.targetCount,
-      Math.max(plan.progress ?? 0, plan.onlineProgress ?? 0, inventoryProgress),
+      Math.max(plan.progress ?? 0, plan.onlineProgress ?? 0),
     );
+    if (plan.progress >= plan.targetCount) plan.status = "completed";
+    if (previous !== plan.progress || plan.status === "completed")
+      reservationSnapshot = null;
   }
 }
 
@@ -1694,6 +1731,7 @@ function recordActionCompletion(payload) {
       (plan.onlineProgress ?? 0) + 1,
     );
     plan.progress = Math.max(plan.progress ?? 0, plan.onlineProgress);
+    if (plan.progress >= plan.targetCount) plan.status = "completed";
     plan.updatedAt = new Date().toISOString();
     changed = true;
     break;
@@ -1709,19 +1747,20 @@ function updatePlan(id, patch) {
     const chain = settings.upgradeChainEnabled
       ? calculateUpgradeChain(plan.actionHrid, plan.targetCount).leaves
       : calculateRequirements(plan.actionHrid, plan.targetCount).materials;
-    plan.materials = Object.fromEntries(
-      chain
-        .filter((material) => material.purchasable)
-        .map((material) => [
-          itemKey(material.itemHrid, material.enhancementLevel),
-          material.suggested,
-        ]),
-    );
+    plan.materials = collectPlanMaterials(chain);
     releaseExcessProjectAllocations(plan);
   }
   if (patch.status === "completed" || patch.status === "active") {
     if (patch.status === "completed" && plan.status !== "completed") {
       releaseCartAllocation({ kind: "project", id: String(plan.id) });
+    }
+    if (
+      patch.status === "active" &&
+      plan.status === "completed" &&
+      plan.progress >= plan.targetCount
+    ) {
+      plan.progress = 0;
+      plan.onlineProgress = 0;
     }
     plan.status = patch.status;
   }
@@ -1769,7 +1808,12 @@ function installMessageHandlers() {
   runtime.onMessage("items_updated", (payload) => {
     applyInventoryUpdates(payload.endCharacterItems ?? []);
   });
-  runtime.onMessage("action_completed", recordActionCompletion);
+  runtime.onMessage("action_completed", (payload) => {
+    recordActionCompletion(payload);
+    if (payload.endCharacterItems?.length) {
+      applyInventoryUpdates(payload.endCharacterItems);
+    }
+  });
   runtime.onMessage("info", (payload) => {
     const purchase = parsePurchaseConfirmation(payload);
     if (purchase?.itemHrid && purchase.quantity) {
@@ -1852,6 +1896,7 @@ Object.assign(runtime.api, {
     getCartItem,
     setCartOrder,
     getCartAllocationSummary,
+    getPlanningCartCoverage,
     addToCart,
     addRequirementsToCart,
     releaseCartAllocation,
@@ -1863,6 +1908,10 @@ Object.assign(runtime.api, {
     clearCart,
     getPlans,
     createPlan,
+    hasMatchingPlan: (actionHrid, count, materials) =>
+      Boolean(
+        findMatchingPlan(actionHrid, count, collectPlanMaterials(materials)),
+      ),
     addProjectRequirementsToCart,
     updatePlan,
     removePlan,

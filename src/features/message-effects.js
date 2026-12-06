@@ -1,13 +1,20 @@
+import { battleStorage } from "../core/battle-storage.js";
 import { sharedStorage } from "../core/shared-storage.js";
 import { runtime } from "../core/runtime.js";
 
-function refreshAssets() {
+function refreshAssets(retryPartialInventory = false) {
   const settings = runtime.settings.settingsMap;
   if (settings.invWorth.isTrue || settings.invSort.isTrue) {
     runtime.api.scheduleNetworthRefresh();
   }
   if (settings.assetHistory.isTrue) {
     runtime.api.assetHistory.scheduleRefresh();
+  } else if (
+    retryPartialInventory &&
+    settings.invWorth.isTrue &&
+    runtime.api.inventoryNeedsCompleteSnapshot?.()
+  ) {
+    runtime.api.scheduleAssetSnapshotRefresh();
   }
 }
 
@@ -56,7 +63,7 @@ runtime.onMessage("battle_unit_fetched", (payload) => {
 });
 
 runtime.onMessage("new_battle", (_payload, message) => {
-  if (typeof message === "string") GM_setValue("new_battle", message);
+  if (typeof message === "string") battleStorage.setItem("new_battle", message);
 });
 
 runtime.onMessage("items_updated", () => {
@@ -75,7 +82,7 @@ for (const messageType of [
   "character_abilities_updated",
 ]) {
   runtime.onMessage(messageType, () => {
-    refreshAssets();
+    refreshAssets(true);
   });
 }
 
@@ -110,4 +117,14 @@ runtime.onMessage("profile_shared", (payload) => {
   runtime.api.addExportButton(payload);
   if (runtime.settings.settingsMap.profileBuildScore.isTrue)
     runtime.api.showBuildScoreOnProfile(payload);
+});
+
+Object.assign(runtime.api, {
+  getLatestBattleSnapshot: () =>
+    JSON.parse(battleStorage.getItem("new_battle") || "null"),
+  setLatestBattleSnapshot: (value) =>
+    value == null
+      ? battleStorage.removeItem("new_battle")
+      : battleStorage.setItem("new_battle", JSON.stringify(value)),
+  getBattleStorageStatus: () => battleStorage.status(),
 });

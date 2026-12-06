@@ -17,11 +17,15 @@ const output = await readFile(
   "utf8",
 );
 const GREASY_FORK_SOURCE_LIMIT = 2_097_152;
-test("generated userscript has a single valid metadata block", () => {
+test("generated userscript has a single valid metadata block", async () => {
   assert.equal(output.indexOf("// ==UserScript=="), 0);
   assert.equal(output.match(/\/\/ ==UserScript==/g)?.length, 1);
   assert.equal(output.match(/\/\/ ==\/UserScript==/g)?.length, 1);
-  assert.match(output, /^\/\/ @version\s+26\.4\.22$/m);
+  const pkg = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(output.match(/^\/\/ @version\s+(\S+)$/m)?.[1], pkg.version);
+  assert.match(output, /^\/\/ @run-at\s+document-start$/m);
   assert.match(output, /^\/\/ @author\s+bot7420, shykai, Stella$/m);
   assert.match(
     output,

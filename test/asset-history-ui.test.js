@@ -111,6 +111,7 @@ test("P/L summary separates liquid and non-current changes on the next row", () 
       houses: 400,
       abilities: 500,
       nonTradableTokens: 600,
+      guildTokenValue: 20,
       shrine: 700,
     },
     scopeKey,
@@ -128,6 +129,7 @@ test("P/L summary separates liquid and non-current changes on the next row", () 
       houses: 450,
       abilities: 550,
       nonTradableTokens: 650,
+      guildTokenValue: 90,
       shrine: 700,
     },
   });
@@ -137,7 +139,7 @@ test("P/L summary separates liquid and non-current changes on the next row", () 
   );
   assert.equal(
     document.querySelector("#mwi-asset-fixed-change").textContent,
-    "+150",
+    "+80",
   );
   assert.deepEqual(
     [...document.querySelectorAll(".mwi-asset-summary .mwi-asset-card")].map(
@@ -549,6 +551,15 @@ test("rise, fall, and flat sharing pools use distinct recent meme styles", () =>
     }
   }
   runtime.config.isZH = true;
+});
+
+test("cash sharing keeps the amount when a zero baseline has no percentage", () => {
+  runtime.config.isZH = true;
+  const stats = { change: 250, percent: null, mode: "cash" };
+  assert.equal(buildAssetShareMessage(stats), "");
+  const message = buildAssetShareMessage({ ...stats, zeroBaseline: true });
+  assert.match(message, /现金变化 \+250/);
+  assert.doesNotMatch(message, /总资产|Infinity|NaN/);
 });
 
 test("component asset sharing has bilingual rise, fall, and flat phrase pools", () => {

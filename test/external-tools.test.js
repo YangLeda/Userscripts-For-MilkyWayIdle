@@ -9,6 +9,8 @@ globalThis.GM_getValue = (key, fallback) =>
 globalThis.GM_setValue = (key, value) => {
   storage.set(key, value);
 };
+globalThis.GM_deleteValue = (key) => storage.delete(key);
+globalThis.GM_listValues = () => [...storage.keys()];
 
 const { runtime } = await import("../src/core/runtime.js");
 await import("../src/core/message-state.js");
@@ -60,6 +62,9 @@ function setGroupFixtures(battle) {
     consumableCombatTriggersMap: {},
     characterHouseRoomMap: {},
     characterAchievements: {},
+    characterGuildBuffLevelMap: {
+      "/guild_buffs/force_combat": { currentLevel: 7 },
+    },
     partyInfo: {
       partySlotMap: {
         1: { characterID: "self" },
@@ -76,6 +81,10 @@ function setGroupFixtures(battle) {
       "/actions/combat/fly": { combatZoneInfo: { isDungeon: false } },
     },
     abilityDetailMap: {},
+    guildBuffDetailMap: {
+      "/guild_buffs/force_combat": { isCombat: true },
+      "/guild_buffs/force_skilling": { isCombat: false },
+    },
   };
   const profile = {
     characterID: "ally",
@@ -94,14 +103,17 @@ function setGroupFixtures(battle) {
       consumableCombatTriggersMap: {},
       characterHouseRoomMap: {},
       characterAchievements: {},
+      guildBuffLevelMap: {
+        "/guild_buffs/force_combat": 3,
+        "/guild_buffs/force_skilling": 12,
+      },
     },
   };
 
   storage.set("init_character_data", JSON.stringify(character));
   storage.set("init_client_data", JSON.stringify(client));
   storage.set("profile_export_list", JSON.stringify([profile]));
-  if (battle) storage.set("new_battle", JSON.stringify(battle));
-  else storage.delete("new_battle");
+  runtime.api.setLatestBattleSnapshot(battle);
 }
 
 function exportedAlly() {
@@ -109,7 +121,7 @@ function exportedAlly() {
   return JSON.parse(players[2]);
 }
 
-test("new battle persistence replaces the previous raw snapshot", () => {
+test("new battle persistence replaces the previous snapshot in the battle store", () => {
   storage.clear();
   const first = JSON.stringify({
     type: "new_battle",
@@ -123,8 +135,20 @@ test("new battle persistence replaces the previous raw snapshot", () => {
   runtime.api.handleMessage(first);
   runtime.api.handleMessage(second);
 
-  assert.equal(storage.size, 1);
-  assert.equal(storage.get("new_battle"), second);
+  assert.equal(storage.has("new_battle"), false);
+  assert.deepEqual(runtime.api.getLatestBattleSnapshot(), JSON.parse(second));
+});
+
+test("simulator shrine levels use each exported character's own combat buffs", () => {
+  storage.clear();
+  setGroupFixtures(null);
+  const [players] = runtime.api.constructGroupExportObj();
+  assert.deepEqual(JSON.parse(players[1]).guildBuffs, {
+    "/guild_buffs/force_combat": 7,
+  });
+  assert.deepEqual(JSON.parse(players[2]).guildBuffs, {
+    "/guild_buffs/force_combat": 3,
+  });
 });
 
 test("group export uses teammate food and coffee from the latest battle", () => {

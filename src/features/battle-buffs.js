@@ -129,8 +129,8 @@ function ensureBuffStyles(scope) {
 	.mwi-buffbar[data-scrolling="true"] .mwi-buff-sequence{width:max-content;justify-content:flex-start}
 	.mwi-chip{font:11px/1.2 "Trebuchet MS", Verdana, Arial, sans-serif;padding:2px 6px;border-radius:10px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;position:relative}
 .mwi-icon-wrap{position:relative;width:18px;height:18px;display:inline-block;flex:0 0 18px}
-.mwi-icon{width:15px;height:15px;display:block}
-.mwi-countdown{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;color:#fff;font:700 8px/1 Arial,sans-serif;letter-spacing:-.35px;text-shadow:0 1px 2px #000,0 0 2px #000;background:rgba(0,0,0,.28);border-radius:3px;font-variant-numeric:tabular-nums}
+	.mwi-icon{width:18px;height:18px;display:block}
+	.mwi-countdown{position:absolute;right:-2px;bottom:-1px;min-width:9px;padding:1px;box-sizing:border-box;pointer-events:none;color:#fff;font:700 8px/1 Arial,sans-serif;text-align:center;letter-spacing:-.35px;text-shadow:0 1px 2px #000;background:rgba(0,0,0,.78);border-radius:2px;font-variant-numeric:tabular-nums}
 	.mwi-buff{background:#e7f4e4;color:#1e4d1a;border:1px solid #7fbf7a}
 	.mwi-debuff{background:#fbe3e3;color:#6b1a1a;border:1px solid #d17b7b}
 	@keyframes mwi-buff-marquee{to{transform:translate3d(calc(-1 * var(--mwi-marquee-distance,0px)),0,0)}}
@@ -150,6 +150,18 @@ function createBuffTracker(scope, requestTick = () => {}) {
   const BATTLE_STATE = { players: new Map(), monsters: new Map() };
   const PENDING_BUFFS = [];
   const PENDING_DEBUFFS = [];
+  const displayModes = new Map();
+  let characterId = runtime.state.currentCharacterId;
+
+  function displayIdentity(state) {
+    if (characterId !== runtime.state.currentCharacterId) {
+      displayModes.clear();
+      characterId = runtime.state.currentCharacterId;
+    }
+    return state.side === "players" && state.playerName
+      ? `${characterId ?? ""}:${state.playerName}`
+      : "";
+  }
 
   function getUnitElements(areaClass) {
     const area = document.querySelector(`[class*="${areaClass}"]`);
@@ -175,8 +187,12 @@ function createBuffTracker(scope, requestTick = () => {}) {
       state.unitIndex = unitIndex;
       if (side === "players") {
         const knownName = BATTLE_STATE.players.get(String(unitIndex))?.name;
-        state.playerName =
-          knownName || state.playerName || readUnitName(unitEl);
+        state.playerName = knownName || readUnitName(unitEl);
+        const identity = displayIdentity(state);
+        if (state.displayIdentity !== identity) {
+          state.displayIdentity = identity;
+          state.displayMode = displayModes.get(identity) ?? "buffs";
+        }
       }
     }
     let shell = unitEl.querySelector(".mwi-buff-shell");
@@ -197,6 +213,8 @@ function createBuffTracker(scope, requestTick = () => {}) {
             : state.displayMode === "dps"
               ? "hps"
               : "buffs";
+        const identity = displayIdentity(state);
+        if (identity) displayModes.set(identity, state.displayMode);
         renderUnit(unitEl);
         requestTick();
       });
@@ -270,7 +288,11 @@ function createBuffTracker(scope, requestTick = () => {}) {
       if (typeof entry.currentManapoints === "number")
         state.cMP = entry.currentManapoints;
       const name = String(
-        entry.name ?? entry.playerName ?? entry.characterName ?? "",
+        entry.character?.name ??
+          entry.name ??
+          entry.playerName ??
+          entry.characterName ??
+          "",
       ).trim();
       if (name) state.name = name;
       stateMap.set(String(i), state);
@@ -306,9 +328,22 @@ function createBuffTracker(scope, requestTick = () => {}) {
     seedStateFromCombatant(signal.players, BATTLE_STATE.players);
     seedStateFromCombatant(signal.monsters, BATTLE_STATE.monsters);
     const units = ensureBattleBuffBars();
+    if (
+      signal.players?.length === BATTLE_STATE.players.size &&
+      [...BATTLE_STATE.players.values()].every((player) => player.name)
+    ) {
+      const activeIdentities = new Set(
+        [...BATTLE_STATE.players.values()].map(
+          (player) => `${characterId ?? ""}:${player.name}`,
+        ),
+      );
+      for (const identity of displayModes.keys()) {
+        if (!activeIdentities.has(identity)) displayModes.delete(identity);
+      }
+    }
     for (const unitEl of [...units.players, ...units.monsters]) {
       const state = getState(unitEl);
-      state.displayMode = "buffs";
+      state.displayMode = displayModes.get(displayIdentity(state)) ?? "buffs";
       state.renderSignature = "";
       renderUnit(unitEl);
     }
@@ -703,14 +738,19 @@ function createBuffTracker(scope, requestTick = () => {}) {
     const state = getState(unitEl);
     const bar = ensureBuffBar(unitEl, state.side, state.unitIndex);
     const now = Date.now();
-    const entries = Array.from(state.effects.values())
+    const activeEffects = Array.from(state.effects.values())
       .filter((effect) => effect.expiresAt > now)
       .sort((a, b) => a.expiresAt - b.expiresAt);
     state.effects = new Map(
-      entries.map((effect) => [
+      activeEffects.map((effect) => [
         effectKey(effect.kind, effect.abilityHrid),
         effect,
       ]),
+    );
+    const entries = activeEffects.filter(
+      (effect) =>
+        runtime.settings.get("battleBuffShowAuras") !== false ||
+        !String(effect.abilityHrid).endsWith("_aura"),
     );
     if (
       state.displayMode !== "buffs" &&
@@ -914,6 +954,7 @@ function createBuffTracker(scope, requestTick = () => {}) {
   }
 
   function removeAllBuffBars() {
+    displayModes.clear();
     const units = getBattleUnits();
     for (const unitEl of [...units.players, ...units.monsters]) {
       const shell = unitEl?.querySelector(".mwi-buff-shell");
@@ -943,6 +984,14 @@ runtime.features.register({
   initialize({ scope }) {
     let ensureCountdown = () => {};
     const tracker = createBuffTracker(scope, () => ensureCountdown());
+    if (runtime.settings.onChange) {
+      scope.add(
+        runtime.settings.onChange("battleBuffShowAuras", () => {
+          tracker.tickCountdowns();
+          ensureCountdown();
+        }),
+      );
+    }
     ensureBuffStyles(scope);
     tracker.mountBuffBars();
     let countdownTimer = null;

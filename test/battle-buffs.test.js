@@ -18,8 +18,21 @@ const { runtime } = await import("../src/core/runtime.js");
 const EXPANSION_STORAGE_KEY = "MWITools_battle_buff_expansion_v1";
 runtime.config.isZH = true;
 let battleBuffsEnabled = false;
+let showAuras = true;
+let onAuraVisibilityChange;
+runtime.settings.onChange = (id, listener) => {
+  if (id !== "battleBuffShowAuras") return () => {};
+  onAuraVisibilityChange = listener;
+  return () => {
+    onAuraVisibilityChange = undefined;
+  };
+};
 runtime.settings.get = (id) =>
-  id === "battleBuffs" ? battleBuffsEnabled : false;
+  id === "battleBuffs"
+    ? battleBuffsEnabled
+    : id === "battleBuffShowAuras"
+      ? showAuras
+      : false;
 const OFFICIAL_PERSISTENT_DEBUFFS = Object.freeze([
   ["/abilities/crippling_slash", "allEnemies", ["crippling_slash"]],
   ["/abilities/fracturing_impact", "allEnemies", ["fracturing_impact"]],
@@ -448,9 +461,62 @@ test("a team buff applies to every friendly unit", async () => {
   for (const unit of monsterUnits()) {
     assert.equal(unit.querySelectorAll(".mwi-chip").length, 0);
   }
+  showAuras = false;
+  onAuraVisibilityChange();
+  runtime.dispatchMessage({
+    type: "battle_updated",
+    pMap: { 0: { abilityHrid: "/abilities/berserk" } },
+    mMap: {},
+  });
+  assert.equal(playerUnits()[0].querySelectorAll(".mwi-chip").length, 1);
+  assert.match(
+    playerUnits()[0].querySelector(".mwi-chip use").getAttribute("href"),
+    /#berserk$/,
+  );
+  assert.equal(playerUnits()[1].querySelectorAll(".mwi-chip").length, 0);
+  showAuras = true;
+  onAuraVisibilityChange();
+  assert.equal(playerUnits()[0].querySelectorAll(".mwi-chip").length, 2);
+  assert.equal(playerUnits()[1].querySelectorAll(".mwi-chip").length, 1);
 
   await runtime.features.disable("battleBuffs");
   battleBuffsEnabled = false;
+});
+
+test("player metrics stay selected across waves and combat unit remounts", async () => {
+  battleBuffsEnabled = true;
+  battleMarkup(2, 1);
+  runtime.api.dps = {
+    enabled: true,
+    getPlayerDps: (name) => (name === "Caster" ? 100 : 42),
+    getPlayerHps: (name) => (name === "Caster" ? 7 : 55),
+  };
+  await runtime.features.enable("battleBuffs");
+  try {
+    const wave = (names) =>
+      runtime.dispatchMessage({
+        type: "new_battle",
+        players: names.map((name) => ({ character: { name } })),
+        monsters: [{ name: "Training Rat" }],
+      });
+    const bars = () =>
+      [...playerUnits()].map((unit) => unit.querySelector(".mwi-buffbar"));
+    wave(["Caster", "Support"]);
+    const [caster, support] = bars();
+    caster.click();
+    support.click();
+    support.click();
+    wave(["Caster", "Support"]);
+    assert.equal(bars()[0].textContent, "DPS 100.0");
+    assert.equal(bars()[1].textContent, "HPS 55.0");
+    battleMarkup(2, 1);
+    wave(["Support", "Caster"]);
+    assert.equal(bars()[0].textContent, "HPS 55.0");
+    assert.equal(bars()[1].textContent, "DPS 100.0");
+  } finally {
+    await runtime.features.disable("battleBuffs");
+    battleBuffsEnabled = false;
+  }
 });
 
 test("a cast debuff lands on the damaged monster the following frame", async () => {
