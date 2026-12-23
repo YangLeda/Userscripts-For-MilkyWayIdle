@@ -429,8 +429,24 @@ test("the shared Ctrl tooltip announcement is red, bold, and underlined", () => 
   scope.cleanup();
 });
 
-test("26.4.24 announces the feedback fixes in both languages", () => {
+test("26.4.25 announces queue and shopping fixes in both languages", () => {
   const release = ANNOUNCEMENTS[0];
+  assert.equal(release.version, "26.4.25");
+  assert.equal(release.publishedAt, "2026-12-24");
+  assert.equal(release.body.zh.length, release.body.en.length);
+  assert.match(release.body.zh[0], /行动队列.*窄屏.*结束时间/);
+  assert.match(
+    release.body.en[0],
+    /Action queue.*narrow screens.*Finish times/,
+  );
+  assert.match(release.body.zh[1], /任务火车.*预留.*缺口/);
+  assert.match(release.body.en[1], /task trains.*reserved.*shortfall/);
+  assert.match(release.body.zh[2], /购物车.*实际次数.*快捷键/);
+  assert.match(release.body.en[2], /Cart.*every action.*shortcut/);
+});
+
+test("26.4.24 announces the feedback fixes in both languages", () => {
+  const release = ANNOUNCEMENTS.find(({ version }) => version === "26.4.24");
   assert.equal(release.version, "26.4.24");
   assert.equal(release.publishedAt, "2026-12-06");
   assert.equal(release.body.zh.length, release.body.en.length);
@@ -451,8 +467,8 @@ test("26.4.23 announces memory fixes as an important update", () => {
   assert.match(release.body.en.join("\n"), /Background combat.*backlog/);
 });
 
-test("announcement history preserves each release separately through 26.4.24", () => {
-  const [, ...history] = ANNOUNCEMENTS;
+test("announcement history preserves each release separately through 26.4.25", () => {
+  const [, , ...history] = ANNOUNCEMENTS;
   assert.equal(history[1].publishedAt, "2026-10-13");
   assert.equal(history[1].body.zh.length, 3);
   assert.equal(history[1].body.en.length, 3);
@@ -483,6 +499,7 @@ test("announcement history preserves each release separately through 26.4.24", (
   assert.deepEqual(
     ANNOUNCEMENTS.map(({ version }) => version),
     [
+      "26.4.25",
       "26.4.24",
       "26.4.23",
       "26.4.22",
