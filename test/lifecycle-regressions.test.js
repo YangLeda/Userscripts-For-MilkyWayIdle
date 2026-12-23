@@ -168,7 +168,15 @@ test("disabling queue timing disconnects observers that could recreate output", 
     <div id="host">
       <div class="QueuedActions_queuedActionsEditMenu__3OoQH">
         <div class="QueuedActions_actions__2Lur6">
-          <div class="QueuedActions_action__r3HlD"><div></div></div>
+          <div class="QueuedActions_action__r3HlD">
+            <div class="QueuedActions_dragHandle__3np-M"><svg aria-label="drag"></svg></div>
+            <button><svg aria-label="top"></svg></button>
+            <div class="QueuedActions_actionText__3REPk">
+              <div class="QueuedActions_text__3iRiY"><span>#2</span><svg></svg><span>Long production name</span></div>
+              <div></div><div>3</div>
+            </div>
+            <button><svg aria-label="remove"></svg></button>
+          </div>
         </div>
       </div>
     </div>`;
@@ -177,10 +185,22 @@ test("disabling queue timing disconnects observers that could recreate output", 
   );
   const list = menu.querySelector(".QueuedActions_actions__2Lur6");
   runtime.api.handleActionQueueMenue(menu);
-  assert.ok(document.querySelector(".script_actionTime"));
+  const row = list.firstElementChild;
+  const time = row.querySelector(":scope > .script_actionTime");
+  const remove = row.querySelector("button:last-of-type");
+  assert.equal(window.getComputedStyle(row).flexWrap, "nowrap");
+  assert.equal(window.getComputedStyle(time).textOverflow, "ellipsis");
+  assert.equal(time.title, time.textContent);
+  assert.ok(
+    Number(window.getComputedStyle(remove).order) >
+      Number(window.getComputedStyle(time).order),
+  );
   assert.ok(document.querySelector("#script_queueTotalTime"));
+  assert.match(window.getComputedStyle(menu).maxWidth, /100%/);
+  assert.match(window.getComputedStyle(menu).minWidth, /100%/);
 
   await runtime.settings.set("actionQueue", false, { persist: false });
+  assert.equal(menu.classList.contains("mwi-adaptive-queue"), false);
   assert.equal(document.querySelector(".script_actionTime"), null);
   assert.equal(document.querySelector("#script_queueTotalTime"), null);
   list.append(document.createElement("span"));
@@ -557,6 +577,85 @@ test("replacing one hundred queue menus retains only the active observer", () =>
     runtime.api.disconnectActionQueueObserver(root);
     assert.equal(runtime.api.getActiveActionQueueObserverCount(), 0);
   }
+});
+
+test("open queue adds the live remainder once and updates after a completed cycle", async (t) => {
+  await import("../src/features/action-dashboard.js");
+  let now = new Date(2026, 7, 13, 12).getTime();
+  t.mock.method(Date, "now", () => now);
+  runtime.config.isZH = true;
+  runtime.settings.settingsMap.actionQueue.isTrue = true;
+  runtime.state.initData_characterSkills = [];
+  runtime.state.initData_actionTypeDrinkSlotsMap = {
+    "/action_types/crafting": [],
+  };
+  runtime.state.actionTypeBuffSources = {};
+  runtime.api.getTotalEffiPercentage = () => 0;
+  runtime.api.getToolsSpeedBuffByActionHrid = () => 0;
+  runtime.state.initData_actionDetailMap = {
+    "/actions/crafting/current": {
+      name: "Current",
+      type: "/action_types/crafting",
+      baseTimeCost: 10_000_000_000,
+    },
+    "/actions/crafting/queued": {
+      type: "/action_types/crafting",
+      baseTimeCost: 6_000_000_000,
+    },
+  };
+  runtime.state.currentActionsHridList = [2, 2, 3].map((maxCount, ordinal) => ({
+    id: ordinal + 1,
+    ordinal,
+    actionHrid: ordinal
+      ? "/actions/crafting/queued"
+      : "/actions/crafting/current",
+    maxCount,
+    currentCount: 0,
+  }));
+  document.body.innerHTML = `
+    <div class="Header_currentAction__test">
+      <div class="Header_actionName__test">Current</div>
+      <div class="ProgressBar_progressBar__test" style="--duration:10">
+        <div class="ProgressBar_active__test" style="transform:matrix(0.7,0,0,1,0,0)"></div>
+      </div>
+    </div>
+    <div class="QueuedActions_queuedActionsEditMenu__3OoQH">
+      <div class="QueuedActions_actions__2Lur6">
+        <div class="QueuedActions_action__r3HlD" data-action-id="2"></div>
+        <div class="QueuedActions_action__r3HlD" data-action-id="3"></div>
+      </div>
+    </div>`;
+  const menu = document.body.lastElementChild;
+  t.after(() => runtime.api.disconnectActionQueueObserver());
+  runtime.api.handleActionQueueMenue(menu);
+  const estimates = () =>
+    Array.from(
+      menu.querySelectorAll(".script_actionTime"),
+      (row) => row.textContent,
+    );
+  const total = document.querySelector("#script_queueTotalTime");
+  assert.deepEqual(estimates(), ["12秒（12:00:25）", "18秒（12:00:43）"]);
+  assert.equal(total.textContent, "总时间：43秒（12:00:43）");
+
+  now += 3000;
+  document.querySelector(".ProgressBar_active__test").style.transform =
+    "matrix(0,0,0,1,0,0)";
+  runtime.api.handleMessage(
+    JSON.stringify({
+      type: "action_completed",
+      endCharacterAction: { id: 1, currentCount: 1 },
+    }),
+  );
+  await settle();
+  assert.deepEqual(estimates(), ["12秒（12:00:25）", "18秒（12:00:43）"]);
+  assert.equal(total.textContent, "总时间：40秒（12:00:43）");
+
+  document.querySelector(".Header_actionName__test").textContent = "Other";
+  document
+    .querySelector(".ProgressBar_progressBar__test")
+    .style.setProperty("--duration", "2");
+  runtime.api.handleActionQueueMenueCalculateTime(menu);
+  assert.equal(total.textContent, "总时间：40秒（12:00:43）");
 });
 
 test("tooltip observer ignores text nodes added to the page", async () => {

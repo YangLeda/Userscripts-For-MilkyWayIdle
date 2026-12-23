@@ -1,6 +1,7 @@
 import { sharedStorage } from "./shared-storage.js";
 import { runtime } from "./runtime.js";
 import { actionName, itemName } from "./localization.js";
+import { completedActionCount } from "./message-state.js";
 
 const DATA_VERSION = 3;
 const SETTINGS_KEY = "MWITools_procurement_settings_v1";
@@ -369,8 +370,11 @@ function loadCharacterData(
       }
     }
   }
-  if (storedVersion < 3 || recoveredShopping) persistData();
   refreshPlanProgress();
+  // We can clear fulfilled purchases, but may have missed production while offline.
+  const trimmed =
+    storedVersion >= 3 && cart.size && reconcileProjectCartAllocations(true);
+  if (storedVersion < 3 || recoveredShopping || trimmed) persistData();
   ready = Boolean(activeCharacterId);
   emit("character:change", { characterId: activeCharacterId });
   emit("cart:change", { reason: "load", added: 0, items: getCartItems() });
@@ -506,8 +510,8 @@ function getRemainingPlanDemand(plan, amount) {
   return Math.max(
     0,
     Math.ceil(
-      (Number(amount) || 0) *
-        Math.max(0, 1 - (plan.progress || 0) / plan.targetCount),
+      ((Number(amount) || 0) * (plan.targetCount - (plan.progress || 0))) /
+        plan.targetCount,
     ),
   );
 }
@@ -764,6 +768,15 @@ function materialRequirement(input, actionHrid, actionCount, options = {}) {
   };
 }
 
+function projectionOptions(actionHrid, count, options) {
+  // All stages share the root project's stock, never a predecessor's own plan.
+  if (options.excludeActionHrids || "excludePlanId" in options) return options;
+  return {
+    ...options,
+    excludePlanId: findMatchingPlan(actionHrid, count)?.id,
+  };
+}
+
 function calculateRequirements(actionHrid, count, options = {}) {
   const detail = runtime.state.initData_actionDetailMap?.[actionHrid];
   const actionCount = Math.max(0, Math.ceil(Number(count) || 0));
@@ -771,9 +784,11 @@ function calculateRequirements(actionHrid, count, options = {}) {
     return { status: "waiting", actionHrid, count: actionCount, materials: [] };
   }
   const inputs = runtime.api.getDirectInputs?.(detail) ?? [];
-  const calculationOptions = {
-    ...options,
-  };
+  const calculationOptions = projectionOptions(
+    actionHrid,
+    actionCount,
+    options,
+  );
   const excludedUpgradeHrid = isRefinedBackUpgrade(detail)
     ? normalizeItemHrid(detail.upgradeItemHrid)
     : "";
@@ -853,10 +868,17 @@ function mergeMaterial(target, material) {
   }
   const suggested = existing.suggested + material.suggested;
   const owned = existing.owned;
-  const locked = existing.locked;
+  // A reservation used by any included stop belongs to this combined demand.
+  const lockedByPlans = existing.lockedByPlans.filter(({ id }) =>
+    material.lockedByPlans.some((plan) => plan.id === id),
+  );
+  const locked = lockedByPlans.reduce((sum, plan) => sum + plan.quantity, 0);
   const effectiveOwned = Math.max(0, owned - locked);
   target.set(key, {
     ...existing,
+    lockedByPlans,
+    locked,
+    effectiveOwned,
     raw: existing.raw + material.raw,
     expected: existing.expected + material.expected,
     buffer: existing.buffer + material.buffer,
@@ -876,9 +898,7 @@ function calculateUpgradeChain(actionHrid, count, options = {}) {
   let cycle = false;
   let truncated = false;
   const unavailableOutputs = new Set();
-  const calculationOptions = {
-    ...options,
-  };
+  const calculationOptions = projectionOptions(actionHrid, count, options);
 
   const visit = (currentHrid, currentCount, depth) => {
     if (depth >= MAX_CHAIN_DEPTH) {
@@ -1400,7 +1420,7 @@ function getPlanningCartCoverage(itemHrid, enhancementLevel = 0) {
   );
 }
 
-function reconcileProjectCartAllocations() {
+function reconcileProjectCartAllocations(trimOnly = false) {
   const activePlans = getActivePlansInOrder().filter(
     (plan) => plan.cartManaged,
   );
@@ -1442,7 +1462,7 @@ function reconcileProjectCartAllocations() {
     ]);
     for (const id of projectIds) {
       const delta = (desired[id] ?? 0) - (current[id] ?? 0);
-      if (!delta) continue;
+      if (!delta || (trimOnly && delta > 0)) continue;
       changeAllocation(row, { kind: "project", id }, delta);
       changed = true;
       rowChanged = true;
@@ -1453,6 +1473,7 @@ function reconcileProjectCartAllocations() {
     if (row.quantity <= 0 && !row.starred) cart.delete(key);
   }
 
+  if (trimOnly) return changed;
   const additions = [];
   for (const [key, desired] of desiredByKey) {
     if (cart.has(key)) continue;
@@ -1615,15 +1636,28 @@ function collectPlanMaterials(materials) {
 }
 
 function findMatchingPlan(actionHrid, targetCount, lockedMaterials) {
-  const keys = Object.keys(lockedMaterials);
-  return [...plans.values()].find(
-    (plan) =>
-      plan.status !== "completed" &&
-      plan.actionHrid === actionHrid &&
-      plan.targetCount === targetCount &&
-      Object.keys(plan.materials ?? {}).length === keys.length &&
-      keys.every((key) => plan.materials[key] === lockedMaterials[key]),
-  );
+  const keys = lockedMaterials && Object.keys(lockedMaterials);
+  let resumed;
+  for (const plan of plans.values()) {
+    if (plan.status === "completed" || plan.actionHrid !== actionHrid) continue;
+    const exact = plan.targetCount === targetCount;
+    if (!exact && plan.targetCount - plan.progress !== targetCount) continue;
+    if (
+      keys &&
+      (Object.keys(plan.materials ?? {}).length !== keys.length ||
+        keys.some((key) => {
+          const amount = plan.materials[key];
+          return (
+            (exact ? amount : getRemainingPlanDemand(plan, amount)) !==
+            lockedMaterials[key]
+          );
+        }))
+    )
+      continue;
+    if (exact) return plan;
+    resumed ??= plan;
+  }
+  return resumed;
 }
 
 function createPlan(actionHrid, count, materials = null) {
@@ -1674,26 +1708,6 @@ function addProjectRequirementsToCart(planId) {
   return { ok: true, added, skipped: 0 };
 }
 
-function releaseExcessProjectAllocations(plan) {
-  let changed = false;
-  for (const row of cart.values()) {
-    const owner = { kind: "project", id: String(plan.id) };
-    const allocated = getAllocationQuantity(row, owner);
-    const allowed = Math.max(
-      0,
-      Math.ceil(
-        Number(plan.materials?.[itemKey(row.itemHrid, row.enhancementLevel)]) ||
-          0,
-      ),
-    );
-    const excess = Math.max(0, allocated - allowed);
-    if (!excess) continue;
-    changeAllocation(row, owner, -excess);
-    changed = true;
-  }
-  if (changed) saveCartAndEmit({ reason: "allocation" });
-}
-
 function refreshPlanProgress() {
   for (const plan of plans.values()) {
     if (plan.status === "completed") continue;
@@ -1715,9 +1729,10 @@ function recordActionCompletion(payload) {
     action?.actionHrid ??
     action?.hrid ??
     runtime.state.currentActionsHridList?.find(
-      (candidate) => candidate.id === action?.id,
+      (candidate) => String(candidate.id) === String(action?.id),
     )?.actionHrid;
-  if (!actionHrid) return;
+  let remaining = completedActionCount(payload);
+  if (!actionHrid || !remaining) return;
   let changed = false;
   for (const plan of plans.values()) {
     if (
@@ -1726,15 +1741,12 @@ function recordActionCompletion(payload) {
       plan.progress >= plan.targetCount
     )
       continue;
-    plan.onlineProgress = Math.min(
-      plan.targetCount,
-      (plan.onlineProgress ?? 0) + 1,
-    );
-    plan.progress = Math.max(plan.progress ?? 0, plan.onlineProgress);
-    if (plan.progress >= plan.targetCount) plan.status = "completed";
+    const applied = Math.min(remaining, plan.targetCount - plan.progress);
+    plan.onlineProgress = plan.progress + applied;
+    remaining -= applied;
     plan.updatedAt = new Date().toISOString();
     changed = true;
-    break;
+    if (!remaining) break;
   }
   if (changed) savePlansAndEmit();
 }
@@ -1748,12 +1760,8 @@ function updatePlan(id, patch) {
       ? calculateUpgradeChain(plan.actionHrid, plan.targetCount).leaves
       : calculateRequirements(plan.actionHrid, plan.targetCount).materials;
     plan.materials = collectPlanMaterials(chain);
-    releaseExcessProjectAllocations(plan);
   }
   if (patch.status === "completed" || patch.status === "active") {
-    if (patch.status === "completed" && plan.status !== "completed") {
-      releaseCartAllocation({ kind: "project", id: String(plan.id) });
-    }
     if (
       patch.status === "active" &&
       plan.status === "completed" &&
@@ -1771,7 +1779,6 @@ function updatePlan(id, patch) {
 }
 
 function removePlan(id) {
-  releaseCartAllocation({ kind: "project", id: String(id) });
   const removed = plans.delete(id);
   if (removed) {
     savePlansAndEmit();

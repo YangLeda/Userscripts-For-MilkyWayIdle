@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWITools
 // @namespace    http://tampermonkey.net/
-// @version      26.4.24
+// @version      26.4.25
 // @updateURL    https://update.greasyfork.org/scripts/494467/MWITools.meta.js
 // @downloadURL  https://update.greasyfork.org/scripts/494467/MWITools.user.js
 // @description  Tools for MilkyWayIdle. Includes a feedback center, action projections, market insights, asset history, DPS/HPS statistics, inventory tools, tasks, and guild utilities.
@@ -6844,6 +6844,433 @@
 			},
 		});
 
+	// src/core/message-state.js
+	function applyClientData(payload) {
+		((runtime.state.initData_actionDetailMap = payload.actionDetailMap),
+			(runtime.state.initData_levelExperienceTable = payload.levelExperienceTable),
+			(runtime.state.initData_enhancementLevelSuccessRateTable = payload.enhancementLevelSuccessRateTable),
+			(runtime.state.initData_enhancementLevelTotalBonusMultiplierTable =
+				payload.enhancementLevelTotalBonusMultiplierTable),
+			(runtime.state.initData_itemDetailMap = payload.itemDetailMap),
+			(runtime.state.initData_itemLocationDetailMap = payload.itemLocationDetailMap),
+			(runtime.state.initData_houseRoomDetailMap = payload.houseRoomDetailMap),
+			(runtime.state.initData_actionCategoryDetailMap = payload.actionCategoryDetailMap),
+			(runtime.state.initData_abilityDetailMap = payload.abilityDetailMap),
+			(runtime.state.initData_shopItemDetailMap = payload.shopItemDetailMap),
+			(runtime.state.initData_taskShopItemDetailMap = payload.taskShopItemDetailMap),
+			(runtime.state.initData_labyrinthShopItemDetailMap = payload.labyrinthShopItemDetailMap),
+			(runtime.state.initData_openableLootDropMap = payload.openableLootDropMap),
+			(runtime.state.initData_guildBuffDetailMap = payload.guildBuffDetailMap),
+			runtime.api.invalidateAssetValueCache?.(),
+			(runtime.state.itemEnNameToHridMap = Object.fromEntries(
+				Object.entries(runtime.state.initData_itemDetailMap ?? {})
+					.filter(([, value]) => value?.name)
+					.map(([key, value]) => [value.name, key]),
+			)),
+			runtime.api.resetGameLocalizationCache?.());
+	}
+	function applyActionTypeBuffs(payload, reset = !1) {
+		let nextSources = reset ? {} : { ...(runtime.state.actionTypeBuffSources ?? {}) },
+			receivedSource = !1;
+		for (let key of ACTION_TYPE_BUFF_SOURCE_KEYS)
+			Object.hasOwn(payload, key) && ((nextSources[key] = payload[key] ?? {}), (receivedSource = !0));
+		(reset
+			? (runtime.state.actionTypeBuffSources = receivedSource ? nextSources : null)
+			: receivedSource && (runtime.state.actionTypeBuffSources = nextSources),
+			Object.hasOwn(payload, "equipmentTaskActionBuffs")
+				? (runtime.state.equipmentTaskActionBuffs = payload.equipmentTaskActionBuffs ?? [])
+				: reset && (runtime.state.equipmentTaskActionBuffs = []),
+			Object.hasOwn(payload, "actionTypeDrinkSlotsMap") &&
+				(runtime.state.initData_actionTypeDrinkSlotsMap = payload.actionTypeDrinkSlotsMap ?? {}));
+	}
+	function normalizeGuildBuffLevels(candidate) {
+		if (!candidate || typeof candidate != "object") return {};
+		let entries = Array.isArray(candidate)
+			? candidate.map((record, index) => [record?.guildBuffHrid ?? record?.hrid ?? String(index), record])
+			: Object.entries(candidate);
+		return Object.fromEntries(entries.filter(([guildBuffHrid]) => guildBuffHrid));
+	}
+	function applyGuildData(payload, markLoaded = !1) {
+		let preferredCandidates = [],
+			fallbackCandidates = [],
+			pending = [{ value: payload, depth: 0 }],
+			visited = /* @__PURE__ */ new Set(),
+			scanned = 0;
+		for (; pending.length && scanned < 400;) {
+			let { value, depth } = pending.pop();
+			if (!(!value || typeof value != "object" || visited.has(value) || depth > 6)) {
+				(visited.add(value), (scanned += 1));
+				for (let key of CHARACTER_GUILD_BUFF_KEYS)
+					value[key] && typeof value[key] == "object" && preferredCandidates.push(value[key]);
+				for (let key of FALLBACK_GUILD_BUFF_KEYS)
+					value[key] && typeof value[key] == "object" && fallbackCandidates.push(value[key]);
+				for (let child of Object.values(value))
+					child && typeof child == "object" && pending.push({ value: child, depth: depth + 1 });
+			}
+		}
+		let candidates = [...fallbackCandidates, ...preferredCandidates];
+		candidates.length
+			? ((runtime.state.guildBuffLevels = candidates.reduce(
+					(levels, candidate) => ({
+						...levels,
+						...normalizeGuildBuffLevels(candidate),
+					}),
+					runtime.state.guildBuffLevels ?? {},
+				)),
+				(runtime.state.guildDataLoaded = !0))
+			: markLoaded && (runtime.state.guildDataLoaded = !0);
+	}
+	function applyCharacterData(payload) {
+		let characterId =
+			payload.character?.id ??
+			payload.character?.characterID ??
+			payload.characterID ??
+			payload.characterSkills?.[0]?.characterID ??
+			"";
+		(String(runtime.state.currentCharacterId) !== String(characterId) &&
+			((runtime.state.guildBuffLevels = {}), (runtime.state.guildDataLoaded = !1), (runtime.state.guild = null)),
+			(runtime.state.currentCharacterId = characterId),
+			(runtime.state.currentCharacterName =
+				payload.character?.name ??
+				payload.characterName ??
+				payload.sharableCharacter?.name ??
+				payload.combatUnit?.name ??
+				""),
+			(runtime.state.currentCharacterGameMode =
+				payload.character?.gameMode ??
+				payload.combatUnit?.character?.gameMode ??
+				payload.sharableCharacter?.gameMode ??
+				"standard"),
+			(runtime.state.labyrinthActive = !!payload.labyrinth?.isActive),
+			(runtime.state.initData_characterSkills = payload.characterSkills),
+			(runtime.state.initData_characterItems = payload.characterItems ?? []),
+			(runtime.state.characterItemMarks = payload.characterItemMarks ?? []),
+			(runtime.state.initData_characterHouseRoomMap = payload.characterHouseRoomMap),
+			(runtime.state.initData_actionTypeDrinkSlotsMap = payload.actionTypeDrinkSlotsMap),
+			(runtime.state.initData_characterAbilities = payload.characterAbilities),
+			(runtime.state.initData_myMarketListings = payload.myMarketListings ?? []),
+			(runtime.state.initData_combatAbilities = payload.combatUnit?.combatAbilities ?? []),
+			(runtime.state.currentActionsHridList = normalizeActionList(payload.characterActions ?? [])),
+			(runtime.state.characterQuests = (payload.characterQuests ?? []).map((quest, index) => ({
+				...quest,
+				_mwitoolsOriginalIndex: index,
+			}))),
+			applyActionTypeBuffs(payload, !0),
+			(runtime.state.currentEquipmentMap = {}));
+		for (let item of payload.characterItems ?? [])
+			item.itemLocationHrid !== "/item_locations/inventory" &&
+				(runtime.state.currentEquipmentMap[item.itemLocationHrid] = item);
+		(applyGuildData(payload), applyGuildSnapshot(payload), applyGuildCharacters(payload));
+	}
+	function applySkillsUpdated(payload) {
+		let updates = payload.endCharacterSkills ?? payload.characterSkills ?? [];
+		if (!Array.isArray(updates) || !updates.length) return;
+		let skills = [...(runtime.state.initData_characterSkills ?? [])];
+		for (let update of updates) {
+			let index = skills.findIndex((skill) => skill.skillHrid === update.skillHrid);
+			index >= 0 ? (skills[index] = { ...skills[index], ...update }) : skills.push(update);
+		}
+		runtime.state.initData_characterSkills = skills;
+	}
+	function getQuestId(quest) {
+		return quest?.id ?? quest?.characterQuestID ?? quest?.characterQuestId;
+	}
+	function applyQuestsUpdated(payload) {
+		let updates = payload.endCharacterQuests ?? payload.characterQuests ?? [];
+		if (!Array.isArray(updates)) return;
+		let quests = [...runtime.state.characterQuests];
+		for (let update of updates) {
+			let id2 = getQuestId(update),
+				index = quests.findIndex((quest) => getQuestId(quest) === id2);
+			if (
+				update.isClaimed ||
+				update.claimed ||
+				update.isDeleted ||
+				update.deleted ||
+				String(update.status ?? "").includes("claimed")
+			) {
+				index >= 0 && quests.splice(index, 1);
+				continue;
+			}
+			index >= 0
+				? (quests[index] = {
+						...quests[index],
+						...update,
+						_mwitoolsOriginalIndex: quests[index]._mwitoolsOriginalIndex,
+					})
+				: quests.push({ ...update, _mwitoolsOriginalIndex: quests.length });
+		}
+		runtime.state.characterQuests = quests;
+	}
+	function findArray(payload, keys) {
+		for (let key of keys) if (Array.isArray(payload?.[key])) return payload[key];
+		for (let value of Object.values(payload ?? {}))
+			if (!(!value || typeof value != "object" || Array.isArray(value))) {
+				for (let key of keys) if (Array.isArray(value[key])) return value[key];
+			}
+		return [];
+	}
+	function applyGuildSnapshot(payload) {
+		let guild2 = payload.guild ?? payload.endGuild ?? payload.guildData;
+		(guild2 && (runtime.state.guild = { ...(runtime.state.guild ?? {}), ...guild2 }),
+			(runtime.state.guildStateUpdatedAt = Date.now()));
+	}
+	function applyGuildCharacters(payload) {
+		let characters = findArray(payload, ["guildCharacters", "endGuildCharacters", "characters", "members"]),
+			characterMap = payload.guildCharacterMap ?? payload.endGuildCharacterMap ?? null,
+			sharableMap = payload.guildSharableCharacterMap ?? payload.endGuildSharableCharacterMap ?? {};
+		(!characters.length &&
+			characterMap &&
+			typeof characterMap == "object" &&
+			(characters = Object.entries(characterMap).map(([id2, character]) => ({
+				...sharableMap[id2],
+				...character,
+				characterID: character.characterID ?? Number(id2),
+			}))),
+			characters.length && (runtime.state.guildCharacters = characters),
+			(runtime.state.guildStateUpdatedAt = Date.now()));
+	}
+	function applyLeaderboard(payload) {
+		if (
+			!String(payload.category ?? payload.leaderboardCategory ?? payload.typeHrid ?? "")
+				.toLowerCase()
+				.includes("guild")
+		)
+			return;
+		let rows2 = findArray(payload, ["leaderboard", "leaderboardEntries", "entries", "rankings", "guilds"]);
+		rows2.length && (runtime.state.guildLeaderboard = rows2);
+	}
+	function orderCharacterActions(actions) {
+		return (Array.isArray(actions) ? actions : [])
+			.map((action, index) => ({ action, index }))
+			.sort((left, right) => {
+				let leftOrdinal =
+						left.action?.ordinal === null || left.action?.ordinal === void 0 ? Number.NaN : Number(left.action.ordinal),
+					rightOrdinal =
+						right.action?.ordinal === null || right.action?.ordinal === void 0
+							? Number.NaN
+							: Number(right.action.ordinal),
+					leftOrder = Number.isFinite(leftOrdinal) ? leftOrdinal : Number.NEGATIVE_INFINITY,
+					rightOrder = Number.isFinite(rightOrdinal) ? rightOrdinal : Number.NEGATIVE_INFINITY;
+				return leftOrder - rightOrder || left.index - right.index;
+			})
+			.map(({ action }) => action);
+	}
+	function normalizeActionList(actions) {
+		let keyed = /* @__PURE__ */ new Map(),
+			idless = [];
+		for (let [index, action] of (Array.isArray(actions) ? actions : []).entries()) {
+			if (!action) continue;
+			let id2 = action.id;
+			if (id2 == null) {
+				idless.push({ action, index });
+				continue;
+			}
+			let key = String(id2),
+				previous = keyed.get(key);
+			keyed.set(key, {
+				action: previous ? { ...previous.action, ...action } : action,
+				index: previous?.index ?? index,
+			});
+		}
+		return orderCharacterActions(
+			[...keyed.values(), ...idless].sort((left, right) => left.index - right.index).map(({ action }) => action),
+		);
+	}
+	function applyActionsUpdated(payload) {
+		let updates = payload.endCharacterActions;
+		if (!Array.isArray(updates)) return;
+		let current = normalizeActionList(runtime.state.currentActionsHridList);
+		for (let update of updates) {
+			if (!update) continue;
+			let id2 = update.id;
+			if (id2 == null) {
+				update.isDone !== !0 && current.push(update);
+				continue;
+			}
+			let key = String(id2),
+				index = current.findIndex(
+					(action) => action?.id !== null && action?.id !== void 0 && String(action.id) === key,
+				);
+			update.isDone === !0
+				? index >= 0 && current.splice(index, 1)
+				: index >= 0
+					? (current[index] = { ...current[index], ...update })
+					: current.push(update);
+		}
+		runtime.state.currentActionsHridList = normalizeActionList(current);
+	}
+	function completedActionCount(payload) {
+		return completionCounts.get(payload) ?? 1;
+	}
+	function applyActionCompleted(payload) {
+		let action = payload.endCharacterAction;
+		if (action?.id == null) return;
+		let currentAction = runtime.state.currentActionsHridList.find(({ id: id2 }) => String(id2) === String(action.id));
+		if (!currentAction) return;
+		let currentCount = Number(action.currentCount ?? action.completedCount ?? action.progressCount);
+		if (Number.isFinite(currentCount)) {
+			let delta = currentCount - currentAction.currentCount;
+			if (Number.isFinite(delta) && (completionCounts.set(payload, Math.max(0, delta)), delta <= 0)) return;
+			currentAction.currentCount = currentCount;
+		}
+	}
+	function applyItemsUpdated(payload) {
+		if (payload.endCharacterItems)
+			for (let item of payload.endCharacterItems) {
+				let existingIndex = runtime.state.initData_characterItems?.findIndex(
+					(current) =>
+						(item.id != null && current.id === item.id) ||
+						(item.id == null &&
+							current.itemHrid === item.itemHrid &&
+							current.itemLocationHrid === item.itemLocationHrid &&
+							current.enhancementLevel === item.enhancementLevel),
+				);
+				(existingIndex >= 0
+					? item.count === 0
+						? runtime.state.initData_characterItems.splice(existingIndex, 1)
+						: (runtime.state.initData_characterItems[existingIndex] = item)
+					: item.count > 0 && runtime.state.initData_characterItems?.push(item),
+					item.itemLocationHrid !== "/item_locations/inventory" &&
+						(runtime.state.currentEquipmentMap[item.itemLocationHrid] = item.count === 0 ? null : item));
+			}
+	}
+	function applyCharacterAbilitiesUpdated(payload) {
+		let updates = payload.endCharacterAbilities ?? payload.characterAbilities ?? payload.abilities;
+		if (!Array.isArray(updates)) return;
+		let current = [...(runtime.state.initData_characterAbilities ?? [])];
+		for (let update of updates) {
+			let id2 = update.id ?? update.characterAbilityID ?? update.abilityHrid,
+				index = current.findIndex(
+					(ability) => (ability.id ?? ability.characterAbilityID ?? ability.abilityHrid) === id2,
+				);
+			update.isDeleted || update.deleted
+				? index >= 0 && current.splice(index, 1)
+				: index >= 0
+					? (current[index] = { ...current[index], ...update })
+					: current.push(update);
+		}
+		runtime.state.initData_characterAbilities = current;
+	}
+	function applyGameMessage(payload) {
+		switch (payload.type) {
+			case "init_client_data":
+				applyClientData(payload);
+				break;
+			case "init_character_data":
+				applyCharacterData(payload);
+				break;
+			case "actions_updated":
+				applyActionsUpdated(payload);
+				break;
+			case "action_completed":
+				(applyActionCompleted(payload),
+					applyItemsUpdated(payload),
+					applySkillsUpdated(payload),
+					applyQuestsUpdated(payload),
+					applyCharacterAbilitiesUpdated(payload));
+				break;
+			case "item_marks_updated":
+				runtime.state.characterItemMarks = payload.characterItemMarks ?? [];
+				break;
+			case "items_updated":
+				applyItemsUpdated(payload);
+				break;
+			case "skills_updated":
+				applySkillsUpdated(payload);
+				break;
+			case "quests_updated":
+				applyQuestsUpdated(payload);
+				break;
+			case "market_item_values_updated":
+				runtime.api.applyMarketItemValues(payload);
+				break;
+			case "market_item_order_books_updated":
+				runtime.api.applyMarketOrderBooks(payload);
+				break;
+			case "market_listings_updated":
+				runtime.api.applyMarketListings(payload);
+				break;
+			case "guild_updated":
+				(applyGuildData(payload, !0), applyGuildSnapshot(payload));
+				break;
+			case "house_rooms_updated":
+				((runtime.state.initData_characterHouseRoomMap =
+					payload.characterHouseRoomMap ?? runtime.state.initData_characterHouseRoomMap),
+					applyActionTypeBuffs(payload));
+				break;
+			case "abilities_updated":
+			case "character_abilities_updated":
+				applyCharacterAbilitiesUpdated(payload);
+				break;
+			case "achievement_buffs_updated":
+			case "moo_pass_buffs_updated":
+			case "community_buffs_updated":
+			case "consumable_buffs_updated":
+			case "action_type_consumable_slots_updated":
+			case "equipment_buffs_updated":
+			case "personal_buffs_updated":
+			case "guild_buffs_updated":
+				applyActionTypeBuffs(payload);
+				break;
+			case "guild_characters_updated":
+				applyGuildCharacters(payload);
+				break;
+			case "leaderboard_updated":
+				applyLeaderboard(payload);
+				break;
+			case "labyrinth_updated":
+				Object.hasOwn(payload, "labyrinth")
+					? (runtime.state.labyrinthActive = !!payload.labyrinth?.isActive)
+					: Object.hasOwn(payload, "isActive") && (runtime.state.labyrinthActive = !!payload.isActive);
+				break;
+		}
+	}
+	var CHARACTER_GUILD_BUFF_KEYS,
+		FALLBACK_GUILD_BUFF_KEYS,
+		ACTION_TYPE_BUFF_SOURCE_KEYS,
+		completionCounts,
+		init_message_state = __esm({
+			"src/core/message-state.js"() {
+				init_runtime();
+				((CHARACTER_GUILD_BUFF_KEYS = [
+					"characterGuildBuffMap",
+					"characterGuildBuffDict",
+					"characterGuildBuffs",
+					"characterGuildBuffLevelMap",
+					"characterGuildBuffLevelDict",
+				]),
+					(FALLBACK_GUILD_BUFF_KEYS = [
+						"guildBuffLevelMap",
+						"guildBuffLevelDict",
+						"guildBuffLevels",
+						"guildBuffMap",
+						"guildBuffDict",
+					]),
+					(ACTION_TYPE_BUFF_SOURCE_KEYS = [
+						"mooPassActionTypeBuffsMap",
+						"communityActionTypeBuffsMap",
+						"houseActionTypeBuffsMap",
+						"guildActionTypeBuffsMap",
+						"achievementActionTypeBuffsMap",
+						"consumableActionTypeBuffsMap",
+						"equipmentActionTypeBuffsMap",
+						"personalActionTypeBuffsMap",
+					]));
+				completionCounts = /* @__PURE__ */ new WeakMap();
+				Object.assign(runtime.api, {
+					applyGameMessage,
+					applyGuildData,
+					applyQuestsUpdated,
+					applyGuildCharacters,
+					applyLeaderboard,
+					applyActionTypeBuffs,
+					applySkillsUpdated,
+					orderCharacterActions,
+				});
+			},
+		});
+
 	// src/core/procurement.js
 	function clone2(value) {
 		return value == null ? value : globalThis.structuredClone(value);
@@ -7069,8 +7496,9 @@
 				let plan = plans.get(id2);
 				plan && plan.cartManaged == null && ((plan.cartManaged = !0), (recoveredShopping = !0));
 			}
-		((storedVersion < 3 || recoveredShopping) && persistData(),
-			refreshPlanProgress(),
+		refreshPlanProgress();
+		let trimmed = storedVersion >= 3 && cart.size && reconcileProjectCartAllocations(!0);
+		((storedVersion < 3 || recoveredShopping || trimmed) && persistData(),
 			(ready = !!activeCharacterId2),
 			emit("character:change", { characterId: activeCharacterId2 }),
 			emit("cart:change", { reason: "load", added: 0, items: getCartItems() }),
@@ -7161,7 +7589,10 @@
 		return inventoryCounts().get(itemKey(itemHrid, enhancementLevel)) ?? 0;
 	}
 	function getRemainingPlanDemand(plan, amount) {
-		return Math.max(0, Math.ceil((Number(amount) || 0) * Math.max(0, 1 - (plan.progress || 0) / plan.targetCount)));
+		return Math.max(
+			0,
+			Math.ceil(((Number(amount) || 0) * (plan.targetCount - (plan.progress || 0))) / plan.targetCount),
+		);
 	}
 	function getActivePlansInOrder() {
 		return [...plans.values()]
@@ -7334,14 +7765,20 @@
 			purchasable: options.purchasable !== !1 && !isCoin(itemHrid),
 		};
 	}
+	function projectionOptions(actionHrid, count, options) {
+		return options.excludeActionHrids || "excludePlanId" in options
+			? options
+			: {
+					...options,
+					excludePlanId: findMatchingPlan(actionHrid, count)?.id,
+				};
+	}
 	function calculateRequirements(actionHrid, count, options = {}) {
 		let detail = runtime.state.initData_actionDetailMap?.[actionHrid],
 			actionCount = Math.max(0, Math.ceil(Number(count) || 0));
 		if (!detail || !actionCount) return { status: "waiting", actionHrid, count: actionCount, materials: [] };
 		let inputs = runtime.api.getDirectInputs?.(detail) ?? [],
-			calculationOptions = {
-				...options,
-			},
+			calculationOptions = projectionOptions(actionHrid, actionCount, options),
 			excludedUpgradeHrid = isRefinedBackUpgrade(detail) ? normalizeItemHrid(detail.upgradeItemHrid) : "",
 			materials = inputs.map((input) =>
 				materialRequirement(input, actionHrid, actionCount, {
@@ -7405,10 +7842,16 @@
 		}
 		let suggested = existing.suggested + material.suggested,
 			owned = existing.owned,
-			locked = existing.locked,
+			lockedByPlans = existing.lockedByPlans.filter(({ id: id2 }) =>
+				material.lockedByPlans.some((plan) => plan.id === id2),
+			),
+			locked = lockedByPlans.reduce((sum, plan) => sum + plan.quantity, 0),
 			effectiveOwned = Math.max(0, owned - locked);
 		target.set(key, {
 			...existing,
+			lockedByPlans,
+			locked,
+			effectiveOwned,
 			raw: existing.raw + material.raw,
 			expected: existing.expected + material.expected,
 			buffer: existing.buffer + material.buffer,
@@ -7424,9 +7867,7 @@
 			cycle = !1,
 			truncated = !1,
 			unavailableOutputs = /* @__PURE__ */ new Set(),
-			calculationOptions = {
-				...options,
-			},
+			calculationOptions = projectionOptions(actionHrid, count, options),
 			visit = (currentHrid, currentCount, depth) => {
 				if (depth >= MAX_CHAIN_DEPTH) {
 					truncated = !0;
@@ -7800,7 +8241,7 @@
 				.reduce((total, plan) => total + getProjectShortage(plan, key, reserved), 0);
 		return Math.max(0, allocations.manual - Math.max(0, projectShortage - getPendingPurchaseCount(key)));
 	}
-	function reconcileProjectCartAllocations() {
+	function reconcileProjectCartAllocations(trimOnly = !1) {
 		let activePlans = getActivePlansInOrder().filter((plan) => plan.cartManaged),
 			reserved = getProjectReservations(),
 			demandsByKey = /* @__PURE__ */ new Map();
@@ -7831,13 +8272,16 @@
 				projectIds = /* @__PURE__ */ new Set([...Object.keys(current), ...Object.keys(desired)]);
 			for (let id2 of projectIds) {
 				let delta = (desired[id2] ?? 0) - (current[id2] ?? 0);
-				delta && (changeAllocation(row, { kind: "project", id: id2 }, delta), (changed = !0), (rowChanged = !0));
+				!delta ||
+					(trimOnly && delta > 0) ||
+					(changeAllocation(row, { kind: "project", id: id2 }, delta), (changed = !0), (rowChanged = !0));
 			}
 			rowChanged &&
 				((row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)),
 				(row.updatedAt = /* @__PURE__ */ new Date().toISOString()),
 				row.quantity <= 0 && !row.starred && cart.delete(key));
 		}
+		if (trimOnly) return changed;
 		let additions = [];
 		for (let [key, desired] of desiredByKey) {
 			if (cart.has(key)) continue;
@@ -7977,15 +8421,27 @@
 		return Object.fromEntries(totals);
 	}
 	function findMatchingPlan(actionHrid, targetCount, lockedMaterials) {
-		let keys = Object.keys(lockedMaterials);
-		return [...plans.values()].find(
-			(plan) =>
-				plan.status !== "completed" &&
-				plan.actionHrid === actionHrid &&
-				plan.targetCount === targetCount &&
-				Object.keys(plan.materials ?? {}).length === keys.length &&
-				keys.every((key) => plan.materials[key] === lockedMaterials[key]),
-		);
+		let keys = lockedMaterials && Object.keys(lockedMaterials),
+			resumed;
+		for (let plan of plans.values()) {
+			if (plan.status === "completed" || plan.actionHrid !== actionHrid) continue;
+			let exact = plan.targetCount === targetCount;
+			if (
+				!(!exact && plan.targetCount - plan.progress !== targetCount) &&
+				!(
+					keys &&
+					(Object.keys(plan.materials ?? {}).length !== keys.length ||
+						keys.some((key) => {
+							let amount = plan.materials[key];
+							return (exact ? amount : getRemainingPlanDemand(plan, amount)) !== lockedMaterials[key];
+						}))
+				)
+			) {
+				if (exact) return plan;
+				resumed ??= plan;
+			}
+		}
+		return resumed;
 	}
 	function createPlan(actionHrid, count, materials = null) {
 		let detail = runtime.state.initData_actionDetailMap?.[actionHrid];
@@ -8028,17 +8484,6 @@
 			{ ok: !0, added: [...cart].filter(([key, row]) => row.quantity > (before.get(key) ?? 0)).length, skipped: 0 }
 		);
 	}
-	function releaseExcessProjectAllocations(plan) {
-		let changed = !1;
-		for (let row of cart.values()) {
-			let owner = { kind: "project", id: String(plan.id) },
-				allocated = getAllocationQuantity(row, owner),
-				allowed = Math.max(0, Math.ceil(Number(plan.materials?.[itemKey(row.itemHrid, row.enhancementLevel)]) || 0)),
-				excess = Math.max(0, allocated - allowed);
-			excess && (changeAllocation(row, owner, -excess), (changed = !0));
-		}
-		changed && saveCartAndEmit({ reason: "allocation" });
-	}
 	function refreshPlanProgress() {
 		for (let plan of plans.values()) {
 			if (plan.status === "completed") continue;
@@ -8053,18 +8498,23 @@
 			actionHrid =
 				action?.actionHrid ??
 				action?.hrid ??
-				runtime.state.currentActionsHridList?.find((candidate) => candidate.id === action?.id)?.actionHrid;
-		if (!actionHrid) return;
+				runtime.state.currentActionsHridList?.find((candidate) => String(candidate.id) === String(action?.id))
+					?.actionHrid,
+			remaining = completedActionCount(payload);
+		if (!actionHrid || !remaining) return;
 		let changed = !1;
-		for (let plan of plans.values())
-			if (!(plan.status === "completed" || plan.actionHrid !== actionHrid || plan.progress >= plan.targetCount)) {
-				((plan.onlineProgress = Math.min(plan.targetCount, (plan.onlineProgress ?? 0) + 1)),
-					(plan.progress = Math.max(plan.progress ?? 0, plan.onlineProgress)),
-					plan.progress >= plan.targetCount && (plan.status = "completed"),
-					(plan.updatedAt = /* @__PURE__ */ new Date().toISOString()),
-					(changed = !0));
+		for (let plan of plans.values()) {
+			if (plan.status === "completed" || plan.actionHrid !== actionHrid || plan.progress >= plan.targetCount) continue;
+			let applied = Math.min(remaining, plan.targetCount - plan.progress);
+			if (
+				((plan.onlineProgress = plan.progress + applied),
+				(remaining -= applied),
+				(plan.updatedAt = /* @__PURE__ */ new Date().toISOString()),
+				(changed = !0),
+				!remaining)
+			)
 				break;
-			}
+		}
 		changed && savePlansAndEmit();
 	}
 	function updatePlan(id2, patch) {
@@ -8075,14 +8525,11 @@
 			let chain = settings.upgradeChainEnabled
 				? calculateUpgradeChain(plan.actionHrid, plan.targetCount).leaves
 				: calculateRequirements(plan.actionHrid, plan.targetCount).materials;
-			((plan.materials = collectPlanMaterials(chain)), releaseExcessProjectAllocations(plan));
+			plan.materials = collectPlanMaterials(chain);
 		}
 		return (
 			(patch.status === "completed" || patch.status === "active") &&
-				(patch.status === "completed" &&
-					plan.status !== "completed" &&
-					releaseCartAllocation({ kind: "project", id: String(plan.id) }),
-				patch.status === "active" &&
+				(patch.status === "active" &&
 					plan.status === "completed" &&
 					plan.progress >= plan.targetCount &&
 					((plan.progress = 0), (plan.onlineProgress = 0)),
@@ -8094,7 +8541,6 @@
 		);
 	}
 	function removePlan(id2) {
-		releaseCartAllocation({ kind: "project", id: String(id2) });
 		let removed = plans.delete(id2);
 		return (removed && (savePlansAndEmit(), runtime.api.planning?.reconcilePlanningCart?.()), removed);
 	}
@@ -8184,6 +8630,7 @@
 				init_shared_storage();
 				init_runtime();
 				init_localization();
+				init_message_state();
 				((DATA_VERSION = 3),
 					(SETTINGS_KEY = "MWITools_procurement_settings_v1"),
 					(DATA_PREFIX = "MWITools_procurement_v1"),
@@ -10502,424 +10949,6 @@
 				runtime.settings.onChange?.("includeGuildDungeonTokensInAssets", refreshConfiguredAssetValues);
 				runtime.settings.onChange?.("includeTaskTokensInAssets", refreshConfiguredAssetValues);
 				runtime.settings.onChange?.("valueBackEquipmentWithProtectionMirror", refreshConfiguredAssetValues);
-			},
-		});
-
-	// src/core/message-state.js
-	function applyClientData(payload) {
-		((runtime.state.initData_actionDetailMap = payload.actionDetailMap),
-			(runtime.state.initData_levelExperienceTable = payload.levelExperienceTable),
-			(runtime.state.initData_enhancementLevelSuccessRateTable = payload.enhancementLevelSuccessRateTable),
-			(runtime.state.initData_enhancementLevelTotalBonusMultiplierTable =
-				payload.enhancementLevelTotalBonusMultiplierTable),
-			(runtime.state.initData_itemDetailMap = payload.itemDetailMap),
-			(runtime.state.initData_itemLocationDetailMap = payload.itemLocationDetailMap),
-			(runtime.state.initData_houseRoomDetailMap = payload.houseRoomDetailMap),
-			(runtime.state.initData_actionCategoryDetailMap = payload.actionCategoryDetailMap),
-			(runtime.state.initData_abilityDetailMap = payload.abilityDetailMap),
-			(runtime.state.initData_shopItemDetailMap = payload.shopItemDetailMap),
-			(runtime.state.initData_taskShopItemDetailMap = payload.taskShopItemDetailMap),
-			(runtime.state.initData_labyrinthShopItemDetailMap = payload.labyrinthShopItemDetailMap),
-			(runtime.state.initData_openableLootDropMap = payload.openableLootDropMap),
-			(runtime.state.initData_guildBuffDetailMap = payload.guildBuffDetailMap),
-			runtime.api.invalidateAssetValueCache?.(),
-			(runtime.state.itemEnNameToHridMap = Object.fromEntries(
-				Object.entries(runtime.state.initData_itemDetailMap ?? {})
-					.filter(([, value]) => value?.name)
-					.map(([key, value]) => [value.name, key]),
-			)),
-			runtime.api.resetGameLocalizationCache?.());
-	}
-	function applyActionTypeBuffs(payload, reset = !1) {
-		let nextSources = reset ? {} : { ...(runtime.state.actionTypeBuffSources ?? {}) },
-			receivedSource = !1;
-		for (let key of ACTION_TYPE_BUFF_SOURCE_KEYS)
-			Object.hasOwn(payload, key) && ((nextSources[key] = payload[key] ?? {}), (receivedSource = !0));
-		(reset
-			? (runtime.state.actionTypeBuffSources = receivedSource ? nextSources : null)
-			: receivedSource && (runtime.state.actionTypeBuffSources = nextSources),
-			Object.hasOwn(payload, "equipmentTaskActionBuffs")
-				? (runtime.state.equipmentTaskActionBuffs = payload.equipmentTaskActionBuffs ?? [])
-				: reset && (runtime.state.equipmentTaskActionBuffs = []),
-			Object.hasOwn(payload, "actionTypeDrinkSlotsMap") &&
-				(runtime.state.initData_actionTypeDrinkSlotsMap = payload.actionTypeDrinkSlotsMap ?? {}));
-	}
-	function normalizeGuildBuffLevels(candidate) {
-		if (!candidate || typeof candidate != "object") return {};
-		let entries = Array.isArray(candidate)
-			? candidate.map((record, index) => [record?.guildBuffHrid ?? record?.hrid ?? String(index), record])
-			: Object.entries(candidate);
-		return Object.fromEntries(entries.filter(([guildBuffHrid]) => guildBuffHrid));
-	}
-	function applyGuildData(payload, markLoaded = !1) {
-		let preferredCandidates = [],
-			fallbackCandidates = [],
-			pending = [{ value: payload, depth: 0 }],
-			visited = /* @__PURE__ */ new Set(),
-			scanned = 0;
-		for (; pending.length && scanned < 400;) {
-			let { value, depth } = pending.pop();
-			if (!(!value || typeof value != "object" || visited.has(value) || depth > 6)) {
-				(visited.add(value), (scanned += 1));
-				for (let key of CHARACTER_GUILD_BUFF_KEYS)
-					value[key] && typeof value[key] == "object" && preferredCandidates.push(value[key]);
-				for (let key of FALLBACK_GUILD_BUFF_KEYS)
-					value[key] && typeof value[key] == "object" && fallbackCandidates.push(value[key]);
-				for (let child of Object.values(value))
-					child && typeof child == "object" && pending.push({ value: child, depth: depth + 1 });
-			}
-		}
-		let candidates = [...fallbackCandidates, ...preferredCandidates];
-		candidates.length
-			? ((runtime.state.guildBuffLevels = candidates.reduce(
-					(levels, candidate) => ({
-						...levels,
-						...normalizeGuildBuffLevels(candidate),
-					}),
-					runtime.state.guildBuffLevels ?? {},
-				)),
-				(runtime.state.guildDataLoaded = !0))
-			: markLoaded && (runtime.state.guildDataLoaded = !0);
-	}
-	function applyCharacterData(payload) {
-		let characterId =
-			payload.character?.id ??
-			payload.character?.characterID ??
-			payload.characterID ??
-			payload.characterSkills?.[0]?.characterID ??
-			"";
-		(String(runtime.state.currentCharacterId) !== String(characterId) &&
-			((runtime.state.guildBuffLevels = {}), (runtime.state.guildDataLoaded = !1), (runtime.state.guild = null)),
-			(runtime.state.currentCharacterId = characterId),
-			(runtime.state.currentCharacterName =
-				payload.character?.name ??
-				payload.characterName ??
-				payload.sharableCharacter?.name ??
-				payload.combatUnit?.name ??
-				""),
-			(runtime.state.currentCharacterGameMode =
-				payload.character?.gameMode ??
-				payload.combatUnit?.character?.gameMode ??
-				payload.sharableCharacter?.gameMode ??
-				"standard"),
-			(runtime.state.labyrinthActive = !!payload.labyrinth?.isActive),
-			(runtime.state.initData_characterSkills = payload.characterSkills),
-			(runtime.state.initData_characterItems = payload.characterItems ?? []),
-			(runtime.state.characterItemMarks = payload.characterItemMarks ?? []),
-			(runtime.state.initData_characterHouseRoomMap = payload.characterHouseRoomMap),
-			(runtime.state.initData_actionTypeDrinkSlotsMap = payload.actionTypeDrinkSlotsMap),
-			(runtime.state.initData_characterAbilities = payload.characterAbilities),
-			(runtime.state.initData_myMarketListings = payload.myMarketListings ?? []),
-			(runtime.state.initData_combatAbilities = payload.combatUnit?.combatAbilities ?? []),
-			(runtime.state.currentActionsHridList = normalizeActionList(payload.characterActions ?? [])),
-			(runtime.state.characterQuests = (payload.characterQuests ?? []).map((quest, index) => ({
-				...quest,
-				_mwitoolsOriginalIndex: index,
-			}))),
-			applyActionTypeBuffs(payload, !0),
-			(runtime.state.currentEquipmentMap = {}));
-		for (let item of payload.characterItems ?? [])
-			item.itemLocationHrid !== "/item_locations/inventory" &&
-				(runtime.state.currentEquipmentMap[item.itemLocationHrid] = item);
-		(applyGuildData(payload), applyGuildSnapshot(payload), applyGuildCharacters(payload));
-	}
-	function applySkillsUpdated(payload) {
-		let updates = payload.endCharacterSkills ?? payload.characterSkills ?? [];
-		if (!Array.isArray(updates) || !updates.length) return;
-		let skills = [...(runtime.state.initData_characterSkills ?? [])];
-		for (let update of updates) {
-			let index = skills.findIndex((skill) => skill.skillHrid === update.skillHrid);
-			index >= 0 ? (skills[index] = { ...skills[index], ...update }) : skills.push(update);
-		}
-		runtime.state.initData_characterSkills = skills;
-	}
-	function getQuestId(quest) {
-		return quest?.id ?? quest?.characterQuestID ?? quest?.characterQuestId;
-	}
-	function applyQuestsUpdated(payload) {
-		let updates = payload.endCharacterQuests ?? payload.characterQuests ?? [];
-		if (!Array.isArray(updates)) return;
-		let quests = [...runtime.state.characterQuests];
-		for (let update of updates) {
-			let id2 = getQuestId(update),
-				index = quests.findIndex((quest) => getQuestId(quest) === id2);
-			if (
-				update.isClaimed ||
-				update.claimed ||
-				update.isDeleted ||
-				update.deleted ||
-				String(update.status ?? "").includes("claimed")
-			) {
-				index >= 0 && quests.splice(index, 1);
-				continue;
-			}
-			index >= 0
-				? (quests[index] = {
-						...quests[index],
-						...update,
-						_mwitoolsOriginalIndex: quests[index]._mwitoolsOriginalIndex,
-					})
-				: quests.push({ ...update, _mwitoolsOriginalIndex: quests.length });
-		}
-		runtime.state.characterQuests = quests;
-	}
-	function findArray(payload, keys) {
-		for (let key of keys) if (Array.isArray(payload?.[key])) return payload[key];
-		for (let value of Object.values(payload ?? {}))
-			if (!(!value || typeof value != "object" || Array.isArray(value))) {
-				for (let key of keys) if (Array.isArray(value[key])) return value[key];
-			}
-		return [];
-	}
-	function applyGuildSnapshot(payload) {
-		let guild2 = payload.guild ?? payload.endGuild ?? payload.guildData;
-		(guild2 && (runtime.state.guild = { ...(runtime.state.guild ?? {}), ...guild2 }),
-			(runtime.state.guildStateUpdatedAt = Date.now()));
-	}
-	function applyGuildCharacters(payload) {
-		let characters = findArray(payload, ["guildCharacters", "endGuildCharacters", "characters", "members"]),
-			characterMap = payload.guildCharacterMap ?? payload.endGuildCharacterMap ?? null,
-			sharableMap = payload.guildSharableCharacterMap ?? payload.endGuildSharableCharacterMap ?? {};
-		(!characters.length &&
-			characterMap &&
-			typeof characterMap == "object" &&
-			(characters = Object.entries(characterMap).map(([id2, character]) => ({
-				...sharableMap[id2],
-				...character,
-				characterID: character.characterID ?? Number(id2),
-			}))),
-			characters.length && (runtime.state.guildCharacters = characters),
-			(runtime.state.guildStateUpdatedAt = Date.now()));
-	}
-	function applyLeaderboard(payload) {
-		if (
-			!String(payload.category ?? payload.leaderboardCategory ?? payload.typeHrid ?? "")
-				.toLowerCase()
-				.includes("guild")
-		)
-			return;
-		let rows2 = findArray(payload, ["leaderboard", "leaderboardEntries", "entries", "rankings", "guilds"]);
-		rows2.length && (runtime.state.guildLeaderboard = rows2);
-	}
-	function orderCharacterActions(actions) {
-		return (Array.isArray(actions) ? actions : [])
-			.map((action, index) => ({ action, index }))
-			.sort((left, right) => {
-				let leftOrdinal =
-						left.action?.ordinal === null || left.action?.ordinal === void 0 ? Number.NaN : Number(left.action.ordinal),
-					rightOrdinal =
-						right.action?.ordinal === null || right.action?.ordinal === void 0
-							? Number.NaN
-							: Number(right.action.ordinal),
-					leftOrder = Number.isFinite(leftOrdinal) ? leftOrdinal : Number.NEGATIVE_INFINITY,
-					rightOrder = Number.isFinite(rightOrdinal) ? rightOrdinal : Number.NEGATIVE_INFINITY;
-				return leftOrder - rightOrder || left.index - right.index;
-			})
-			.map(({ action }) => action);
-	}
-	function normalizeActionList(actions) {
-		let keyed = /* @__PURE__ */ new Map(),
-			idless = [];
-		for (let [index, action] of (Array.isArray(actions) ? actions : []).entries()) {
-			if (!action) continue;
-			let id2 = action.id;
-			if (id2 == null) {
-				idless.push({ action, index });
-				continue;
-			}
-			let key = String(id2),
-				previous = keyed.get(key);
-			keyed.set(key, {
-				action: previous ? { ...previous.action, ...action } : action,
-				index: previous?.index ?? index,
-			});
-		}
-		return orderCharacterActions(
-			[...keyed.values(), ...idless].sort((left, right) => left.index - right.index).map(({ action }) => action),
-		);
-	}
-	function applyActionsUpdated(payload) {
-		let updates = payload.endCharacterActions;
-		if (!Array.isArray(updates)) return;
-		let current = normalizeActionList(runtime.state.currentActionsHridList);
-		for (let update of updates) {
-			if (!update) continue;
-			let id2 = update.id;
-			if (id2 == null) {
-				update.isDone !== !0 && current.push(update);
-				continue;
-			}
-			let key = String(id2),
-				index = current.findIndex(
-					(action) => action?.id !== null && action?.id !== void 0 && String(action.id) === key,
-				);
-			update.isDone === !0
-				? index >= 0 && current.splice(index, 1)
-				: index >= 0
-					? (current[index] = { ...current[index], ...update })
-					: current.push(update);
-		}
-		runtime.state.currentActionsHridList = normalizeActionList(current);
-	}
-	function applyActionCompleted(payload) {
-		let action = payload.endCharacterAction;
-		if (!action || action.isDone === !0) return;
-		let currentAction = runtime.state.currentActionsHridList.find(({ id: id2 }) => String(id2) === String(action.id));
-		if (!currentAction) return;
-		let currentCount = Number(action.currentCount ?? action.completedCount ?? action.progressCount);
-		Number.isFinite(currentCount) && (currentAction.currentCount = currentCount);
-	}
-	function applyItemsUpdated(payload) {
-		if (payload.endCharacterItems)
-			for (let item of payload.endCharacterItems) {
-				let existingIndex = runtime.state.initData_characterItems?.findIndex(
-					(current) =>
-						(item.id != null && current.id === item.id) ||
-						(item.id == null &&
-							current.itemHrid === item.itemHrid &&
-							current.itemLocationHrid === item.itemLocationHrid &&
-							current.enhancementLevel === item.enhancementLevel),
-				);
-				(existingIndex >= 0
-					? item.count === 0
-						? runtime.state.initData_characterItems.splice(existingIndex, 1)
-						: (runtime.state.initData_characterItems[existingIndex] = item)
-					: item.count > 0 && runtime.state.initData_characterItems?.push(item),
-					item.itemLocationHrid !== "/item_locations/inventory" &&
-						(runtime.state.currentEquipmentMap[item.itemLocationHrid] = item.count === 0 ? null : item));
-			}
-	}
-	function applyCharacterAbilitiesUpdated(payload) {
-		let updates = payload.endCharacterAbilities ?? payload.characterAbilities ?? payload.abilities;
-		if (!Array.isArray(updates)) return;
-		let current = [...(runtime.state.initData_characterAbilities ?? [])];
-		for (let update of updates) {
-			let id2 = update.id ?? update.characterAbilityID ?? update.abilityHrid,
-				index = current.findIndex(
-					(ability) => (ability.id ?? ability.characterAbilityID ?? ability.abilityHrid) === id2,
-				);
-			update.isDeleted || update.deleted
-				? index >= 0 && current.splice(index, 1)
-				: index >= 0
-					? (current[index] = { ...current[index], ...update })
-					: current.push(update);
-		}
-		runtime.state.initData_characterAbilities = current;
-	}
-	function applyGameMessage(payload) {
-		switch (payload.type) {
-			case "init_client_data":
-				applyClientData(payload);
-				break;
-			case "init_character_data":
-				applyCharacterData(payload);
-				break;
-			case "actions_updated":
-				applyActionsUpdated(payload);
-				break;
-			case "action_completed":
-				(applyActionCompleted(payload),
-					applyItemsUpdated(payload),
-					applySkillsUpdated(payload),
-					applyQuestsUpdated(payload),
-					applyCharacterAbilitiesUpdated(payload));
-				break;
-			case "item_marks_updated":
-				runtime.state.characterItemMarks = payload.characterItemMarks ?? [];
-				break;
-			case "items_updated":
-				applyItemsUpdated(payload);
-				break;
-			case "skills_updated":
-				applySkillsUpdated(payload);
-				break;
-			case "quests_updated":
-				applyQuestsUpdated(payload);
-				break;
-			case "market_item_values_updated":
-				runtime.api.applyMarketItemValues(payload);
-				break;
-			case "market_item_order_books_updated":
-				runtime.api.applyMarketOrderBooks(payload);
-				break;
-			case "market_listings_updated":
-				runtime.api.applyMarketListings(payload);
-				break;
-			case "guild_updated":
-				(applyGuildData(payload, !0), applyGuildSnapshot(payload));
-				break;
-			case "house_rooms_updated":
-				((runtime.state.initData_characterHouseRoomMap =
-					payload.characterHouseRoomMap ?? runtime.state.initData_characterHouseRoomMap),
-					applyActionTypeBuffs(payload));
-				break;
-			case "abilities_updated":
-			case "character_abilities_updated":
-				applyCharacterAbilitiesUpdated(payload);
-				break;
-			case "achievement_buffs_updated":
-			case "moo_pass_buffs_updated":
-			case "community_buffs_updated":
-			case "consumable_buffs_updated":
-			case "action_type_consumable_slots_updated":
-			case "equipment_buffs_updated":
-			case "personal_buffs_updated":
-			case "guild_buffs_updated":
-				applyActionTypeBuffs(payload);
-				break;
-			case "guild_characters_updated":
-				applyGuildCharacters(payload);
-				break;
-			case "leaderboard_updated":
-				applyLeaderboard(payload);
-				break;
-			case "labyrinth_updated":
-				Object.hasOwn(payload, "labyrinth")
-					? (runtime.state.labyrinthActive = !!payload.labyrinth?.isActive)
-					: Object.hasOwn(payload, "isActive") && (runtime.state.labyrinthActive = !!payload.isActive);
-				break;
-		}
-	}
-	var CHARACTER_GUILD_BUFF_KEYS,
-		FALLBACK_GUILD_BUFF_KEYS,
-		ACTION_TYPE_BUFF_SOURCE_KEYS,
-		init_message_state = __esm({
-			"src/core/message-state.js"() {
-				init_runtime();
-				((CHARACTER_GUILD_BUFF_KEYS = [
-					"characterGuildBuffMap",
-					"characterGuildBuffDict",
-					"characterGuildBuffs",
-					"characterGuildBuffLevelMap",
-					"characterGuildBuffLevelDict",
-				]),
-					(FALLBACK_GUILD_BUFF_KEYS = [
-						"guildBuffLevelMap",
-						"guildBuffLevelDict",
-						"guildBuffLevels",
-						"guildBuffMap",
-						"guildBuffDict",
-					]),
-					(ACTION_TYPE_BUFF_SOURCE_KEYS = [
-						"mooPassActionTypeBuffsMap",
-						"communityActionTypeBuffsMap",
-						"houseActionTypeBuffsMap",
-						"guildActionTypeBuffsMap",
-						"achievementActionTypeBuffsMap",
-						"consumableActionTypeBuffsMap",
-						"equipmentActionTypeBuffsMap",
-						"personalActionTypeBuffsMap",
-					]));
-				Object.assign(runtime.api, {
-					applyGameMessage,
-					applyGuildData,
-					applyQuestsUpdated,
-					applyGuildCharacters,
-					applyLeaderboard,
-					applyActionTypeBuffs,
-					applySkillsUpdated,
-					orderCharacterActions,
-				});
 			},
 		});
 
@@ -22707,11 +22736,12 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
   `),
 			(document.head ?? document.documentElement).appendChild(style));
 	}
-	function getLiveActionTiming(host) {
+	function getLiveActionTiming(host, action) {
+		if (action && !actionMatchesHeader(action, host)) return {};
 		let bar = (host?.closest?.('[class*="Header_currentAction"]') ?? host?.parentElement)?.querySelector?.(
 			'[class*="ProgressBar_progressBar"]',
 		);
-		if (!bar) return { durationPerAction: null, currentCycleRemaining: null };
+		if (!bar) return {};
 		let durationPerAction = Number(bar.style?.getPropertyValue?.("--duration"));
 		if (
 			((!Number.isFinite(durationPerAction) || durationPerAction <= 0) &&
@@ -22720,17 +22750,17 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				)),
 			!Number.isFinite(durationPerAction) || durationPerAction <= 0)
 		)
-			return { durationPerAction: null, currentCycleRemaining: null };
+			return {};
 		let active = bar.querySelector('[class*="ProgressBar_active"]'),
 			transform = active
 				? (active.ownerDocument?.defaultView?.getComputedStyle(active).transform ?? active.style?.transform)
 				: null,
 			match = String(transform ?? "").match(/^matrix(?:3d)?\(\s*(-?[\d.]+)/),
 			progress = match ? Number(match[1]) : null,
-			currentCycleRemaining = Number.isFinite(progress)
+			currentCycleRemainingSeconds = Number.isFinite(progress)
 				? durationPerAction * (1 - Math.min(1, Math.max(0, progress)))
 				: durationPerAction;
-		return { durationPerAction, currentCycleRemaining };
+		return { durationPerAction, currentCycleRemainingSeconds };
 	}
 	function getNativeEnhancementCount(host, action) {
 		if (!String(action?.actionHrid ?? "").includes("/enhancing")) return null;
@@ -22880,8 +22910,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			return isEnhancement && existingRoot?.dataset.actionIdentity === identity2
 				? existingRoot
 				: (clearActionDashboard(), null);
-		let timing = getLiveActionTiming(host),
-			enhancementCount = getNativeEnhancementCount(host, current);
+		let enhancementCount = getNativeEnhancementCount(host, current);
 		if (isEnhancement)
 			if (
 				(enhancementTimingCache.identity !== identity2 &&
@@ -22892,10 +22921,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			else if (enhancementTimingCache.count !== null) enhancementCount = enhancementTimingCache.count;
 			else return existingRoot?.dataset.actionIdentity === identity2 ? existingRoot : (clearActionDashboard(), null);
 		else enhancementTimingCache = { identity: "", count: null };
-		let projection = runtime.api.projectAction(current, enhancementCount ?? void 0, {
-				durationPerAction: timing.durationPerAction,
-				currentCycleRemainingSeconds: timing.currentCycleRemaining,
-			}),
+		let projection = runtime.api.projectAction(current, enhancementCount ?? void 0, getLiveActionTiming(host)),
 			root2 = existingRoot;
 		(root2 ||
 			((root2 = document.createElement("div")),
@@ -24244,9 +24270,8 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		);
 	}
 	function renderPlans(body) {
-		let plans2 = sortProductionPlans(procurement3.getPlans());
-		body.replaceChildren();
-		let footer = prepareFooter("plans");
+		let plans2 = sortProductionPlans(procurement3.getPlans()),
+			footer = prepareFooter(plans2.length ? "plans" : "empty");
 		if (!plans2.length) {
 			let empty = document.createElement("div");
 			((empty.className = "empty"),
@@ -24254,36 +24279,53 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 					"还没有生产项目。把生产缺料加入购物车时可以同时创建。",
 					"No production projects yet. Create one when adding production materials.",
 				)),
-				body.append(empty));
+				body.replaceChildren(empty));
 			return;
 		}
-		for (let plan of plans2) {
-			let row = document.createElement("article");
-			row.className = "plan-row";
-			let percent = plan.targetCount ? Math.min(100, (plan.progress / plan.targetCount) * 100) : 0;
-			((row.innerHTML = `
-      <div class="row-top"><div class="plan-title">${escapeHtml5(plan.name)}</div><span class="plan-status">${plan.status === "completed" ? t9("已完成", "Completed") : t9("进行中", "Active")}</span></div>
-      <div class="progress"><span style="width:${percent}%"></span></div>
-      <div class="plan-meta"><span>${formatNumber4(plan.progress)} / ${formatNumber4(plan.targetCount)}</span><span>${Object.keys(plan.materials ?? {}).length} ${materialNoun(Object.keys(plan.materials ?? {}).length)}</span></div>
-      <div class="plan-actions"><button data-action="count">${t9("修改次数", "Edit count")}</button><button data-action="toggle">${plan.status === "completed" ? t9("重新打开", "Reopen") : t9("完成", "Complete")}</button><button data-action="remove">${t9("删除", "Delete")}</button></div>`),
-				row.querySelector('[data-action="count"]').addEventListener("click", () => {
+		body.querySelector(".empty")?.remove();
+		let rows2 = new Map([...body.children].map((row) => [row.dataset.planId, row]));
+		for (let [index, plan] of plans2.entries()) {
+			let row = rows2.get(plan.id);
+			(row ||
+				((row = document.createElement("article")),
+				(row.className = "plan-row"),
+				(row.dataset.planId = plan.id),
+				(row.innerHTML = PLAN_ROW_HTML)),
+				rows2.delete(plan.id),
+				body.children[index] !== row && body.insertBefore(row, body.children[index] ?? null));
+			let completed = plan.status === "completed",
+				materials = Object.keys(plan.materials ?? {}).length,
+				percent = plan.targetCount ? Math.min(100, (plan.progress / plan.targetCount) * 100) : 0;
+			((row.querySelector(".plan-title").textContent = plan.name),
+				(row.querySelector(".plan-status").textContent = completed
+					? t9("已完成", "Completed")
+					: t9("进行中", "Active")),
+				(row.querySelector(".progress span").style.width = `${percent}%`));
+			let [progress, count] = row.querySelectorAll(".plan-meta span");
+			((progress.textContent = `${formatNumber4(plan.progress)} / ${formatNumber4(plan.targetCount)}`),
+				(count.textContent = `${materials} ${materialNoun(materials)}`));
+			let [edit, toggle, remove] = row.querySelectorAll("button");
+			((edit.textContent = t9("修改次数", "Edit count")),
+				(toggle.textContent = completed ? t9("重新打开", "Reopen") : t9("完成", "Complete")),
+				(remove.textContent = t9("删除", "Delete")),
+				(edit.onclick = () => {
 					let value = globalThis.prompt?.(t9("输入新的目标次数", "Enter a new target count"), String(plan.targetCount));
 					value != null && procurement3.updatePlan(plan.id, { targetCount: value });
 				}),
-				row.querySelector('[data-action="toggle"]').addEventListener("click", () => {
+				(toggle.onclick = () =>
 					procurement3.updatePlan(plan.id, {
-						status: plan.status === "completed" ? "active" : "completed",
-					});
-				}),
-				row.querySelector('[data-action="remove"]').addEventListener("click", () => {
-					procurement3.removePlan(plan.id);
-				}),
-				body.append(row));
+						status: completed ? "active" : "completed",
+					})),
+				(remove.onclick = () => procurement3.removePlan(plan.id)));
 		}
-		((footer.innerHTML = `<span>${t9("生产项目", "Projects")} ${plans2.length}</span><button class="clear">${t9("清空项目", "Clear projects")}</button>`),
+		for (let row of rows2.values()) row.remove();
+		(footer.firstChild ||
+			((footer.innerHTML = PLAN_FOOTER_HTML),
 			footer.querySelector(".clear").addEventListener("click", () => {
 				for (let plan of procurement3.getPlans()) procurement3.removePlan(plan.id);
-			}));
+			})),
+			(footer.querySelector("span").textContent = `${t9("生产项目", "Projects")} ${plans2.length}`),
+			(footer.querySelector(".clear").textContent = t9("清空项目", "Clear projects")));
 	}
 	function syncProcurementSettings(body) {
 		let settings2 = procurement3.getSettings();
@@ -24935,13 +24977,8 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				context.count,
 				settings2.badgesEnabled,
 				settings2.upgradeChainEnabled,
-				materials.map((material) => [
-					material.itemHrid,
-					material.suggested,
-					material.owned,
-					material.locked,
-					material.cartQuantity,
-				]),
+				// Predecessor stock can change while the chain's base materials stay the same.
+				chain?.stages ?? materials,
 			]);
 		if (signature === lastProductionSignature && document.getElementById(PRODUCTION_ID)) {
 			ensureInventoryRefreshButton(context.panel);
@@ -25508,7 +25545,6 @@ ${locks}`
 				(currentMarketTarget = ""),
 				(fulfilledNextKey = ""),
 				(currentMarketLevel = 0),
-				(armedNextItem = ""),
 				(marketSessionDone = /* @__PURE__ */ new Map()),
 				shell && (shell.dataset.marketSession = "false"),
 				closeModal && restoreHost)
@@ -25569,6 +25605,19 @@ ${locks}`
 					(modal.dataset.mwitoolsProcurementPrefilled = "true"));
 			}
 	}
+	function nextMarketItem(detectedCurrent) {
+		let items = pendingItems();
+		if (!items.length) return null;
+		let key = procurement3.itemKey(currentMarketTarget || detectedCurrent, currentMarketLevel),
+			indexOf = (target) =>
+				items.findIndex((item) => procurement3.itemKey(item.itemHrid, item.enhancementLevel) === target),
+			current = indexOf(key);
+		return current < 0
+			? (items[indexOf(fulfilledNextKey)] ?? items[0])
+			: items.length > 1
+				? items[(current + 1) % items.length]
+				: null;
+	}
 	function renderMarketNav(panel) {
 		if (marketFeaturesSuppressed() || !marketSessionActive || !procurement3.getSettings().purchaseNavEnabled) {
 			document.getElementById(MARKET_NAV_ID)?.remove();
@@ -25608,20 +25657,7 @@ ${locks}`
 					badge: item.done ? "✓" : formatNumber4(item.quantity),
 				};
 			}),
-			nextPending = () => {
-				let currentItems = pendingItems();
-				if (currentItems.length < 2) return null;
-				let key = procurement3.itemKey(currentMarketTarget || detectedCurrent, currentMarketLevel),
-					index = currentItems.findIndex((item) => procurement3.itemKey(item.itemHrid, item.enhancementLevel) === key);
-				if (index < 0 && fulfilledNextKey) {
-					let next2 = currentItems.find(
-						(item) => procurement3.itemKey(item.itemHrid, item.enhancementLevel) === fulfilledNextKey,
-					);
-					if (next2) return next2;
-				}
-				return currentItems[(index + 1) % currentItems.length];
-			},
-			next = nextPending(),
+			next = nextMarketItem(detectedCurrent),
 			currentItem = items.find((item) => procurement3.itemKey(item.itemHrid, item.enhancementLevel) === currentKey),
 			nextText = t9("下一项 ›", "Next ›"),
 			removeText = t9("删除当前", "Remove"),
@@ -25666,8 +25702,8 @@ ${locks}`
 				(nextButton.textContent = nextText),
 				(nextButton.disabled = !next),
 				nextButton.addEventListener("click", () => {
-					let target = nextPending();
-					(target && openMarketplace(target.itemHrid, target.enhancementLevel), (armedNextItem = ""));
+					let target = nextMarketItem(detectedCurrent);
+					target && openMarketplace(target.itemHrid, target.enhancementLevel);
 				}));
 			let removeButton = document.createElement("button");
 			((removeButton.className = "mwi-procurement-nav-remove"),
@@ -25725,33 +25761,24 @@ ${locks}`
 		);
 	}
 	function handleShortcut(event) {
-		if (marketFeaturesSuppressed()) return;
+		if (!marketSessionActive || event.repeat || event.isComposing || marketFeaturesSuppressed()) return;
 		let shortcut = procurement3.getSettings().nextItemShortcut;
-		if (!armedNextItem || !shortcut || !shortcutMatches(event, shortcut)) return;
-		let active = document.activeElement;
+		if (!shortcut || !shortcutMatches(event, shortcut)) return;
+		let active = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
 		if (active?.matches?.("input,textarea,select") || active?.isContentEditable) return;
-		let fallback =
-			procurement3
-				.getCartItems()
-				.find(
-					(candidate) =>
-						procurement3.itemKey(candidate.itemHrid, candidate.enhancementLevel) === armedNextItem &&
-						candidate.quantity > 0,
-				) ?? pendingItems().at(0);
-		((armedNextItem = ""),
-			fallback &&
-				(event.preventDefault(),
-				event.stopPropagation(),
-				openMarketplace(fallback.itemHrid, fallback.enhancementLevel)));
+		let panel = findMarketPanel();
+		if (!panel) return;
+		let next = nextMarketItem(currentMarketTarget || detectMarketItem(panel));
+		next && (event.preventDefault(), event.stopPropagation(), openMarketplace(next.itemHrid, next.enhancementLevel));
 	}
 	function subscribeProcurement(scope) {
-		let rerender = ({ reason, added } = {}) => {
+		let rerender = ({ reason, added, plans: plans2 } = {}) => {
 			(reason === "add" &&
 				Number(added) > 0 &&
 				procurement3.getSettings().autoExpandOnAddEnabled &&
 				((drawerOpen = !0), (activeTab = "cart")),
 				renderShell(),
-				(lastProductionSignature = ""),
+				plans2 && (lastProductionSignature = ""),
 				renderProductionProcurement(),
 				updateMarketUi());
 		};
@@ -25783,15 +25810,14 @@ ${locks}`
 						pendingItems().find(
 							(candidate) => procurement3.itemKey(candidate.itemHrid, candidate.enhancementLevel) === nextItemKey,
 						) ?? pendingItems().at(0);
-					((armedNextItem = next ? procurement3.itemKey(next.itemHrid, next.enhancementLevel) : ""),
-						showToast(
-							next
-								? t9(
-										`${procurement3.resolveItemName(item.itemHrid)} 已补齐，下一项：${next.name}`,
-										`${procurement3.resolveItemName(item.itemHrid)} fulfilled. Next: ${next.name}`,
-									)
-								: t9("购物清单已全部补齐", "Shopping list fulfilled"),
-						),
+					(showToast(
+						next
+							? t9(
+									`${procurement3.resolveItemName(item.itemHrid)} 已补齐，下一项：${next.name}`,
+									`${procurement3.resolveItemName(item.itemHrid)} fulfilled. Next: ${next.name}`,
+								)
+							: t9("购物清单已全部补齐", "Shopping list fulfilled"),
+					),
 						updateMarketUi());
 				}),
 			),
@@ -25817,7 +25843,6 @@ ${locks}`
 		drawerOpen,
 		activeTab,
 		currentMarketTarget,
-		armedNextItem,
 		fulfilledNextKey,
 		marketSessionDone,
 		marketSessionActive,
@@ -25835,6 +25860,8 @@ ${locks}`
 		MARKET_SESSION_OPEN_GRACE_MS,
 		CART_ICON,
 		STAR_ICON,
+		PLAN_ROW_HTML,
+		PLAN_FOOTER_HTML,
 		SETTING_SECTIONS,
 		SETTING_DESCRIPTIONS,
 		init_procurement2 = __esm({
@@ -25857,7 +25884,6 @@ ${locks}`
 					(drawerOpen = !1),
 					(activeTab = "cart"),
 					(currentMarketTarget = ""),
-					(armedNextItem = ""),
 					(fulfilledNextKey = ""),
 					(marketSessionDone = /* @__PURE__ */ new Map()),
 					(marketSessionActive = !1),
@@ -25877,6 +25903,12 @@ ${locks}`
 						'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2 3h3l2.6 12.5a2 2 0 0 0 2 1.5h8.7a2 2 0 0 0 2-1.6L22 7H6"/></svg>'),
 					(STAR_ICON =
 						'<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>'));
+				((PLAN_ROW_HTML = `
+        <div class="row-top"><div class="plan-title"></div><span class="plan-status"></span></div>
+        <div class="progress"><span></span></div>
+        <div class="plan-meta"><span></span><span></span></div>
+        <div class="plan-actions"><button data-action="count"></button><button data-action="toggle"></button><button data-action="remove"></button></div>`),
+					(PLAN_FOOTER_HTML = '<span></span><button class="clear"></button>'));
 				((SETTING_SECTIONS = [
 					{
 						title: ["生产材料", "Production materials"],
@@ -26542,7 +26574,7 @@ ${locks}`
 		let groups = [...activeTrain.cartStepIndexes].map((index) => {
 				let step = activeTrain.steps[index];
 				return runtime.api.procurement
-					.calculateRequirements(step.actionHrid, step.count, { excludeActionHrids: /* @__PURE__ */ new Set() })
+					.calculateRequirements(step.actionHrid, step.count)
 					.materials.filter(
 						(material) => !(material.itemHrid === step.inputHrid && hasPlannedProducer(step.inputHrid)),
 					);
@@ -30736,6 +30768,27 @@ ${locks}`
 				((STORAGE_KEY = "MWITools_opinion_center_seen_announcements_v1"),
 					(ANNOUNCEMENTS = Object.freeze([
 						Object.freeze({
+							id: "26.4.25",
+							version: "26.4.25",
+							publishedAt: "2026-12-24",
+							title: Object.freeze({
+								zh: "26.4.25 更新公告",
+								en: "Version 26.4.25 update",
+							}),
+							body: Object.freeze({
+								zh: Object.freeze([
+									"行动队列：耗时与按钮同行，窄屏也能拖动和删除。预计结束时间扣除当前轮已用时间，行动完成后自动重算。",
+									"任务与采购：生产页和任务火车会计入本项目预留的材料，重复加购只补缺口。补齐后不再误报缺料。",
+									"购物车：一次完成多件时按实际次数更新项目，避免完工后重复补买。库存刷新时仍能加购、删除和清空项目。“下一项”按钮和快捷键都能切到最后一种材料。",
+								]),
+								en: Object.freeze([
+									"Action queue: Times stay beside drag and delete controls on narrow screens. Finish times account for elapsed progress and refresh after each cycle.",
+									"Tasks and shopping: Production and task trains count stock reserved for the same project. Adding again covers only the shortfall. Buying enough clears the warning.",
+									"Cart: Projects count every action completed in a cycle to avoid buying materials again. Add, delete and clear controls stay usable during inventory updates. Next and its shortcut reach the last material.",
+								]),
+							}),
+						}),
+						Object.freeze({
 							id: "26.4.24",
 							version: "26.4.24",
 							publishedAt: "2026-12-06",
@@ -32937,151 +32990,97 @@ ${locks}`
 		(links.forEach((link) => fragment.append(link)), targetNode.insertBefore(fragment, targetNode.firstChild));
 	}
 	function disconnectActionQueueObserver(root2 = null) {
-		return !activeActionQueueObserver ||
-			(root2 && activeActionQueueObserver.menu !== root2 && !root2.contains?.(activeActionQueueObserver.menu))
+		return !activeQueue || (root2 && activeQueue.menu !== root2 && !root2.contains?.(activeQueue.menu))
 			? !1
-			: (activeActionQueueObserver.frameId !== null &&
-					(globalThis.cancelAnimationFrame ?? clearTimeout)(activeActionQueueObserver.frameId),
-				clearTimeout(activeActionQueueObserver.retryId),
-				activeActionQueueObserver.observer.disconnect(),
-				(activeActionQueueObserver = null),
+			: (activeQueue.frameId !== null && (globalThis.cancelAnimationFrame ?? clearTimeout)(activeQueue.frameId),
+				clearTimeout(activeQueue.retryId),
+				activeQueue.observer.disconnect(),
+				activeQueue.menu.classList.remove("mwi-adaptive-queue"),
+				(activeQueue = null),
 				!0);
 	}
-	function scheduleActionQueueRefresh(added, { retry = !0 } = {}) {
-		let active = activeActionQueueObserver;
-		if (!active || active.menu !== added) return;
+	function scheduleActionQueueRefresh() {
+		let active = activeQueue;
+		if (!active) return;
+		let { menu } = active;
 		(active.frameId !== null && (globalThis.cancelAnimationFrame ?? clearTimeout)(active.frameId),
 			clearTimeout(active.retryId));
 		let requestFrame = globalThis.requestAnimationFrame ?? ((callback) => setTimeout(callback, 0));
 		active.frameId = requestFrame(() => {
-			if (activeActionQueueObserver !== active) return;
-			if (((active.frameId = null), !runtime.settings.get("actionQueue") || !added.isConnected)) {
-				disconnectActionQueueObserver(added);
-				return;
+			if (activeQueue === active) {
+				if (((active.frameId = null), !runtime.settings.get("actionQueue") || !menu.isConnected)) {
+					disconnectActionQueueObserver(menu);
+					return;
+				}
+				handleActionQueueMenueCalculateTime(menu)
+					? (active.retryCount = 0)
+					: active.retryCount < 4 &&
+						(active.retryId = setTimeout(scheduleActionQueueRefresh, [50, 100, 200, 350][active.retryCount++]));
 			}
-			let settled = handleActionQueueMenueCalculateTime(added);
-			retry && !settled && active.retryCount < 4
-				? ((active.retryCount += 1),
-					(active.retryId = setTimeout(
-						() => {
-							activeActionQueueObserver === active &&
-								added.isConnected &&
-								scheduleActionQueueRefresh(added, { retry: !0 });
-						},
-						[50, 100, 200, 350][active.retryCount - 1],
-					)))
-				: settled && (active.retryCount = 0);
 		});
-	}
-	function disconnectActionQueueObservers() {
-		disconnectActionQueueObserver();
 	}
 	function handleActionQueueMenue(added) {
 		if (!runtime.settings.get("actionQueue")) return;
 		let listDiv = added.querySelector(".QueuedActions_actions__2Lur6");
 		if (!listDiv) return;
-		if (activeActionQueueObserver?.menu === added) {
-			((activeActionQueueObserver.retryCount = 0), scheduleActionQueueRefresh(added));
+		if (activeQueue?.menu === added) {
+			((activeQueue.retryCount = 0), scheduleActionQueueRefresh());
 			return;
 		}
 		disconnectActionQueueObserver();
-		let observer = new MutationObserver(() => {
-			if (!runtime.settings.get("actionQueue") || !added.isConnected) {
-				disconnectActionQueueObserver(added);
-				return;
-			}
-			scheduleActionQueueRefresh(added);
-		});
-		((activeActionQueueObserver = {
+		let observer = new MutationObserver(scheduleActionQueueRefresh);
+		((activeQueue = {
 			menu: added,
 			observer,
 			frameId: null,
 			retryId: null,
 			retryCount: 0,
 		}),
-			observer.observe(listDiv, {
-				characterData: !1,
-				subtree: !1,
-				childList: !0,
-			}),
-			handleActionQueueMenueCalculateTime(added));
+			observer.observe(listDiv, { childList: !0 }),
+			handleActionQueueMenueCalculateTime(added) || scheduleActionQueueRefresh());
 	}
 	function handleActionQueueMenueCalculateTime(added) {
-		if (
-			(added.classList.add("mwi-adaptive-queue"),
-			added.style.setProperty("--mwi-queue-left", `${Math.max(0, added.getBoundingClientRect?.().left || 0)}px`),
-			!document.getElementById("mwi-adaptive-queue-style"))
-		) {
+		if ((added.classList.add("mwi-adaptive-queue"), !document.getElementById("mwi-adaptive-queue-style"))) {
 			let style = document.createElement("style");
 			((style.id = "mwi-adaptive-queue-style"),
 				(style.textContent = `
-      .mwi-adaptive-queue {
-        width: max-content !important;
-        max-width: min(calc(100vw - 24px), calc(100vw - var(--mwi-queue-left, 12px) - 12px)) !important;
-        box-sizing: border-box;
-      }
-      .mwi-adaptive-queue .QueuedActions_action__r3HlD {
-        min-width: 0;
-        max-width: 100%;
-        flex-wrap: wrap;
-        row-gap: 2px;
-      }
-      .mwi-adaptive-queue .script_actionTime {
-        flex: 0 0 100%;
-        grid-column: 1 / -1;
-        order: 1;
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-      .mwi-adaptive-queue [class*="count"], .mwi-adaptive-queue [class*="Count"] {
-        white-space: nowrap;
-        flex-shrink: 0;
-      }
-      .mwi-adaptive-queue [class*="name"], .mwi-adaptive-queue [class*="Name"] {
-        max-width: min(35vw, 300px);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
+      .mwi-adaptive-queue{width:max-content!important;min-width:min(280px,100%)!important;max-width:min(100%,calc(100vw - 24px))!important;box-sizing:border-box}
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD{min-width:0;flex-wrap:nowrap}
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD>button:last-of-type{order:1}
+      .mwi-adaptive-queue .script_actionTime{max-width:50%;font-size:.875em}
+      .mwi-adaptive-queue .script_actionTime,.mwi-adaptive-queue [class*=QueuedActions_text]>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     `),
 				document.head.append(style));
 		}
-		added.querySelectorAll('[class*="name"],[class*="Name"]').forEach((node) => {
+		added.querySelectorAll("[class*=QueuedActions_text]>span:last-child").forEach((node) => {
 			node.title = node.textContent;
 		});
-		let actionDivList = added.querySelectorAll("div.QueuedActions_action__r3HlD"),
+		let rows2 = added.querySelectorAll("div.QueuedActions_action__r3HlD"),
 			actions = orderCharacterActions(runtime.state.currentActionsHridList),
-			isZH3 = runtime.config.isZH;
-		if (!actionDivList.length && actions.length > 1) return !1;
-		if (actionDivList.length !== Math.max(0, actions.length - 1))
-			return (
-				console.error(
-					runtime.config.isZH
-						? "[MWITools] 行动队列提示中的行动数量不一致。"
-						: "[MWITools] Action count mismatch in the action queue tooltip.",
-				),
-				!1
-			);
-		let finitePrefixSeconds = 0,
+			{ isZH: isZH3 } = runtime.config;
+		if (rows2.length !== Math.max(0, actions.length - 1)) return !1;
+		let prefixSeconds = 0,
 			blockedBy = "",
 			now = Date.now();
 		for (let [index, actionObj] of actions.entries()) {
-			let queuedRow = index > 0 ? actionDivList[index - 1] : null,
+			let queuedRow = index > 0 ? rows2[index - 1] : null,
 				priorBlock = blockedBy,
 				actionHrid = String(actionObj.actionHrid ?? ""),
 				count = runtime.api.getActionRemainingCount(actionObj),
 				isInfinite = !Number.isFinite(count) || actionHrid.includes("/combat/"),
-				totalTimeSec = (
-					runtime.state.initData_actionDetailMap?.[actionHrid]
-						? runtime.api.projectActionTiming?.(actionHrid, isInfinite ? 1 / 0 : count)
-						: null
+				totalTimeSec = runtime.api.projectActionTiming?.(
+					actionObj,
+					isInfinite ? 1 / 0 : count,
+					index === 0 && !isInfinite
+						? runtime.api.getLiveActionTiming?.(document.querySelector('div[class*="Header_actionName"]'), actionObj)
+						: void 0,
 				)?.totalSeconds,
 				unavailable = !Number.isFinite(totalTimeSec);
 			if (
 				(priorBlock ||
 					(isInfinite || unavailable
 						? (blockedBy = isInfinite ? "infinite" : "unavailable")
-						: (finitePrefixSeconds += totalTimeSec)),
+						: (prefixSeconds += totalTimeSec)),
 				queuedRow)
 			) {
 				let output = queuedRow.querySelector("div.script_actionTime") ?? document.createElement("div");
@@ -33100,25 +33099,25 @@ ${locks}`
 									? "前序动作无法预计"
 									: "an earlier estimate is unavailable";
 					estimate = isZH3 ? `${duration}（完成时间未知：${reason}）` : `${duration} (finish time unknown: ${reason})`;
-				} else estimate = formatRemainingTiming(totalTimeSec, now + finitePrefixSeconds * 1e3, { isZH: isZH3, now });
-				(output.textContent !== estimate && (output.textContent = estimate),
+				} else estimate = formatRemainingTiming(totalTimeSec, now + prefixSeconds * 1e3, { isZH: isZH3, now });
+				(output.textContent !== estimate && (output.textContent = output.title = estimate),
 					output.parentElement !== queuedRow && queuedRow.append(output));
 			}
 		}
 		let currentTotal = added.parentElement?.querySelector(":scope > div#script_queueTotalTime"),
 			total = currentTotal ?? document.createElement("div");
 		((total.id = "script_queueTotalTime"), (total.style.color = runtime.config.SCRIPT_COLOR_MAIN));
-		let blockedText = blockedBy === "infinite" ? "∞" : runtime.config.isZH ? "无法预计" : "Unavailable",
+		let blockedText = blockedBy === "infinite" ? "∞" : isZH3 ? "无法预计" : "Unavailable",
 			totalText = blockedBy
-				? finitePrefixSeconds > 0
-					? `${formatRemainingDuration(finitePrefixSeconds, runtime.config.isZH)} + ${blockedText}`
+				? prefixSeconds > 0
+					? `${formatRemainingDuration(prefixSeconds, isZH3)} + ${blockedText}`
 					: blockedText
-				: formatRemainingTiming(finitePrefixSeconds, now + finitePrefixSeconds * 1e3, {
-						isZH: runtime.config.isZH,
+				: formatRemainingTiming(prefixSeconds, now + prefixSeconds * 1e3, {
+						isZH: isZH3,
 						now,
 					});
 		return (
-			(total.textContent = `${runtime.config.isZH ? "总时间：" : "Total time: "}${totalText}`),
+			(total.textContent = `${isZH3 ? "总时间：" : "Total time: "}${totalText}`),
 			currentTotal || added.insertAdjacentElement("afterend", total),
 			!0
 		);
@@ -33137,10 +33136,7 @@ ${locks}`
 			existing && handleActionQueueMenue(existing);
 			let observer = new MutationObserver((records) => {
 				for (let record of records) {
-					for (let removed of record.removedNodes ?? [])
-						activeActionQueueObserver?.menu &&
-							(removed === activeActionQueueObserver.menu || removed.contains?.(activeActionQueueObserver.menu)) &&
-							disconnectActionQueueObserver();
+					for (let removed of record.removedNodes ?? []) disconnectActionQueueObserver(removed);
 					for (let added of record.addedNodes ?? []) {
 						let menu = actionQueueMenuFromNode(added);
 						menu && handleActionQueueMenue(menu);
@@ -33166,7 +33162,7 @@ ${locks}`
 				"");
 	}
 	var THIRD_PARTY_LINKS,
-		activeActionQueueObserver,
+		activeQueue,
 		ACTION_QUEUE_MENU_SELECTOR,
 		init_navigation_action_queue = __esm({
 			"src/features/navigation-action-queue.js"() {
@@ -33205,16 +33201,14 @@ ${locks}`
 						url: "https://greasyfork.org/zh-CN/scripts/559347-mwi-talent-market",
 					},
 				];
-				((activeActionQueueObserver = null),
-					(ACTION_QUEUE_MENU_SELECTOR = "div.QueuedActions_queuedActionsEditMenu__3OoQH"));
-				runtime.onMessage("actions_updated", () => {
-					activeActionQueueObserver && scheduleActionQueueRefresh(activeActionQueueObserver.menu);
-				});
+				((activeQueue = null), (ACTION_QUEUE_MENU_SELECTOR = "div.QueuedActions_queuedActionsEditMenu__3OoQH"));
+				runtime.onMessage("actions_updated", scheduleActionQueueRefresh);
+				runtime.onMessage("action_completed", scheduleActionQueueRefresh);
 				Object.assign(runtime.api, {
 					add3rdPartyLinks,
 					disconnectActionQueueObserver,
-					disconnectActionQueueObservers,
-					getActiveActionQueueObserverCount: () => (activeActionQueueObserver === null ? 0 : 1),
+					disconnectActionQueueObservers: disconnectActionQueueObserver,
+					getActiveActionQueueObserverCount: () => (activeQueue === null ? 0 : 1),
 					getOriTextFromElement,
 					handleActionQueueMenue,
 					handleActionQueueMenueCalculateTime,
@@ -36618,7 +36612,7 @@ ${locks}`
 		return typeof value == "string" ? value : (value?.[runtime.config.isZH ? "zh" : "en"] ?? value?.en ?? "");
 	}
 	function currentVersion() {
-		return String(globalThis.GM_info?.script?.version ?? "26.4.24");
+		return String(globalThis.GM_info?.script?.version ?? "26.4.25");
 	}
 	function isTestBuild() {
 		let info = globalThis.GM_info?.script;

@@ -2,6 +2,27 @@ const STORAGE_KEY = "MWITools_opinion_center_seen_announcements_v1";
 
 export const ANNOUNCEMENTS = Object.freeze([
   Object.freeze({
+    id: "26.4.25",
+    version: "26.4.25",
+    publishedAt: "2026-12-24",
+    title: Object.freeze({
+      zh: "26.4.25 更新公告",
+      en: "Version 26.4.25 update",
+    }),
+    body: Object.freeze({
+      zh: Object.freeze([
+        "行动队列：耗时与按钮同行，窄屏也能拖动和删除。预计结束时间扣除当前轮已用时间，行动完成后自动重算。",
+        "任务与采购：生产页和任务火车会计入本项目预留的材料，重复加购只补缺口。补齐后不再误报缺料。",
+        "购物车：一次完成多件时按实际次数更新项目，避免完工后重复补买。库存刷新时仍能加购、删除和清空项目。“下一项”按钮和快捷键都能切到最后一种材料。",
+      ]),
+      en: Object.freeze([
+        "Action queue: Times stay beside drag and delete controls on narrow screens. Finish times account for elapsed progress and refresh after each cycle.",
+        "Tasks and shopping: Production and task trains count stock reserved for the same project. Adding again covers only the shortfall. Buying enough clears the warning.",
+        "Cart: Projects count every action completed in a cycle to avoid buying materials again. Add, delete and clear controls stay usable during inventory updates. Next and its shortcut reach the last material.",
+      ]),
+    }),
+  }),
+  Object.freeze({
     id: "26.4.24",
     version: "26.4.24",
     publishedAt: "2026-12-06",

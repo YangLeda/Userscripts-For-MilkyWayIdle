@@ -225,6 +225,58 @@ test("optional auto-expand opens the cart only after successful additions", () =
   runtime.api.procurement.setSetting("autoExpandOnAddEnabled", false);
 });
 
+test("project controls survive inventory redraws between pointer down and click", () => {
+  const procurement = runtime.api.procurement;
+  const root = document.querySelector("#mwitools-procurement-host").shadowRoot;
+  const plans = [3, 4].map((count) =>
+    procurement.createPlan("/actions/crafting/board", count, [
+      { itemHrid: "/items/nail", suggested: count * 2, purchasable: true },
+    ]),
+  );
+  const originalPrompt = globalThis.prompt;
+  const press = (button, duringPress = () => {}) => {
+    button.dispatchEvent(
+      new dom.window.MouseEvent("pointerdown", { bubbles: true }),
+    );
+    procurement.emit("inventory:change", { changes: [] });
+    duringPress();
+    assert.equal(button.isConnected, true, "redraw lost the pressed control");
+    button.dispatchEvent(
+      new dom.window.MouseEvent("pointerup", { bubbles: true }),
+    );
+    button.click();
+  };
+  try {
+    root.querySelector('.tab[data-tab="plans"]').click();
+    globalThis.prompt = () => "5";
+    press(root.querySelector('.plan-row [data-action="count"]'), () =>
+      procurement.recordActionCompletion({
+        actionHrid: "/actions/crafting/board",
+      }),
+    );
+    assert.equal(procurement.getPlans()[0].targetCount, 5);
+    assert.equal(procurement.getPlans()[0].progress, 1);
+    const toggle = root.querySelector('.plan-row [data-action="toggle"]');
+    press(toggle);
+    assert.equal(procurement.getPlans()[0].status, "completed");
+    press(toggle);
+    assert.equal(procurement.getPlans()[0].status, "active");
+    press(root.querySelector('.plan-row [data-action="remove"]'));
+    assert.deepEqual(
+      procurement.getPlans().map((plan) => plan.id),
+      [plans[1].id],
+    );
+    press(root.querySelector(".panel-footer .clear"));
+    assert.equal(procurement.getPlans().length, 0);
+    assert.equal(root.querySelector(".panel-footer .clear"), null);
+  } finally {
+    if (originalPrompt === undefined) delete globalThis.prompt;
+    else globalThis.prompt = originalPrompt;
+    for (const plan of plans) procurement.removePlan(plan.id);
+    root.querySelector('.tab[data-tab="cart"]').click();
+  }
+});
+
 test("cart rows and footer stay stable while pointer drag persists order", () => {
   const procurement = runtime.api.procurement;
   procurement.clearCart({ includeStarred: true });
@@ -625,6 +677,66 @@ test("sufficient materials keep their remaining quantity", () => {
   const badge = document.querySelector(".mwi-procurement-badge");
   assert.equal(badge.dataset.state, "ready");
   assert.match(badge.textContent, /^(余|Spare) /);
+});
+
+test("buying a project's missing materials restores its badge without releasing other reservations", () => {
+  const procurement = runtime.api.procurement;
+  const previous = procurement.getSettings().createPlansByDefault;
+  const input = document.querySelector(
+    'div[class*="SkillActionDetail_maxActionCountInput"] input',
+  );
+  const stack = {
+    id: "project-stock",
+    itemHrid: "/items/nail",
+    itemLocationHrid: "/item_locations/inventory",
+    enhancementLevel: 0,
+    count: 10,
+  };
+  runtime.state.initData_characterItems = [stack];
+  procurement.loadCharacterData("ui-character");
+  procurement.clearCart({ includeStarred: true });
+  procurement.setSetting("createPlansByDefault", true);
+  const badge = () => document.querySelector(".mwi-procurement-badge");
+  const button = () =>
+    document.querySelector(
+      "#mwitools-procurement-production .mwi-procurement-inline-button",
+    );
+  try {
+    input.value = "6";
+    runtime.api.renderProductionProcurement();
+    const add = button();
+    add.dispatchEvent(
+      new dom.window.MouseEvent("pointerdown", { bubbles: true }),
+    );
+    procurement.applyInventoryUpdates([
+      { ...stack, id: "other-stock", itemHrid: "/items/coin", count: 20 },
+    ]);
+    assert.equal(
+      add.isConnected,
+      true,
+      "unrelated inventory update lost the add button",
+    );
+    add.dispatchEvent(
+      new dom.window.MouseEvent("pointerup", { bubbles: true }),
+    );
+    add.click();
+    assert.equal(procurement.getPlans().length, 1);
+    assert.equal(procurement.getCartItem("/items/nail").quantity, 2);
+    procurement.applyInventoryUpdates([{ ...stack, count: 12 }]);
+    runtime.api.renderProductionProcurement();
+    assert.equal(procurement.getCartItems().length, 0);
+    assert.equal(badge().dataset.state, "ready");
+    assert.equal(button().disabled, true);
+    input.value = "3";
+    runtime.api.renderProductionProcurement();
+    assert.equal(badge().dataset.state, "missing");
+    assert.equal(button().disabled, false);
+  } finally {
+    for (const plan of procurement.getPlans()) procurement.removePlan(plan.id);
+    procurement.clearCart({ includeStarred: true });
+    procurement.setSetting("createPlansByDefault", previous);
+    input.value = "3";
+  }
 });
 
 test("production refresh reads live inventory and recalculates cart projects", () => {
@@ -1592,6 +1704,46 @@ test("next item follows four rows through two cycles, enhancement levels and reo
     document.querySelector(".mwi-procurement-nav-next").disabled,
     true,
   );
+  // The only pending row is still a valid destination after a purchase.
+  procurement.addToCart({ itemHrid: rows[1][0], quantity: 1 });
+  procurement.confirmMarketPurchase(rows[3][0], 1, rows[3][1]);
+  runtime.api.updateProcurementMarketUi();
+  const last = document.querySelector(".mwi-procurement-nav-next");
+  assert.equal(
+    last.disabled,
+    false,
+    "advance from the fulfilled row to the last material",
+  );
+  last.click();
+  assert.equal(host.state.marketViewOverrideData.itemHrid, rows[1][0]);
+  runtime.api.updateProcurementMarketUi();
+  assert.equal(
+    document.querySelector(".mwi-procurement-nav-next").disabled,
+    true,
+  );
+  procurement.addToCart({ itemHrid: rows[3][0], quantity: 1 });
+  procurement.setSetting("nextItemShortcut", { code: "KeyN", display: "N" });
+  runtime.api.updateProcurementMarketUi();
+  const shortcut = () =>
+    document.dispatchEvent(
+      new window.KeyboardEvent("keydown", {
+        code: "KeyN",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  const input = document.createElement("input");
+  panel.append(input);
+  input.focus();
+  assert.equal(shortcut(), true);
+  assert.equal(host.state.marketViewOverrideData.itemHrid, rows[1][0]);
+  input.remove();
+  assert.equal(shortcut(), false);
+  assert.equal(host.state.marketViewOverrideData.itemHrid, rows[3][0]);
+  runtime.api.updateProcurementMarketUi();
+  assert.equal(shortcut(), false);
+  assert.equal(host.state.marketViewOverrideData.itemHrid, rows[1][0]);
+  procurement.setSetting("nextItemShortcut", null);
   procurement.clearCart({ includeStarred: true });
   modal.remove();
   root.remove();
@@ -1809,7 +1961,9 @@ test("upgrade-chain shopping defaults to the direct predecessor and can use sele
   assert.match(upgradeBadge.textContent, /Need 3/);
   assert.equal(root.querySelector(".mwi-procurement-upgrade-item-state"), null);
   runtime.state.initData_characterItems[0].count = 5;
-  runtime.api.procurement.loadCharacterData("ui-character");
+  runtime.api.procurement.applyInventoryUpdates(
+    runtime.state.initData_characterItems,
+  );
   runtime.api.renderProductionProcurement();
   root = document.querySelector("#mwitools-procurement-production");
   upgradeBadge = panel.querySelector(".mwi-procurement-upgrade-badge");

@@ -660,7 +660,6 @@ export function addCurrentTrainStepToCart(
     const requirements = runtime.api.procurement.calculateRequirements(
       step.actionHrid,
       step.count,
-      { excludeActionHrids: new Set() },
     );
     return requirements.materials.filter(
       (material) =>

@@ -492,6 +492,57 @@ test("shop navigation falls back to native DOM and only prefills quantity", asyn
   document.body.replaceChildren();
 });
 
+test("task train shopping uses each matching project's stock only once across stops", async (t) => {
+  const procurement = runtime.api.procurement;
+  procurement.loadCharacterData("task-cart-reservations", [
+    { ...runtime.state.initData_characterItems[0], count: 2 },
+    { ...runtime.state.initData_characterItems[1], count: 7 },
+  ]);
+  t.after(() => {
+    train.cancelTrain();
+    procurement.loadCharacterData("train-character");
+  });
+  // Two nails belong to a different project. The two stops share the five left.
+  for (const [action, count] of [
+    ["final", 1],
+    ["final", 2],
+    ["supreme", 2],
+  ]) {
+    const hrid = `/actions/crafting/${action}`;
+    procurement.createPlan(
+      hrid,
+      count,
+      procurement.calculateRequirements(hrid, count).materials,
+    );
+  }
+  const plan = planning.createTrainPlan("/items/supreme", {
+    "/items/supreme": 2,
+  });
+  assert.equal(train.startTrain(plan, { navigateAction: () => true }), true);
+  const context = { input: { value: "2" } };
+  train.addCurrentTrainStepToCart(context);
+  assert.equal(
+    procurement.getCartItem("/items/nail"),
+    null,
+    "four nails already available",
+  );
+  train.notifyCurrentTrainStepQueued(context);
+  serverUpdatedQueue({
+    id: "queued-task-final",
+    actionHrid: "/actions/crafting/final",
+    maxCount: 2,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(train.getTrainState().index, 1);
+  train.addCurrentTrainStepToCart(context);
+  assert.equal(
+    procurement.getCartItem("/items/nail")?.quantity,
+    1,
+    "six needed, five available",
+  );
+  assert.equal(train.addCurrentTrainStepToCart(context).added, 0);
+});
+
 test("step shopping accumulates shared materials without buying train intermediates", async () => {
   runtime.api.procurement.clearCart({ includeStarred: true });
   const plan = planning.createTrainPlan(

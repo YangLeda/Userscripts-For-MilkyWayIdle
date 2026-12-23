@@ -6,7 +6,7 @@ import "../src/core/game-data.js";
 import "../src/core/state.js";
 import "../src/core/market.js";
 import "../src/core/asset-values.js";
-import "../src/core/message-state.js";
+import { completedActionCount } from "../src/core/message-state.js";
 import "../src/core/messages.js";
 
 test("wildcard message consumers receive each typed or non-JSON frame once", () => {
@@ -364,6 +364,29 @@ test("character, action and equipment messages update canonical state", () => {
     runtime.state.currentEquipmentMap["/item_locations/main_hand"],
     null,
   );
+});
+
+test("action progress uses the matching queue entry without replaying old counts", (t) => {
+  const actions = runtime.state.currentActionsHridList;
+  t.after(() => {
+    runtime.state.currentActionsHridList = actions;
+  });
+  runtime.state.currentActionsHridList = [{ id: 22, currentCount: 7 }];
+  const counts = [9, 9, 8, 10].map((currentCount) => {
+    const frame = {
+      type: "action_completed",
+      endCharacterAction: { id: "22", currentCount },
+    };
+    runtime.api.applyGameMessage(frame);
+    return completedActionCount(frame);
+  });
+  assert.deepEqual(counts, [2, 0, 0, 1]);
+  const unknown = {
+    type: "action_completed",
+    endCharacterAction: { id: 23, currentCount: 500 },
+  };
+  runtime.api.applyGameMessage(unknown);
+  assert.equal(completedActionCount(unknown), 1);
 });
 
 test("action updates merge by string id, deduplicate, and follow ordinal order", () => {

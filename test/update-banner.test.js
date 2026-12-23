@@ -128,9 +128,9 @@ test("the latest version retains the 26.4.23 important update threshold", () => 
       true,
     );
   }
-  for (const version of ["26.4.23", "26.4.24"]) {
+  for (const installed of ["26.4.23", "26.4.24", version]) {
     assert.equal(
-      runtime.api.shouldShowImportantUpdate(releaseManifest, version),
+      runtime.api.shouldShowImportantUpdate(releaseManifest, installed),
       false,
     );
   }
