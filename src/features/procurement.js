@@ -18,7 +18,6 @@ let shadow = null;
 let drawerOpen = false;
 let activeTab = "cart";
 let currentMarketTarget = "";
-let armedNextItem = "";
 let fulfilledNextKey = "";
 let marketSessionDone = new Map();
 let marketSessionActive = false;
@@ -640,10 +639,17 @@ export function sortProductionPlans(plans) {
   );
 }
 
+const PLAN_ROW_HTML = `
+        <div class="row-top"><div class="plan-title"></div><span class="plan-status"></span></div>
+        <div class="progress"><span></span></div>
+        <div class="plan-meta"><span></span><span></span></div>
+        <div class="plan-actions"><button data-action="count"></button><button data-action="toggle"></button><button data-action="remove"></button></div>`;
+
+const PLAN_FOOTER_HTML = '<span></span><button class="clear"></button>';
+
 function renderPlans(body) {
   const plans = sortProductionPlans(procurement.getPlans());
-  body.replaceChildren();
-  const footer = prepareFooter("plans");
+  const footer = prepareFooter(plans.length ? "plans" : "empty");
   if (!plans.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
@@ -651,46 +657,69 @@ function renderPlans(body) {
       "还没有生产项目。把生产缺料加入购物车时可以同时创建。",
       "No production projects yet. Create one when adding production materials.",
     );
-    body.append(empty);
+    body.replaceChildren(empty);
     return;
   }
-  for (const plan of plans) {
-    const row = document.createElement("article");
-    row.className = "plan-row";
+  body.querySelector(".empty")?.remove();
+  // An inventory or progress update can land between pointerdown and click.
+  const rows = new Map(
+    [...body.children].map((row) => [row.dataset.planId, row]),
+  );
+  for (const [index, plan] of plans.entries()) {
+    let row = rows.get(plan.id);
+    if (!row) {
+      row = document.createElement("article");
+      row.className = "plan-row";
+      row.dataset.planId = plan.id;
+      row.innerHTML = PLAN_ROW_HTML;
+    }
+    rows.delete(plan.id);
+    if (body.children[index] !== row)
+      body.insertBefore(row, body.children[index] ?? null);
+    const completed = plan.status === "completed";
+    const materials = Object.keys(plan.materials ?? {}).length;
     const percent = plan.targetCount
       ? Math.min(100, (plan.progress / plan.targetCount) * 100)
       : 0;
-    row.innerHTML = `
-      <div class="row-top"><div class="plan-title">${escapeHtml(plan.name)}</div><span class="plan-status">${plan.status === "completed" ? t("已完成", "Completed") : t("进行中", "Active")}</span></div>
-      <div class="progress"><span style="width:${percent}%"></span></div>
-      <div class="plan-meta"><span>${formatNumber(plan.progress)} / ${formatNumber(plan.targetCount)}</span><span>${Object.keys(plan.materials ?? {}).length} ${materialNoun(Object.keys(plan.materials ?? {}).length)}</span></div>
-      <div class="plan-actions"><button data-action="count">${t("修改次数", "Edit count")}</button><button data-action="toggle">${plan.status === "completed" ? t("重新打开", "Reopen") : t("完成", "Complete")}</button><button data-action="remove">${t("删除", "Delete")}</button></div>`;
-    row.querySelector('[data-action="count"]').addEventListener("click", () => {
+    row.querySelector(".plan-title").textContent = plan.name;
+    row.querySelector(".plan-status").textContent = completed
+      ? t("已完成", "Completed")
+      : t("进行中", "Active");
+    row.querySelector(".progress span").style.width = `${percent}%`;
+    const [progress, count] = row.querySelectorAll(".plan-meta span");
+    progress.textContent = `${formatNumber(plan.progress)} / ${formatNumber(plan.targetCount)}`;
+    count.textContent = `${materials} ${materialNoun(materials)}`;
+    const [edit, toggle, remove] = row.querySelectorAll("button");
+    edit.textContent = t("修改次数", "Edit count");
+    toggle.textContent = completed
+      ? t("重新打开", "Reopen")
+      : t("完成", "Complete");
+    remove.textContent = t("删除", "Delete");
+    edit.onclick = () => {
       const value = globalThis.prompt?.(
         t("输入新的目标次数", "Enter a new target count"),
         String(plan.targetCount),
       );
       if (value != null)
         procurement.updatePlan(plan.id, { targetCount: value });
-    });
-    row
-      .querySelector('[data-action="toggle"]')
-      .addEventListener("click", () => {
-        procurement.updatePlan(plan.id, {
-          status: plan.status === "completed" ? "active" : "completed",
-        });
+    };
+    toggle.onclick = () =>
+      procurement.updatePlan(plan.id, {
+        status: completed ? "active" : "completed",
       });
-    row
-      .querySelector('[data-action="remove"]')
-      .addEventListener("click", () => {
-        procurement.removePlan(plan.id);
-      });
-    body.append(row);
+    remove.onclick = () => procurement.removePlan(plan.id);
   }
-  footer.innerHTML = `<span>${t("生产项目", "Projects")} ${plans.length}</span><button class="clear">${t("清空项目", "Clear projects")}</button>`;
-  footer.querySelector(".clear").addEventListener("click", () => {
-    for (const plan of procurement.getPlans()) procurement.removePlan(plan.id);
-  });
+  for (const row of rows.values()) row.remove();
+  if (!footer.firstChild) {
+    footer.innerHTML = PLAN_FOOTER_HTML;
+    footer.querySelector(".clear").addEventListener("click", () => {
+      for (const plan of procurement.getPlans())
+        procurement.removePlan(plan.id);
+    });
+  }
+  footer.querySelector("span").textContent =
+    `${t("生产项目", "Projects")} ${plans.length}`;
+  footer.querySelector(".clear").textContent = t("清空项目", "Clear projects");
 }
 
 const SETTING_SECTIONS = [
@@ -1687,13 +1716,8 @@ function renderProductionProcurement() {
     context.count,
     settings.badgesEnabled,
     settings.upgradeChainEnabled,
-    materials.map((material) => [
-      material.itemHrid,
-      material.suggested,
-      material.owned,
-      material.locked,
-      material.cartQuantity,
-    ]),
+    // Predecessor stock can change while the chain's base materials stay the same.
+    chain?.stages ?? materials,
   ]);
   if (
     signature === lastProductionSignature &&
@@ -2467,7 +2491,6 @@ function clearMarketUi({ preserveSession = false, closeModal = false } = {}) {
     currentMarketTarget = "";
     fulfilledNextKey = "";
     currentMarketLevel = 0;
-    armedNextItem = "";
     marketSessionDone = new Map();
     if (shell) shell.dataset.marketSession = "false";
     if (closeModal && restoreHost) {
@@ -2561,6 +2584,23 @@ function prefillPurchaseModal() {
   }
 }
 
+function nextMarketItem(detectedCurrent) {
+  const items = pendingItems();
+  if (!items.length) return null;
+  const key = procurement.itemKey(
+    currentMarketTarget || detectedCurrent,
+    currentMarketLevel,
+  );
+  const indexOf = (target) =>
+    items.findIndex(
+      (item) =>
+        procurement.itemKey(item.itemHrid, item.enhancementLevel) === target,
+    );
+  const current = indexOf(key);
+  if (current < 0) return items[indexOf(fulfilledNextKey)] ?? items[0];
+  return items.length > 1 ? items[(current + 1) % items.length] : null;
+}
+
 function renderMarketNav(panel) {
   if (
     marketFeaturesSuppressed() ||
@@ -2613,28 +2653,7 @@ function renderMarketNav(panel) {
       badge: item.done ? "✓" : formatNumber(item.quantity),
     };
   });
-  const nextPending = () => {
-    const currentItems = pendingItems();
-    if (currentItems.length < 2) return null;
-    const key = procurement.itemKey(
-      currentMarketTarget || detectedCurrent,
-      currentMarketLevel,
-    );
-    const index = currentItems.findIndex(
-      (item) =>
-        procurement.itemKey(item.itemHrid, item.enhancementLevel) === key,
-    );
-    if (index < 0 && fulfilledNextKey) {
-      const next = currentItems.find(
-        (item) =>
-          procurement.itemKey(item.itemHrid, item.enhancementLevel) ===
-          fulfilledNextKey,
-      );
-      if (next) return next;
-    }
-    return currentItems[(index + 1) % currentItems.length];
-  };
-  const next = nextPending();
+  const next = nextMarketItem(detectedCurrent);
   const currentItem = items.find(
     (item) =>
       procurement.itemKey(item.itemHrid, item.enhancementLevel) === currentKey,
@@ -2694,9 +2713,8 @@ function renderMarketNav(panel) {
     nextButton.textContent = nextText;
     nextButton.disabled = !next;
     nextButton.addEventListener("click", () => {
-      const target = nextPending();
+      const target = nextMarketItem(detectedCurrent);
       if (target) openMarketplace(target.itemHrid, target.enhancementLevel);
-      armedNextItem = "";
     });
     const removeButton = document.createElement("button");
     removeButton.className = "mwi-procurement-nav-remove";
@@ -2761,30 +2779,30 @@ function shortcutMatches(event, shortcut) {
 }
 
 function handleShortcut(event) {
-  if (marketFeaturesSuppressed()) return;
-  const shortcut = procurement.getSettings().nextItemShortcut;
-  if (!armedNextItem || !shortcut || !shortcutMatches(event, shortcut)) return;
-  const active = document.activeElement;
-  if (active?.matches?.("input,textarea,select") || active?.isContentEditable) {
+  if (
+    !marketSessionActive ||
+    event.repeat ||
+    event.isComposing ||
+    marketFeaturesSuppressed()
+  )
     return;
-  }
-  const item = procurement
-    .getCartItems()
-    .find(
-      (candidate) =>
-        procurement.itemKey(candidate.itemHrid, candidate.enhancementLevel) ===
-          armedNextItem && candidate.quantity > 0,
-    );
-  const fallback = item ?? pendingItems().at(0);
-  armedNextItem = "";
-  if (!fallback) return;
+  const shortcut = procurement.getSettings().nextItemShortcut;
+  if (!shortcut || !shortcutMatches(event, shortcut)) return;
+  const active =
+    document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
+  if (active?.matches?.("input,textarea,select") || active?.isContentEditable)
+    return;
+  const panel = findMarketPanel();
+  if (!panel) return;
+  const next = nextMarketItem(currentMarketTarget || detectMarketItem(panel));
+  if (!next) return;
   event.preventDefault();
   event.stopPropagation();
-  openMarketplace(fallback.itemHrid, fallback.enhancementLevel);
+  openMarketplace(next.itemHrid, next.enhancementLevel);
 }
 
 function subscribeProcurement(scope) {
-  const rerender = ({ reason, added } = {}) => {
+  const rerender = ({ reason, added, plans } = {}) => {
     if (
       reason === "add" &&
       Number(added) > 0 &&
@@ -2794,7 +2812,8 @@ function subscribeProcurement(scope) {
       activeTab = "cart";
     }
     renderShell();
-    lastProductionSignature = "";
+    // A matching project changes the button even with unchanged stock.
+    if (plans) lastProductionSignature = "";
     renderProductionProcurement();
     updateMarketUi();
   };
@@ -2837,9 +2856,6 @@ function subscribeProcurement(scope) {
               candidate.enhancementLevel,
             ) === nextItemKey,
         ) ?? pendingItems().at(0);
-      armedNextItem = next
-        ? procurement.itemKey(next.itemHrid, next.enhancementLevel)
-        : "";
       showToast(
         next
           ? t(

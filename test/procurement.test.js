@@ -354,6 +354,215 @@ test("projects share inventory and remove their generated shopping quantities", 
   assert.deepEqual(procurement.getCartItems(), []);
 });
 
+test("a recipe can spend its own reservation while other projects keep theirs", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  const stack = { ...runtime.state.initData_characterItems[0], count: 7 };
+  procurement.loadCharacterData("own-reservation", [stack]);
+  const action = "/actions/crafting/board";
+  procurement.createPlan(action, 1);
+  const project = procurement.createPlan(action, 3);
+  procurement.addProjectRequirementsToCart(project.id);
+  assert.equal(procurement.getCartItem(stack.itemHrid).quantity, 1);
+  const [material] = procurement.calculateRequirements(action, 3).materials;
+  assert.equal(material.locked, 2);
+  assert.equal(material.shortage, 1);
+  assert.equal(material.addableShortage, 0);
+  assert.equal(
+    procurement.calculateRequirements(action, 3, {
+      excludeActionHrids: new Set(),
+    }).missingQuantity,
+    6,
+  );
+  procurement.applyInventoryUpdates([{ ...stack, count: 8 }]);
+  assert.equal(procurement.calculateRequirements(action, 3).missingQuantity, 0);
+  assert.equal(procurement.getCartItem(stack.itemHrid), null);
+});
+
+test("each upgrade stage excludes only the root project's reservation", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  const stack = { ...runtime.state.initData_characterItems[0], count: 11 };
+  procurement.loadCharacterData("chain-reservation", [stack]);
+  procurement.createPlan("/actions/crafting/board", 3);
+  const action = "/actions/crafting/final";
+  const chain = () => procurement.calculateUpgradeChain(action, 3);
+  const project = procurement.createPlan(action, 3, chain().leaves);
+  procurement.addProjectRequirementsToCart(project.id);
+  const material = chain().leaves.find(
+    ({ itemHrid }) => itemHrid === stack.itemHrid,
+  );
+  assert.equal(material.locked, 6);
+  assert.equal(material.shortage, 1);
+  assert.equal(material.addableShortage, 0);
+});
+
+test("reopening the remaining quest count reuses the active project", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  const stack = { ...runtime.state.initData_characterItems[0], count: 5 };
+  procurement.loadCharacterData("quest-resume", [stack]);
+  const actionHrid = "/actions/crafting/board";
+  const original = procurement.createPlan(actionHrid, 3);
+  procurement.addProjectRequirementsToCart(original.id);
+  runtime.dispatchMessage({
+    type: "action_completed",
+    endCharacterAction: { actionHrid, currentCount: 1 },
+    endCharacterItems: [{ ...stack, count: 3 }],
+  });
+  const { materials } = procurement.calculateRequirements(actionHrid, 2);
+  assert.equal(materials[0].shortage, 1);
+  assert.equal(materials[0].addableShortage, 0);
+  const resumed = procurement.createPlan(actionHrid, 2, materials);
+  assert.equal(resumed.id, original.id);
+  assert.equal(procurement.addProjectRequirementsToCart(resumed.id).added, 0);
+  assert.equal(procurement.getCartItem(stack.itemHrid).quantity, 1);
+});
+
+test("grouping train stops counts shared stock once and keeps unrelated locks", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  const stack = { ...runtime.state.initData_characterItems[0], count: 11 };
+  procurement.loadCharacterData("train-reservations", [stack]);
+  const action = "/actions/crafting/board";
+  const separate = procurement.createPlan(action, 1);
+  const stops = [2, 3];
+  for (const count of stops) procurement.createPlan(action, count);
+  const groups = stops.map(
+    (count) => procurement.calculateRequirements(action, count).materials,
+  );
+  for (const order of [groups, groups.slice().reverse()]) {
+    const [material] = procurement.aggregateRequirements(order);
+    assert.equal(material.shortage, 1);
+    assert.equal(material.effectiveOwned, 9);
+    assert.deepEqual(
+      material.lockedByPlans.map(({ id }) => id),
+      [separate.id],
+    );
+  }
+});
+
+test("six of seven actions leave exactly one recipe of demand", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  const stack = { ...runtime.state.initData_characterItems[0], count: 14 };
+  procurement.loadCharacterData("fractional-progress", [stack]);
+  const actionHrid = "/actions/crafting/board";
+  const project = procurement.createPlan(actionHrid, 7, [
+    { itemHrid: stack.itemHrid, suggested: 14, purchasable: true },
+  ]);
+  procurement.addProjectRequirementsToCart(project.id);
+  for (let currentCount = 1; currentCount <= 6; currentCount++) {
+    runtime.dispatchMessage({
+      type: "action_completed",
+      endCharacterAction: { actionHrid, currentCount },
+      endCharacterItems: [{ ...stack, count: 14 - 2 * currentCount }],
+    });
+  }
+  assert.equal(procurement.getCartItem(stack.itemHrid)?.quantity ?? 0, 0);
+});
+
+test("a five-action project finishes in three cycles without rebuying two recipes", (t) => {
+  const actions = runtime.state.currentActionsHridList;
+  const items = runtime.state.initData_characterItems;
+  t.after(() => {
+    runtime.state.currentActionsHridList = actions;
+    runtime.state.initData_characterItems = items;
+    procurement.loadCharacterData("character-a");
+  });
+  const stack = { ...items[0], count: 10 };
+  const actionHrid = "/actions/crafting/board";
+  runtime.state.currentActionsHridList = [];
+  runtime.api.applyGameMessage({
+    type: "actions_updated",
+    endCharacterActions: [{ id: 42, actionHrid, currentCount: 0, maxCount: 5 }],
+  });
+  runtime.state.initData_characterItems = [stack];
+  procurement.loadCharacterData("batch-count");
+  const project = procurement.createPlan(actionHrid, 5, [
+    { itemHrid: stack.itemHrid, suggested: 10, purchasable: true },
+  ]);
+  procurement.addProjectRequirementsToCart(project.id);
+  for (const currentCount of [1, 3, 5]) {
+    const frame = {
+      type: "action_completed",
+      endCharacterAction: {
+        id: "42",
+        actionHrid,
+        currentCount,
+        maxCount: 5,
+        isDone: false,
+      },
+      endCharacterItems: [{ ...stack, count: 10 - 2 * currentCount }],
+    };
+    runtime.api.applyGameMessage(frame);
+    runtime.dispatchMessage(frame);
+    assert.equal(procurement.getPlans()[0].progress, currentCount);
+    assert.equal(procurement.getCartItem(stack.itemHrid), null);
+  }
+  assert.equal(procurement.getPlans()[0].status, "completed");
+});
+
+test("bonus products do not inflate progress or duplicate it across sequential projects", (t) => {
+  const actions = runtime.state.currentActionsHridList;
+  const items = runtime.state.initData_characterItems;
+  t.after(() => {
+    runtime.state.currentActionsHridList = actions;
+    runtime.state.initData_characterItems = items;
+    procurement.loadCharacterData("character-a");
+  });
+  const actionHrid = "/actions/crafting/board";
+  runtime.state.currentActionsHridList = [
+    { id: 10, actionHrid, currentCount: 5 },
+  ];
+  runtime.state.initData_characterItems = [];
+  procurement.loadCharacterData("batch-projects");
+  procurement.createPlan(actionHrid, 1);
+  procurement.createPlan(actionHrid, 3);
+  const frame = {
+    type: "action_completed",
+    endCharacterAction: { id: "10", currentCount: 7, isDone: true },
+    endCharacterItems: [
+      {
+        id: "boards",
+        itemHrid: "/items/board",
+        itemLocationHrid: "/item_locations/inventory",
+        count: 4,
+      },
+    ],
+  };
+  runtime.api.applyGameMessage(frame);
+  runtime.dispatchMessage(frame);
+  assert.deepEqual(
+    procurement.getPlans().map(({ progress }) => progress),
+    [1, 1],
+  );
+  assert.equal(procurement.getInventoryCount("/items/board"), 4);
+});
+
+test("reconnecting reconciles project purchases with the new inventory", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  const stack = { ...runtime.state.initData_characterItems[0], count: 5 };
+  procurement.loadCharacterData("project-reconnect", [stack]);
+  const project = procurement.createPlan("/actions/crafting/board", 3);
+  procurement.addProjectRequirementsToCart(project.id);
+  procurement.addToCart({ itemHrid: "/items/nail", quantity: 2 });
+  assert.equal(procurement.getCartItem(stack.itemHrid).quantity, 1);
+  procurement.loadCharacterData("project-reconnect", [{ ...stack, count: 6 }]);
+  assert.equal(procurement.getCartItem(stack.itemHrid)?.quantity ?? 0, 0);
+  assert.equal(procurement.getCartItem("/items/nail").quantity, 2);
+  // Stock consumed offline is not evidence that the project needs to buy it again.
+  procurement.loadCharacterData("project-reconnect", []);
+  assert.equal(procurement.getCartItem(stack.itemHrid), null);
+});
+
+test("changing project ingredients removes obsolete shopping rows", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  procurement.loadCharacterData("project-edit", []);
+  const project = procurement.createPlan("/actions/crafting/board", 2, [
+    { itemHrid: "/items/nail", suggested: 4, purchasable: true },
+  ]);
+  procurement.addProjectRequirementsToCart(project.id);
+  procurement.updatePlan(project.id, { targetCount: 3 });
+  assert.equal(procurement.getCartItem("/items/nail"), null);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 6);
+});
+
 test("fulfilled and cleared shopping rows leave production goals active", () => {
   for (const plan of procurement.getPlans()) procurement.removePlan(plan.id);
   procurement.clearCart({ includeStarred: true });

@@ -382,9 +382,15 @@ function applyActionsUpdated(payload) {
   runtime.state.currentActionsHridList = normalizeActionList(current);
 }
 
+const completionCounts = new WeakMap();
+
+export function completedActionCount(payload) {
+  return completionCounts.get(payload) ?? 1;
+}
+
 function applyActionCompleted(payload) {
   const action = payload.endCharacterAction;
-  if (!action || action.isDone === true) return;
+  if (action?.id == null) return;
   const currentAction = runtime.state.currentActionsHridList.find(
     ({ id }) => String(id) === String(action.id),
   );
@@ -393,6 +399,12 @@ function applyActionCompleted(payload) {
     action.currentCount ?? action.completedCount ?? action.progressCount,
   );
   if (Number.isFinite(currentCount)) {
+    // One cycle can advance several actions. Keep the delta for this frame only.
+    const delta = currentCount - currentAction.currentCount;
+    if (Number.isFinite(delta)) {
+      completionCounts.set(payload, Math.max(0, delta));
+      if (delta <= 0) return;
+    }
     currentAction.currentCount = currentCount;
   }
 }

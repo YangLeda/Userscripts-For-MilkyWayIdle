@@ -79,33 +79,29 @@ function add3rdPartyLinks() {
   targetNode.insertBefore(fragment, targetNode.firstChild);
 }
 
-let activeActionQueueObserver = null;
+let activeQueue = null;
 const ACTION_QUEUE_MENU_SELECTOR =
   "div.QueuedActions_queuedActionsEditMenu__3OoQH";
 
 function disconnectActionQueueObserver(root = null) {
-  if (!activeActionQueueObserver) return false;
-  if (
-    root &&
-    activeActionQueueObserver.menu !== root &&
-    !root.contains?.(activeActionQueueObserver.menu)
-  ) {
+  if (!activeQueue) return false;
+  if (root && activeQueue.menu !== root && !root.contains?.(activeQueue.menu)) {
     return false;
   }
-  if (activeActionQueueObserver.frameId !== null) {
-    (globalThis.cancelAnimationFrame ?? clearTimeout)(
-      activeActionQueueObserver.frameId,
-    );
+  if (activeQueue.frameId !== null) {
+    (globalThis.cancelAnimationFrame ?? clearTimeout)(activeQueue.frameId);
   }
-  clearTimeout(activeActionQueueObserver.retryId);
-  activeActionQueueObserver.observer.disconnect();
-  activeActionQueueObserver = null;
+  clearTimeout(activeQueue.retryId);
+  activeQueue.observer.disconnect();
+  activeQueue.menu.classList.remove("mwi-adaptive-queue");
+  activeQueue = null;
   return true;
 }
 
-function scheduleActionQueueRefresh(added, { retry = true } = {}) {
-  const active = activeActionQueueObserver;
-  if (!active || active.menu !== added) return;
+function scheduleActionQueueRefresh() {
+  const active = activeQueue;
+  if (!active) return;
+  const { menu } = active;
   if (active.frameId !== null) {
     (globalThis.cancelAnimationFrame ?? clearTimeout)(active.frameId);
   }
@@ -113,148 +109,98 @@ function scheduleActionQueueRefresh(added, { retry = true } = {}) {
   const requestFrame =
     globalThis.requestAnimationFrame ?? ((callback) => setTimeout(callback, 0));
   active.frameId = requestFrame(() => {
-    if (activeActionQueueObserver !== active) return;
+    if (activeQueue !== active) return;
     active.frameId = null;
-    if (!runtime.settings.get("actionQueue") || !added.isConnected) {
-      disconnectActionQueueObserver(added);
+    if (!runtime.settings.get("actionQueue") || !menu.isConnected) {
+      disconnectActionQueueObserver(menu);
       return;
     }
-    const settled = handleActionQueueMenueCalculateTime(added);
-    if (retry && !settled && active.retryCount < 4) {
-      active.retryCount += 1;
-      active.retryId = setTimeout(
-        () => {
-          if (activeActionQueueObserver === active && added.isConnected) {
-            scheduleActionQueueRefresh(added, { retry: true });
-          }
-        },
-        [50, 100, 200, 350][active.retryCount - 1],
-      );
-    } else if (settled) {
+    if (handleActionQueueMenueCalculateTime(menu)) {
       active.retryCount = 0;
+    } else if (active.retryCount < 4) {
+      active.retryId = setTimeout(
+        scheduleActionQueueRefresh,
+        [50, 100, 200, 350][active.retryCount++],
+      );
     }
   });
-}
-
-function disconnectActionQueueObservers() {
-  disconnectActionQueueObserver();
 }
 
 function handleActionQueueMenue(added) {
   if (!runtime.settings.get("actionQueue")) return;
   const listDiv = added.querySelector(".QueuedActions_actions__2Lur6");
   if (!listDiv) return;
-  if (activeActionQueueObserver?.menu === added) {
-    activeActionQueueObserver.retryCount = 0;
-    scheduleActionQueueRefresh(added);
+  if (activeQueue?.menu === added) {
+    activeQueue.retryCount = 0;
+    scheduleActionQueueRefresh();
     return;
   }
   disconnectActionQueueObserver();
-  const observer = new MutationObserver(() => {
-    if (!runtime.settings.get("actionQueue") || !added.isConnected) {
-      disconnectActionQueueObserver(added);
-      return;
-    }
-    scheduleActionQueueRefresh(added);
-  });
-  activeActionQueueObserver = {
+  const observer = new MutationObserver(scheduleActionQueueRefresh);
+  activeQueue = {
     menu: added,
     observer,
     frameId: null,
     retryId: null,
     retryCount: 0,
   };
-  observer.observe(listDiv, {
-    characterData: false,
-    subtree: false,
-    childList: true,
-  });
-  handleActionQueueMenueCalculateTime(added);
+  observer.observe(listDiv, { childList: true });
+  if (!handleActionQueueMenueCalculateTime(added)) scheduleActionQueueRefresh();
 }
 
 function handleActionQueueMenueCalculateTime(added) {
   added.classList.add("mwi-adaptive-queue");
-  added.style.setProperty(
-    "--mwi-queue-left",
-    `${Math.max(0, added.getBoundingClientRect?.().left || 0)}px`,
-  );
+  // The popover is positioned after mount. Track its inner width as it moves.
   if (!document.getElementById("mwi-adaptive-queue-style")) {
     const style = document.createElement("style");
     style.id = "mwi-adaptive-queue-style";
     style.textContent = `
-      .mwi-adaptive-queue {
-        width: max-content !important;
-        max-width: min(calc(100vw - 24px), calc(100vw - var(--mwi-queue-left, 12px) - 12px)) !important;
-        box-sizing: border-box;
-      }
-      .mwi-adaptive-queue .QueuedActions_action__r3HlD {
-        min-width: 0;
-        max-width: 100%;
-        flex-wrap: wrap;
-        row-gap: 2px;
-      }
-      .mwi-adaptive-queue .script_actionTime {
-        flex: 0 0 100%;
-        grid-column: 1 / -1;
-        order: 1;
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-      .mwi-adaptive-queue [class*="count"], .mwi-adaptive-queue [class*="Count"] {
-        white-space: nowrap;
-        flex-shrink: 0;
-      }
-      .mwi-adaptive-queue [class*="name"], .mwi-adaptive-queue [class*="Name"] {
-        max-width: min(35vw, 300px);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
+      .mwi-adaptive-queue{width:max-content!important;min-width:min(280px,100%)!important;max-width:min(100%,calc(100vw - 24px))!important;box-sizing:border-box}
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD{min-width:0;flex-wrap:nowrap}
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD>button:last-of-type{order:1}
+      .mwi-adaptive-queue .script_actionTime{max-width:50%;font-size:.875em}
+      .mwi-adaptive-queue .script_actionTime,.mwi-adaptive-queue [class*=QueuedActions_text]>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     `;
     document.head.append(style);
   }
-  added.querySelectorAll('[class*="name"],[class*="Name"]').forEach((node) => {
-    node.title = node.textContent;
-  });
-  const actionDivList = added.querySelectorAll(
-    "div.QueuedActions_action__r3HlD",
-  );
+  added
+    .querySelectorAll("[class*=QueuedActions_text]>span:last-child")
+    .forEach((node) => {
+      node.title = node.textContent;
+    });
+  const rows = added.querySelectorAll("div.QueuedActions_action__r3HlD");
   const actions = orderCharacterActions(runtime.state.currentActionsHridList);
-  const isZH = runtime.config.isZH;
-  if (!actionDivList.length && actions.length > 1) return false;
-  if (actionDivList.length !== Math.max(0, actions.length - 1)) {
-    console.error(
-      runtime.config.isZH
-        ? "[MWITools] 行动队列提示中的行动数量不一致。"
-        : "[MWITools] Action count mismatch in the action queue tooltip.",
-    );
-    return false;
-  }
+  const { isZH } = runtime.config;
+  // React may not have rendered the latest websocket update yet.
+  if (rows.length !== Math.max(0, actions.length - 1)) return false;
 
-  let finitePrefixSeconds = 0;
+  let prefixSeconds = 0;
   let blockedBy = "";
   const now = Date.now();
   for (const [index, actionObj] of actions.entries()) {
-    const queuedRow = index > 0 ? actionDivList[index - 1] : null;
+    const queuedRow = index > 0 ? rows[index - 1] : null;
     const priorBlock = blockedBy;
     const actionHrid = String(actionObj.actionHrid ?? "");
     const count = runtime.api.getActionRemainingCount(actionObj);
     const isInfinite =
       !Number.isFinite(count) || actionHrid.includes("/combat/");
-    const detail = runtime.state.initData_actionDetailMap?.[actionHrid];
-    const timing = detail
-      ? runtime.api.projectActionTiming?.(
-          actionHrid,
-          isInfinite ? Infinity : count,
-        )
-      : null;
+    const timing = runtime.api.projectActionTiming?.(
+      actionObj,
+      isInfinite ? Infinity : count,
+      index === 0 && !isInfinite
+        ? runtime.api.getLiveActionTiming?.(
+            document.querySelector('div[class*="Header_actionName"]'),
+            actionObj,
+          )
+        : undefined,
+    );
     const totalTimeSec = timing?.totalSeconds;
     const unavailable = !Number.isFinite(totalTimeSec);
     if (!priorBlock) {
       if (isInfinite || unavailable) {
         blockedBy = isInfinite ? "infinite" : "unavailable";
       } else {
-        finitePrefixSeconds += totalTimeSec;
+        prefixSeconds += totalTimeSec;
       }
     }
 
@@ -284,11 +230,12 @@ function handleActionQueueMenueCalculateTime(added) {
       } else {
         estimate = formatRemainingTiming(
           totalTimeSec,
-          now + finitePrefixSeconds * 1000,
+          now + prefixSeconds * 1000,
           { isZH, now },
         );
       }
-      if (output.textContent !== estimate) output.textContent = estimate;
+      if (output.textContent !== estimate)
+        output.textContent = output.title = estimate;
       if (output.parentElement !== queuedRow) queuedRow.append(output);
     }
   }
@@ -300,21 +247,16 @@ function handleActionQueueMenueCalculateTime(added) {
   total.id = "script_queueTotalTime";
   total.style.color = runtime.config.SCRIPT_COLOR_MAIN;
   const blockedText =
-    blockedBy === "infinite"
-      ? "∞"
-      : runtime.config.isZH
-        ? "无法预计"
-        : "Unavailable";
+    blockedBy === "infinite" ? "∞" : isZH ? "无法预计" : "Unavailable";
   const totalText = blockedBy
-    ? finitePrefixSeconds > 0
-      ? `${formatRemainingDuration(finitePrefixSeconds, runtime.config.isZH)} + ${blockedText}`
+    ? prefixSeconds > 0
+      ? `${formatRemainingDuration(prefixSeconds, isZH)} + ${blockedText}`
       : blockedText
-    : formatRemainingTiming(
-        finitePrefixSeconds,
-        now + finitePrefixSeconds * 1000,
-        { isZH: runtime.config.isZH, now },
-      );
-  total.textContent = `${runtime.config.isZH ? "总时间：" : "Total time: "}${totalText}`;
+    : formatRemainingTiming(prefixSeconds, now + prefixSeconds * 1000, {
+        isZH,
+        now,
+      });
+  total.textContent = `${isZH ? "总时间：" : "Total time: "}${totalText}`;
   if (!currentTotal) added.insertAdjacentElement("afterend", total);
   return true;
 }
@@ -333,13 +275,7 @@ function observeActionQueueMenus(scope) {
     const observer = new MutationObserver((records) => {
       for (const record of records) {
         for (const removed of record.removedNodes ?? []) {
-          if (
-            activeActionQueueObserver?.menu &&
-            (removed === activeActionQueueObserver.menu ||
-              removed.contains?.(activeActionQueueObserver.menu))
-          ) {
-            disconnectActionQueueObserver();
-          }
+          disconnectActionQueueObserver(removed);
         }
         for (const added of record.addedNodes ?? []) {
           const menu = actionQueueMenuFromNode(added);
@@ -355,11 +291,8 @@ function observeActionQueueMenus(scope) {
     scope.event(document, "DOMContentLoaded", attach, { once: true });
 }
 
-runtime.onMessage("actions_updated", () => {
-  if (activeActionQueueObserver) {
-    scheduleActionQueueRefresh(activeActionQueueObserver.menu);
-  }
-});
+runtime.onMessage("actions_updated", scheduleActionQueueRefresh);
+runtime.onMessage("action_completed", scheduleActionQueueRefresh);
 
 function getOriTextFromElement(element) {
   if (!element) {
@@ -376,9 +309,8 @@ function getOriTextFromElement(element) {
 Object.assign(runtime.api, {
   add3rdPartyLinks,
   disconnectActionQueueObserver,
-  disconnectActionQueueObservers,
-  getActiveActionQueueObserverCount: () =>
-    activeActionQueueObserver === null ? 0 : 1,
+  disconnectActionQueueObservers: disconnectActionQueueObserver,
+  getActiveActionQueueObserverCount: () => (activeQueue === null ? 0 : 1),
   getOriTextFromElement,
   handleActionQueueMenue,
   handleActionQueueMenueCalculateTime,

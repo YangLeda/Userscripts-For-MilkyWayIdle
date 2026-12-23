@@ -232,13 +232,14 @@ function addStyles() {
   (document.head ?? document.documentElement).appendChild(style);
 }
 
-function getLiveActionTiming(host) {
+function getLiveActionTiming(host, action) {
+  if (action && !actionMatchesHeader(action, host)) return {};
   const currentAction =
     host?.closest?.('[class*="Header_currentAction"]') ?? host?.parentElement;
   const bar = currentAction?.querySelector?.(
     '[class*="ProgressBar_progressBar"]',
   );
-  if (!bar) return { durationPerAction: null, currentCycleRemaining: null };
+  if (!bar) return {};
 
   let durationPerAction = Number(bar.style?.getPropertyValue?.("--duration"));
   if (!Number.isFinite(durationPerAction) || durationPerAction <= 0) {
@@ -247,7 +248,7 @@ function getLiveActionTiming(host) {
     );
   }
   if (!Number.isFinite(durationPerAction) || durationPerAction <= 0) {
-    return { durationPerAction: null, currentCycleRemaining: null };
+    return {};
   }
 
   const active = bar.querySelector('[class*="ProgressBar_active"]');
@@ -257,10 +258,10 @@ function getLiveActionTiming(host) {
     : null;
   const match = String(transform ?? "").match(/^matrix(?:3d)?\(\s*(-?[\d.]+)/);
   const progress = match ? Number(match[1]) : null;
-  const currentCycleRemaining = Number.isFinite(progress)
+  const currentCycleRemainingSeconds = Number.isFinite(progress)
     ? durationPerAction * (1 - Math.min(1, Math.max(0, progress)))
     : durationPerAction;
-  return { durationPerAction, currentCycleRemaining };
+  return { durationPerAction, currentCycleRemainingSeconds };
 }
 
 function getNativeEnhancementCount(host, action) {
@@ -475,7 +476,6 @@ function renderActionDashboard() {
     clearActionDashboard();
     return null;
   }
-  const timing = getLiveActionTiming(host);
   let enhancementCount = getNativeEnhancementCount(host, current);
   if (isEnhancement) {
     if (enhancementTimingCache.identity !== identity) {
@@ -497,10 +497,7 @@ function renderActionDashboard() {
   const projection = runtime.api.projectAction(
     current,
     enhancementCount ?? undefined,
-    {
-      durationPerAction: timing.durationPerAction,
-      currentCycleRemainingSeconds: timing.currentCycleRemaining,
-    },
+    getLiveActionTiming(host),
   );
   let root = existingRoot;
   if (!root) {
