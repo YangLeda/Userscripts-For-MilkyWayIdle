@@ -147,3 +147,171 @@ test("simulator reads the latest battle across environments while game pages sta
   assert.equal(testServer.getItem("new_battle"), '{"type":"test"}');
   assert.equal(simulator.getItem("new_battle"), '{"type":"test"}');
 });
+
+const activeKey = "kikimeter:active:v2";
+const liveOrigin = "https://www.milkywayidle.com";
+
+test("the exact UTF-8 GM envelope is checked before evicting the active session", () => {
+  for (const delta of [-1, 0, 1]) {
+    const gm = new Map();
+    const store = createBattleStorage(createHost(liveOrigin, gm));
+    const active = { label: '牛🐮\n"\\\ud800', padding: "" };
+    const expected = {
+      version: 1,
+      revision: 1,
+      checkedOrigins: [],
+      environments: { live: { head: null, data: { [activeKey]: active } } },
+    };
+    const envelope = () =>
+      new globalThis.TextEncoder().encode(
+        JSON.stringify({ [BATTLE_STORAGE_KEY]: expected }),
+      ).length;
+    active.padding = "x".repeat(MAX_BATTLE_STORAGE_BYTES + delta - envelope());
+    assert.equal(envelope(), MAX_BATTLE_STORAGE_BYTES + delta);
+    const raw = JSON.stringify(active);
+    store.setItem(activeKey, raw);
+    if (delta > 0) delete expected.environments.live.data[activeKey];
+    assert.deepEqual(gm.get(BATTLE_STORAGE_KEY), expected);
+    assert.equal(store.status().bytes, envelope());
+    assert.equal(store.getItem(activeKey), delta > 0 ? null : raw);
+  }
+});
+
+test("a normal active save uses two whole serializations, retaining the preflight and verified readback", (t) => {
+  const host = createHost(liveOrigin, new Map());
+  const store = createBattleStorage(host);
+  store.setHead(head(battle("saved", "03", false, "some prior history")));
+  const read = t.mock.method(host, "GM_getValue");
+  const write = t.mock.method(host, "GM_setValue");
+  const stringify = JSON.stringify;
+  let count = 0;
+  t.mock.method(JSON, "stringify", (arg, ...rest) => {
+    if (arg?.environments || arg?.[BATTLE_STORAGE_KEY]) count++;
+    return stringify(arg, ...rest);
+  });
+  store.setItem(activeKey, '{"damage":20}');
+  assert.equal(count, 2);
+  assert.equal(read.mock.callCount(), 3);
+  assert.equal(write.mock.callCount(), 1);
+});
+
+test("a stale draft retries with the other tab's update and leaves the original object intact", () => {
+  const initial = {
+    version: 1,
+    revision: 3,
+    checkedOrigins: [],
+    environments: {
+      live: { head: null, data: { [activeKey]: { damage: 10 } } },
+    },
+  };
+  const before = globalThis.structuredClone(initial);
+  let stored = initial,
+    reads = 0,
+    writes = 0;
+  const store = createBattleStorage({
+    GM_getValue() {
+      if (++reads === 2)
+        stored = { ...stored, revision: 4, checkedOrigins: [liveOrigin] };
+      return stored;
+    },
+    GM_setValue(key, next) {
+      writes++;
+      stored = next;
+    },
+  });
+  store.setItem(activeKey, '{"damage":20}');
+  assert.equal(reads, 5);
+  assert.equal(writes, 1);
+  assert.deepEqual(initial, before);
+  assert.deepEqual(stored.checkedOrigins, [liveOrigin]);
+  assert.equal(stored.revision, 5);
+  assert.equal(stored.environments.live.data[activeKey].damage, 20);
+});
+
+test("eviction detaches both environments, retries failed writes and notifies only after verification", () => {
+  const initial = {
+    version: 1,
+    revision: 2,
+    checkedOrigins: [],
+    environments: {
+      live: {
+        data: {},
+        head: head(battle("old favorite", "01", true, "x".repeat(280000))),
+      },
+      test: {
+        data: {},
+        head: head(battle("newer", "02", false, "x".repeat(240000))),
+      },
+    },
+  };
+  const before = globalThis.structuredClone(initial);
+  let stored = initial,
+    writes = 0,
+    reads = 0;
+  const reports = [];
+  const store = createBattleStorage({
+    GM_getValue() {
+      reads++;
+      return stored;
+    },
+    GM_setValue(key, value) {
+      if (++writes === 2) stored = value;
+    },
+    console: { warn: (_, removed) => reports.push(removed) },
+  });
+  store.setItem(activeKey, '{"damage":20}');
+  assert.equal(reads, 6);
+  assert.equal(writes, 2);
+  assert.deepEqual(initial, before);
+  assert.deepEqual(reports, [{ history: 1, favorites: 0 }]);
+  assert.deepEqual(stored.environments.live.data, {});
+  assert.deepEqual(
+    stored.environments.live.head,
+    initial.environments.live.head,
+  );
+  assert.deepEqual(stored.environments.test.head.entries, []);
+  assert.equal(
+    stored.environments.test.head.removedThrough,
+    Date.parse("2026-11-02T00:00:00Z"),
+  );
+});
+
+test("a mismatched readback at the correct revision exhausts three attempts", () => {
+  let reads = 0,
+    writes = 0,
+    stored;
+  const store = createBattleStorage({
+    GM_getValue(key, fallback) {
+      reads++;
+      return stored ?? fallback;
+    },
+    GM_setValue(key, value) {
+      writes++;
+      stored = globalThis.structuredClone(value);
+      delete stored.environments.live.data[activeKey];
+    },
+  });
+  assert.throws(
+    () => store.setItem(activeKey, '{"heal":10}'),
+    /verification failed|写入校验失败/,
+  );
+  assert.equal(reads, 9);
+  assert.equal(writes, 3);
+});
+
+test("bad data cannot bypass the budget or corrupt the previous in-memory snapshot", () => {
+  const store = createBattleStorage({});
+  store.setItem(activeKey, '{"count":1}');
+  const before = store.snapshot();
+  const circular = {};
+  circular.self = circular;
+  assert.throws(() => store.setItem(activeKey, circular), TypeError);
+  assert.throws(
+    () => store.restore({ ...before, extra: "牛".repeat(200000) }),
+    RangeError,
+  );
+  assert.deepEqual(store.snapshot(), before);
+  store.setItem(activeKey, "invalid-json");
+  assert.equal(store.getItem(activeKey), null);
+  assert.equal(battleStorageBytes(undefined), 2);
+});

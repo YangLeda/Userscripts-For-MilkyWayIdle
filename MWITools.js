@@ -618,7 +618,17 @@
 			}));
 	}
 	function battleStorageBytes(value) {
-		return new globalThis.TextEncoder().encode(JSON.stringify({ [BATTLE_STORAGE_KEY]: value })).length;
+		return byteLength(serialize(value));
+	}
+	function dataDraft(value) {
+		let record = (v) => v && typeof v == "object" && !Array.isArray(v) && !v.toJSON;
+		if (!record(value) || !record(value.environments) || !Number.isSafeInteger(value.revision ?? 0)) return clone(value);
+		let environments = { ...value.environments };
+		for (let [name, state] of Object.entries(environments)) {
+			if (!record(state) || !record(state.data)) return clone(value);
+			environments[name] = { ...state, data: { ...state.data } };
+		}
+		return { ...value, environments };
 	}
 	function createBattleStorage(host = globalThis) {
 		let memory = null,
@@ -632,11 +642,12 @@
 				environments: {},
 				checkedOrigins: [],
 			}),
-			read = () => {
+			source = () => {
 				let value = available2() ? host.GM_getValue(BATTLE_STORAGE_KEY, null) : memory;
 				if (value && (value.version !== 1 || !value.environments)) throw new TypeError("Invalid battle storage snapshot");
-				return value ? clone(value) : empty();
+				return value || empty();
 			},
+			read = () => clone(source()),
 			part = (value, env) => (value.environments[env] ??= { head: null, data: {} }),
 			report = (removed) => {
 				(!removed.history && !removed.favorites) ||
@@ -649,7 +660,7 @@
 							}),
 						));
 			};
-		function bound(value, checkHistory = !0) {
+		function bound(value, checkHistory, draft) {
 			let removed = { history: 0, favorites: 0 },
 				candidates = [];
 			for (let state of Object.values(value.environments))
@@ -659,38 +670,41 @@
 					let kept = new Set(state.head.entries.map(entryId));
 					for (let entry of original) kept.has(entryId(entry)) || ((state.head.removedThrough = Math.max(state.head.removedThrough || 0, time(entry))), removed[entry?.favorite ? "favorites" : "history"]++);
 				}
-			if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) return removed;
+			let encoded = serialize(value);
+			if ((draft && (value = JSON.parse(encoded)[BATTLE_STORAGE_KEY]), byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)) return { value, encoded, removed };
 			for (let state of Object.values(value.environments))
-				for (let key of Object.keys(state.data).sort((a, b) => Number(a.includes("active")) - Number(b.includes("active")))) {
-					if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) break;
-					delete state.data[key];
-				}
-			if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) return removed;
+				for (let key of Object.keys(state.data).sort((a, b) => Number(a.includes("active")) - Number(b.includes("active"))))
+					if ((delete state.data[key], (encoded = serialize(value)), byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)) return { value, encoded, removed };
 			for (let [env, state] of Object.entries(value.environments)) for (let entry of state.head?.entries ?? []) candidates.push({ env, entry });
 			candidates.sort((a, b) => +(a.entry.favorite === !0) - +(b.entry.favorite === !0) || time(a.entry) - time(b.entry));
 			for (let { env, entry } of candidates) {
-				if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) break;
 				let head = value.environments[env].head;
-				((head.entries = head.entries.filter((candidate) => candidate !== entry)), (head.removedThrough = Math.max(head.removedThrough || 0, time(entry))), removed[entry.favorite ? "favorites" : "history"]++);
+				if (
+					((head.entries = head.entries.filter((candidate) => candidate !== entry)),
+					(head.removedThrough = Math.max(head.removedThrough || 0, time(entry))),
+					removed[entry.favorite ? "favorites" : "history"]++,
+					(encoded = serialize(value)),
+					byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)
+				)
+					return { value, encoded, removed };
 			}
-			if (battleStorageBytes(value) > MAX_BATTLE_STORAGE_BYTES) throw new RangeError("Battle storage metadata exceeds its budget");
-			return removed;
+			throw new RangeError("Battle storage metadata exceeds its budget");
 		}
-		function write2(value, { checkHistory = !0, before = null } = {}) {
-			let removed = bound(value, checkHistory);
+		function write2(candidate, { checkHistory, before, draft }) {
+			let { value, encoded, removed } = bound(candidate, checkHistory, draft);
 			if (available2()) {
-				if ((before !== null && (host.GM_getValue(BATTLE_STORAGE_KEY, null)?.revision ?? 0) !== before) || (host.GM_setValue(BATTLE_STORAGE_KEY, value), JSON.stringify(host.GM_getValue(BATTLE_STORAGE_KEY, null)) !== JSON.stringify(value)))
-					return null;
-			} else memory = clone(value);
+				if ((before !== null && (host.GM_getValue(BATTLE_STORAGE_KEY, null)?.revision ?? 0) !== before) || (host.GM_setValue(BATTLE_STORAGE_KEY, value), serialize(host.GM_getValue(BATTLE_STORAGE_KEY, null)) !== encoded)) return null;
+			} else memory = draft ? value : JSON.parse(encoded)[BATTLE_STORAGE_KEY];
 			return (report(removed), value);
 		}
-		function mutate(update, checkHistory = !0) {
+		function mutate(update, { checkHistory = !0, jsonData = !0 } = {}) {
+			let draft = !checkHistory && jsonData;
 			for (let attempt = 0; attempt < 3; attempt++) {
-				let value = read(),
+				let value = draft ? dataDraft(source()) : read(),
 					before = value.revision ?? 0,
 					result = update(value);
 				value.revision = before + 1;
-				let committed = write2(value, { before, checkHistory });
+				let committed = write2(value, { before, checkHistory, draft });
 				if (committed) return { committed, result };
 			}
 			throw new Error(runtime.config.isZH ? "战斗存储写入校验失败。" : "Battle storage snapshot verification failed");
@@ -851,14 +865,20 @@
 			},
 			setItem(key, raw) {
 				let env = environment2();
-				mutate((value) => {
-					((part(value, env).data[key] = parse(raw)), key === "new_battle" && (value.lastBattleEnvironment = env));
-				}, !1);
+				mutate(
+					(value) => {
+						((part(value, env).data[key] = parse(raw)), key === "new_battle" && (value.lastBattleEnvironment = env));
+					},
+					{ checkHistory: !1, jsonData: typeof raw == "string" },
+				);
 			},
 			removeItem(key) {
-				mutate((value) => {
-					delete part(value, environment2()).data[key];
-				}, !1);
+				mutate(
+					(value) => {
+						delete part(value, environment2()).data[key];
+					},
+					{ checkHistory: !1 },
+				);
 			},
 			snapshot: read,
 			restore(snapshot) {
@@ -904,6 +924,8 @@
 		time,
 		entryId,
 		isBattleDataKey,
+		serialize,
+		byteLength,
 		battleStorage,
 		init_battle_storage = __esm({
 			"src/core/battle-storage.js"() {
@@ -925,7 +947,9 @@
 					}),
 					(time = (entry) => Date.parse(entry?.endedAt ?? entry?.date ?? entry?.startedAt) || 0),
 					(entryId = (entry) => String(entry?.id || entry?.combatKey || entry?.date || entry?.startedAt || "")));
-				isBattleDataKey = (key) => key === "new_battle" || /^kikimeter:(history|active|player-cache|class-debug|class-probe):/.test(key);
+				((isBattleDataKey = (key) => key === "new_battle" || /^kikimeter:(history|active|player-cache|class-debug|class-probe):/.test(key)),
+					(serialize = (value) => JSON.stringify({ [BATTLE_STORAGE_KEY]: value })),
+					(byteLength = (text) => new globalThis.TextEncoder().encode(text).length));
 				battleStorage = createBattleStorage();
 			},
 		});
