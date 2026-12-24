@@ -1,5 +1,26 @@
 [
   {
+    "id": "26.4.26",
+    "version": "26.4.26",
+    "publishedAt": "2026-12-24",
+    "title": {
+      "zh": "26.4.26 更新公告",
+      "en": "Version 26.4.26 update"
+    },
+    "body": {
+      "zh": [
+        "库存和玩家资料新增五维战斗雷达，保留原有战斗着装评分。进攻辅助和防御辅助显示真实收益，外圈分别为 30% 和 20%。点问号可查看公式。",
+        "组队 DPS 面板用紫色标出「增伤部分」。根据两小时战斗模拟，估算队友提供的直接增伤和易伤，把这部分伤害计给提供者。点击可切回原始伤害。",
+        "角色页适配新的标签布局，切换页面后仍可使用盈亏和规划。"
+      ],
+      "en": [
+        "Inventory and player profiles now show a five-axis combat radar alongside the existing Combat Gear Score. The outer rings mark 30% for offensive support and 20% for defensive support. Select the question mark to see the formulas.",
+        "The party DPS meter highlights estimated damage boosts in purple. A two-hour simulation estimates how much damage to credit to teammates who provide direct damage buffs or vulnerability effects. Select the label to switch back to raw damage.",
+        "Profit and planning tabs now work with the updated character tab layout."
+      ]
+    }
+  },
+  {
     "id": "26.4.25",
     "version": "26.4.25",
     "publishedAt": "2026-12-24",
