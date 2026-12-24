@@ -16711,8 +16711,8 @@ ${preview}`,
 	}
 	function getInventorySortUnitValue(itemHrid, enhancementLevel = 0, order = "fair") {
 		if (runtime.api.shouldExcludeItemFromAssets?.(itemHrid)) return 0;
-		let derivedValue = Number(runtime.api.getAssetValue?.(itemHrid, enhancementLevel)) || Number(runtime.api.getFairValue?.(itemHrid, enhancementLevel)) || 0;
-		return order === "ask" ? Number(runtime.api.getAskPrice?.(itemHrid, enhancementLevel)) || derivedValue : (order === "bid" && Number(runtime.api.getBidPrice?.(itemHrid, enhancementLevel))) || derivedValue;
+		let quote = order === "ask" ? runtime.api.getAskPrice?.(itemHrid, enhancementLevel) : order === "bid" ? runtime.api.getBidPrice?.(itemHrid, enhancementLevel) : 0;
+		return Number(quote) || Number(runtime.api.getAssetValue?.(itemHrid, enhancementLevel)) || Number(runtime.api.getFairValue?.(itemHrid, enhancementLevel)) || 0;
 	}
 	function getInventoryItemEnhancementLevel(itemElem) {
 		let levelText = itemElem?.querySelector?.('[class*="Item_enhancementLevel"]')?.textContent ?? "";
@@ -16796,6 +16796,13 @@ ${preview}`,
 		let sortItemsBy = (order) => {
 				let controls2 = invElem.parentElement?.querySelector("#script_inv_sort_controls");
 				controls2 && (controls2.dataset.sortOrder = order);
+				let ownedByStack = /* @__PURE__ */ new Map();
+				if (order !== "none")
+					for (let item of runtime.state.initData_characterItems ?? []) {
+						if (item?.itemLocationHrid !== "/item_locations/inventory") continue;
+						let key = `${item.itemHrid}:${Number(item.enhancementLevel || 0)}`;
+						ownedByStack.has(key) || ownedByStack.set(key, item);
+					}
 				for (let typeDiv of inventoryGrids(invElem)) {
 					let categoryButton = typeDiv.querySelector('[class*="Inventory_categoryButton"]'),
 						typeName = runtime.api.getOriTextFromElement?.(categoryButton) ?? categoryButton?.textContent ?? "",
@@ -16803,45 +16810,46 @@ ${preview}`,
 					if (!isSortableInventoryCategory(typeName, categoryHrid)) continue;
 					let label = typeDiv.querySelector('[class*="Inventory_label"]');
 					label && (label.style.order = Number.MIN_SAFE_INTEGER);
-					let sortableItems = [...typeDiv.querySelectorAll('[class*="Item_itemContainer"]')].map((itemElem, originalIndex) => {
+					let sortableItems = [];
+					for (let itemElem of typeDiv.querySelectorAll('[class*="Item_itemContainer"]')) {
 						let itemHrid = resolveEntityFromElement("item", itemElem),
 							enhancementLevel = getInventoryItemEnhancementLevel(itemElem),
-							countText = itemElem.querySelector('[class*="Item_count"]')?.textContent ?? "1",
-							parsedCount = runtime.api.parseCompactNumber?.(countText) ?? Number(countText),
-							owned = (runtime.state.initData_characterItems ?? []).find((item) => item.itemHrid === itemHrid && Number(item.enhancementLevel || 0) === enhancementLevel && item.itemLocationHrid === "/item_locations/inventory"),
-							itemCount = Number(owned ? owned.count : parsedCount),
-							values = {
-								ask: getInventorySortUnitValue(itemHrid, enhancementLevel, "ask") * itemCount,
-								bid: getInventorySortUnitValue(itemHrid, enhancementLevel, "bid") * itemCount,
-								fair: getInventorySortUnitValue(itemHrid, enhancementLevel, "fair") * itemCount,
-							};
-						itemElem.querySelector("#script_stack_price") ||
-							((itemElem.style.position = "relative"),
-							(itemElem.querySelector('[class*="Item_item"][class*="Item_clickable"]') ?? itemElem).insertAdjacentHTML(
-								"beforeend",
-								`<div
+							priceElem = itemElem.querySelector("#script_stack_price");
+						if (!priceElem) {
+							itemElem.style.position = "relative";
+							let priceElemHTML = `<div
                         id="script_stack_price"
                         style="z-index: 1; position: absolute; top: 2px; left: 2px; text-align: left;">
                     </div>`,
-							));
-						let priceElem = itemElem.querySelector("#script_stack_price");
-						return (
-							(itemElem.dataset.mwitoolsLocked = String(hasInventoryMark(itemHrid, enhancementLevel, "lock"))),
-							{
-								itemElem,
-								originalIndex,
-								priceElem,
-								values,
-								favorite: hasInventoryMark(itemHrid, enhancementLevel, "favorite"),
-							}
-						);
-					});
-					if (order === "none") {
-						for (let { itemElem, priceElem } of sortableItems) ((itemElem.style.order = 0), (priceElem.textContent = ""));
-						continue;
+								priceHost = itemElem.querySelector('[class*="Item_item"][class*="Item_clickable"]') ?? itemElem;
+							(priceHost.insertAdjacentHTML("beforeend", priceElemHTML), (priceElem = priceHost.lastElementChild));
+						}
+						let locked = String(hasInventoryMark(itemHrid, enhancementLevel, "lock"));
+						if ((itemElem.dataset.mwitoolsLocked !== locked && (itemElem.dataset.mwitoolsLocked = locked), order === "none")) {
+							(itemElem.style.order !== "0" && (itemElem.style.order = "0"), priceElem.textContent && (priceElem.textContent = ""));
+							continue;
+						}
+						let owned = ownedByStack.get(`${itemHrid}:${enhancementLevel}`),
+							count = owned?.count;
+						if (!owned) {
+							let text = itemElem.querySelector('[class*="Item_count"]')?.textContent ?? "1";
+							count = runtime.api.parseCompactNumber?.(text) ?? text;
+						}
+						sortableItems.push({
+							itemElem,
+							originalIndex: sortableItems.length,
+							priceElem,
+							value: getInventorySortUnitValue(itemHrid, enhancementLevel, order) * Number(count),
+							favorite: hasInventoryMark(itemHrid, enhancementLevel, "favorite"),
+						});
 					}
-					sortableItems.sort((left, right) => Number(right.favorite) - Number(left.favorite) || right.values[order] - left.values[order] || left.originalIndex - right.originalIndex);
-					for (let [rank, { itemElem, priceElem, values }] of sortableItems.entries()) ((itemElem.style.order = rank), (priceElem.textContent = Number.isFinite(values[order]) ? runtime.api.numberFormatter(values[order]) : "—"));
+					sortableItems.sort((left, right) => Number(right.favorite) - Number(left.favorite) || right.value - left.value || left.originalIndex - right.originalIndex);
+					for (let [rank, { itemElem, priceElem, value }] of sortableItems.entries()) {
+						let position = String(rank);
+						itemElem.style.order !== position && (itemElem.style.order = position);
+						let text = Number.isFinite(value) ? runtime.api.numberFormatter(value) : "—";
+						priceElem.textContent !== text && (priceElem.textContent = text);
+					}
 				}
 			},
 			controls = invElem.parentElement?.querySelector("#script_inv_sort_controls");

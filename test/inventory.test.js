@@ -1047,6 +1047,94 @@ test("market value sorting ranks every stack descending inside its category", as
   runtime.api.fetchMarketJSON = originalFetchMarketJSON;
 });
 
+test("sorting prices only its selected side and indexes the first matching stack for each level", async (t) => {
+  const host = document.createElement("section");
+  document.body.append(host);
+  const originalItems = runtime.state.initData_characterItems;
+  const originalNames = runtime.state.itemEnNameToHridMap;
+  const originalMarks = runtime.state.characterItemMarks;
+  const sort = runtime.settings.settingsMap.invSort;
+  const previous = sort.isTrue;
+  t.after(() => {
+    host.remove();
+    runtime.state.initData_characterItems = originalItems;
+    runtime.state.itemEnNameToHridMap = originalNames;
+    runtime.state.characterItemMarks = originalMarks;
+    sort.isTrue = previous;
+  });
+  sort.isTrue = true;
+  const itemHrid = "/items/test_blade";
+  const stack = {
+    itemHrid,
+    itemLocationHrid: "/item_locations/inventory",
+    count: 3,
+  };
+  runtime.state.initData_characterItems = [
+    { ...stack, itemLocationHrid: "/item_locations/main_hand", count: 500 },
+    stack,
+    { ...stack, count: 400 },
+    { ...stack, enhancementLevel: "5", count: 2 },
+  ];
+  runtime.state.itemEnNameToHridMap = { Blade: itemHrid };
+  runtime.state.characterItemMarks = [
+    { itemHrid, kind: "lock", minEnhancementLevel: 5, maxEnhancementLevel: 8 },
+  ];
+  host.innerHTML = `<div class="Inventory_items__test"><div class="Inventory_itemGrid__test">
+    <span class="Inventory_categoryButton__test">Equipment</span>
+    ${[0, 5, 8].map((level) => `<div class="Item_itemContainer__test"><svg aria-label="Blade"></svg><span class="Item_enhancementLevel__test">+${level}</span><span class="Item_count__test">2</span></div>`).join("")}
+    </div></div>`;
+  t.mock.method(runtime.api, "fetchMarketJSON", async () => ({
+    marketData: {},
+  }));
+  const fair = t.mock.method(runtime.api, "getAssetValue", (_id, level) =>
+    level === 0 ? 20 : 30,
+  );
+  const ask = t.mock.method(runtime.api, "getAskPrice", () => 9);
+  const bid = t.mock.method(runtime.api, "getBidPrice", () => 8);
+  await runtime.api.addInvSortButton(host.firstElementChild);
+  const controls = host.querySelector("#script_inv_sort_controls");
+  const nodes = [...host.querySelectorAll(".Item_itemContainer__test")];
+  const prices = () =>
+    nodes.map((n) => n.querySelector("#script_stack_price").textContent);
+  const calls = () => [fair, ask, bid].map((fn) => fn.mock.callCount());
+  controls.mwitoolsSortItemsBy("fair");
+  assert.deepEqual(prices(), ["60", "60", "60"]);
+  assert.deepEqual(
+    nodes.map((n) => n.style.order),
+    ["0", "1", "2"],
+  );
+  assert.deepEqual(calls(), [3, 0, 0]);
+  stack.count = 4;
+  controls.mwitoolsSortItemsBy("ask");
+  assert.deepEqual(prices(), ["36", "18", "18"]);
+  assert.deepEqual(calls(), [3, 3, 0]);
+  runtime.state.characterItemMarks.push({
+    itemHrid,
+    kind: "favorite",
+    minEnhancementLevel: 8,
+    maxEnhancementLevel: 8,
+  });
+  controls.mwitoolsSortItemsBy("bid");
+  assert.deepEqual(
+    nodes.map((n) => n.style.order),
+    ["1", "2", "0"],
+  );
+  assert.deepEqual(prices(), ["32", "16", "16"]);
+  assert.deepEqual(calls(), [3, 3, 3]);
+  runtime.state.characterItemMarks[0].minEnhancementLevel = 8;
+  controls.mwitoolsSortItemsBy("none");
+  assert.deepEqual(prices(), ["", "", ""]);
+  assert.deepEqual(
+    nodes.map((n) => n.dataset.mwitoolsLocked),
+    ["false", "false", "true"],
+  );
+  assert.deepEqual(
+    nodes.map((n) => n.style.order),
+    ["0", "0", "0"],
+  );
+  assert.deepEqual(calls(), [3, 3, 3]);
+});
+
 test("equipment sorting uses enhancement, stack size, and derived badge values", async () => {
   document.body.innerHTML = `<section><div class="Inventory_items__gear">
     <div><div class="Inventory_itemGrid__gear">

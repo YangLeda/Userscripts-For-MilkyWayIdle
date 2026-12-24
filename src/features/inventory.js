@@ -921,23 +921,18 @@ function getInventorySortUnitValue(
   order = "fair",
 ) {
   if (runtime.api.shouldExcludeItemFromAssets?.(itemHrid)) return 0;
-  const derivedValue =
+  const quote =
+    order === "ask"
+      ? runtime.api.getAskPrice?.(itemHrid, enhancementLevel)
+      : order === "bid"
+        ? runtime.api.getBidPrice?.(itemHrid, enhancementLevel)
+        : 0;
+  return (
+    Number(quote) ||
     Number(runtime.api.getAssetValue?.(itemHrid, enhancementLevel)) ||
     Number(runtime.api.getFairValue?.(itemHrid, enhancementLevel)) ||
-    0;
-  if (order === "ask") {
-    return (
-      Number(runtime.api.getAskPrice?.(itemHrid, enhancementLevel)) ||
-      derivedValue
-    );
-  }
-  if (order === "bid") {
-    return (
-      Number(runtime.api.getBidPrice?.(itemHrid, enhancementLevel)) ||
-      derivedValue
-    );
-  }
-  return derivedValue;
+    0
+  );
 }
 
 function getInventoryItemEnhancementLevel(itemElem) {
@@ -1060,6 +1055,16 @@ async function addInvSortButton(invElem) {
       "#script_inv_sort_controls",
     );
     if (controls) controls.dataset.sortOrder = order;
+    // Rebuild for each sort so trades and changes in stack size are visible.
+    // Keep the first matching inventory stack, just as Array.find did.
+    const ownedByStack = new Map();
+    if (order !== "none") {
+      for (const item of runtime.state.initData_characterItems ?? []) {
+        if (item?.itemLocationHrid !== "/item_locations/inventory") continue;
+        const key = `${item.itemHrid}:${Number(item.enhancementLevel || 0)}`;
+        if (!ownedByStack.has(key)) ownedByStack.set(key, item);
+      }
+    }
     for (const typeDiv of inventoryGrids(invElem)) {
       const categoryButton = typeDiv.querySelector(
         '[class*="Inventory_categoryButton"]',
@@ -1079,37 +1084,14 @@ async function addInvSortButton(invElem) {
       const label = typeDiv.querySelector('[class*="Inventory_label"]');
       if (label) label.style.order = Number.MIN_SAFE_INTEGER;
 
-      const itemElems = [
-        ...typeDiv.querySelectorAll('[class*="Item_itemContainer"]'),
-      ];
-      const sortableItems = itemElems.map((itemElem, originalIndex) => {
+      const sortableItems = [];
+      for (const itemElem of typeDiv.querySelectorAll(
+        '[class*="Item_itemContainer"]',
+      )) {
         const itemHrid = resolveEntityFromElement("item", itemElem);
         const enhancementLevel = getInventoryItemEnhancementLevel(itemElem);
-        const countText =
-          itemElem.querySelector('[class*="Item_count"]')?.textContent ?? "1";
-        const parsedCount =
-          runtime.api.parseCompactNumber?.(countText) ?? Number(countText);
-        const owned = (runtime.state.initData_characterItems ?? []).find(
-          (item) =>
-            item.itemHrid === itemHrid &&
-            Number(item.enhancementLevel || 0) === enhancementLevel &&
-            item.itemLocationHrid === "/item_locations/inventory",
-        );
-        const itemCount = owned ? Number(owned.count) : Number(parsedCount);
-        const values = {
-          ask:
-            getInventorySortUnitValue(itemHrid, enhancementLevel, "ask") *
-            itemCount,
-          bid:
-            getInventorySortUnitValue(itemHrid, enhancementLevel, "bid") *
-            itemCount,
-          fair:
-            getInventorySortUnitValue(itemHrid, enhancementLevel, "fair") *
-            itemCount,
-        };
-
-        // 价格角标
-        if (!itemElem.querySelector("#script_stack_price")) {
+        let priceElem = itemElem.querySelector("#script_stack_price");
+        if (!priceElem) {
           itemElem.style.position = "relative";
           const priceElemHTML = `<div
                         id="script_stack_price"
@@ -1120,44 +1102,54 @@ async function addInvSortButton(invElem) {
               '[class*="Item_item"][class*="Item_clickable"]',
             ) ?? itemElem;
           priceHost.insertAdjacentHTML("beforeend", priceElemHTML);
+          priceElem = priceHost.lastElementChild;
         }
-        const priceElem = itemElem.querySelector("#script_stack_price");
-        itemElem.dataset.mwitoolsLocked = String(
+        const locked = String(
           hasInventoryMark(itemHrid, enhancementLevel, "lock"),
         );
-        return {
-          itemElem,
-          originalIndex,
-          priceElem,
-          values,
-          favorite: hasInventoryMark(itemHrid, enhancementLevel, "favorite"),
-        };
-      });
-
-      if (order === "none") {
-        for (const { itemElem, priceElem } of sortableItems) {
-          itemElem.style.order = 0;
-          priceElem.textContent = "";
+        if (itemElem.dataset.mwitoolsLocked !== locked)
+          itemElem.dataset.mwitoolsLocked = locked;
+        if (order === "none") {
+          if (itemElem.style.order !== "0") itemElem.style.order = "0";
+          if (priceElem.textContent) priceElem.textContent = "";
+          continue;
         }
-        continue;
+        const owned = ownedByStack.get(`${itemHrid}:${enhancementLevel}`);
+        let count = owned?.count;
+        if (!owned) {
+          const text =
+            itemElem.querySelector('[class*="Item_count"]')?.textContent ?? "1";
+          count = runtime.api.parseCompactNumber?.(text) ?? text;
+        }
+        sortableItems.push({
+          itemElem,
+          originalIndex: sortableItems.length,
+          priceElem,
+          value:
+            getInventorySortUnitValue(itemHrid, enhancementLevel, order) *
+            Number(count),
+          favorite: hasInventoryMark(itemHrid, enhancementLevel, "favorite"),
+        });
       }
 
       sortableItems.sort(
         (left, right) =>
           Number(right.favorite) - Number(left.favorite) ||
-          right.values[order] - left.values[order] ||
+          right.value - left.value ||
           left.originalIndex - right.originalIndex,
       );
       for (const [
         rank,
-        { itemElem, priceElem, values },
+        { itemElem, priceElem, value },
       ] of sortableItems.entries()) {
         // CSS order only accepts integers. Assigning -stackValue broke sorting
         // whenever a market value contained decimals or exceeded CSS limits.
-        itemElem.style.order = rank;
-        priceElem.textContent = Number.isFinite(values[order])
-          ? runtime.api.numberFormatter(values[order])
+        const position = String(rank);
+        if (itemElem.style.order !== position) itemElem.style.order = position;
+        const text = Number.isFinite(value)
+          ? runtime.api.numberFormatter(value)
           : "—";
+        if (priceElem.textContent !== text) priceElem.textContent = text;
       }
     }
   };
