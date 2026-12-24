@@ -28,6 +28,13 @@ def import_sources(upstream):
     s=insert(s,'pub mod assist;', '\npub mod personal;\npub mod defense;')
     s=insert(s,'    aux: Option<Box<assist::Aux>>,','\n    bench: personal::Bench,\n    defense: Option<defense::Defense>,')
     s=insert(s,'            aux: None,','\n            bench: Default::default(),\n            defense: None,')
+    # The standalone curse report reads the engine's native attribution and
+    # damage counters. Only it stops before the first event past the horizon.
+    for field in ('it: Interner,', 'transfers: [[f64;11];11],', 'curse_credit: [[f64; 4];11],'):
+        s=added(s,'    '+field,'    pub(crate) '+field)
+    s=insert(s,'    aux: Option<Box<assist::Aux>>,','\n    pub(crate) exact_limit: bool,')
+    s=insert(s,'            aux: None,','\n            exact_limit: false,')
+    s=added(s,'if (hold || self.trial.is_some()) && e.time > limit', 'if (self.exact_limit || hold || self.trial.is_some()) && e.time > limit')
     # Preserve the personal engine's independent spawn stream, immortal attack target,
     # no-action healing dummies, and real-HP defense clock.
     s=added(s,'let o = total * self.rng.next();','let o = total * self.bench.spawn.as_mut().unwrap_or(&mut self.rng).next();')

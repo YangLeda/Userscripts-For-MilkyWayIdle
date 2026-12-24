@@ -251,3 +251,112 @@ impl Work {
         Ok(out)
     }
 }
+
+// Ordinary combat. No immortality, ranking shortcut or support dummy. This
+// entry never mutates the five-axis worker's cached catalog, team or player.
+#[no_mangle]
+pub extern "C" fn sim_party(ptr: *const u8, len: usize) -> *mut u8 {
+    send(request(ptr, len).and_then(party_report))
+}
+
+fn party_report(mut input: Value) -> Answer {
+    const LIMIT: f64 = 7_200_000_000_000.;
+    let frame = input.get_mut("frame").ok_or("missing frame")?;
+    let zone = &frame["zone"];
+    let info = &zone["combatZoneInfo"];
+    if !zone["hrid"].as_str().is_some_and(|s| s.starts_with("/actions/combat/"))
+        || !zone["difficultyTier"].as_u64().is_some_and(|n| n <= 5)
+        || !frame["trial"].is_null()
+        || !frame["labyrinth"].is_null()
+    {
+        return Err("expected a regular combat zone".into());
+    }
+    match info["isDungeon"].as_bool() {
+        Some(true) => {
+            let dungeon = &info["dungeonInfo"];
+            let random = dungeon["randomSpawnInfoMap"].as_object().ok_or("missing dungeon spawns")?;
+            if !dungeon["maxWaves"].as_u64().is_some_and(|n| n > 0)
+                || random.keys().any(|k| k.parse::<u64>().is_err())
+            {
+                return Err("invalid dungeon".into());
+            }
+        }
+        Some(false) if info["fightInfo"]["randomSpawnInfo"].is_object() => {}
+        _ => return Err("missing combat spawn data".into()),
+    }
+    let players = frame["players"].as_array_mut().ok_or("missing party")?;
+    let n = players.len();
+    if !(2..=5).contains(&n) {
+        return Err("expected 2 to 5 party members".into());
+    }
+    let mut casters = Vec::with_capacity(n);
+    for (i, p) in players.iter_mut().enumerate() {
+        *p = actor(p, i)?;
+        casters.push(p["equipStats"]["curse"].as_f64().unwrap_or(0.) > 0.);
+    }
+    frame["simulationTimeLimit"] = json!(LIMIT);
+    frame["enableHpMpVisualization"] = json!(false);
+    frame["omitWipeDetails"] = json!(true);
+    frame["observeWeapons"] = json!(false);
+    frame["traceLimit"] = json!(0);
+    let gd = GameData::from_json(input.get("gameData").ok_or("missing game data")?)?;
+    let mut sim = Sim::new(&gd, &input["frame"], false)?;
+    sim.exact_limit = true;
+    // Native control callbacks run every 4096 events. Bound malformed setups.
+    let blocks = std::cell::Cell::new(0);
+    sim.simulate_controlled(LIMIT, &|| {
+        blocks.set(blocks.get() + 1);
+        blocks.get() <= 1024
+    })?;
+    if sim.res.simulated_time != LIMIT {
+        return Err("incomplete party run".into());
+    }
+
+    // The native result's damage_totals also includes damageOverTime,
+    // retaliation and thorns. Player IDs were normalized by actor above.
+    let mut damage = vec![0.; n];
+    for (&(src, tgt), &amount) in &sim.res.damage_totals {
+        if sim.it.name(tgt).starts_with("player") { continue; }
+        let Some(id) = sim.it.name(src).strip_prefix("player") else { continue };
+        let pos = id.parse::<usize>().map_err(|_| "invalid damage source")?;
+        if !(1..=n).contains(&pos) || !amount.is_finite() || amount < 0. {
+            return Err("invalid player damage".into());
+        }
+        damage[pos - 1] += amount;
+    }
+
+    // Each cell is already included in the dealer's damage. The native
+    // allocator excludes self-buffs and divides shared curse by stack owner.
+    let mut adjusted = damage.clone();
+    let mut transfers = Vec::with_capacity(n);
+    let mut dot_bonus = Vec::with_capacity(n);
+    for (dealer, row) in sim.transfers[..n].iter().enumerate() {
+        let given = row[..n].iter().sum::<f64>();
+        let credit = sim.curse_credit[dealer];
+        let bonus = credit.iter().sum::<f64>();
+        if !bonus.is_finite() || given > bonus + 1e-6 || bonus > damage[dealer] + 1e-6 {
+            return Err("inconsistent curse attribution".into());
+        }
+        adjusted[dealer] -= given;
+        for (owner, &amount) in row[..n].iter().enumerate() {
+            if !amount.is_finite() || amount < 0.
+                || (amount != 0. && (dealer == owner || !casters[owner]))
+            {
+                return Err("invalid curse transfer".into());
+            }
+            adjusted[owner] += amount;
+        }
+        transfers.push(&row[..n]);
+        dot_bonus.push(credit[1]);
+    }
+    let total = damage.iter().sum::<f64>();
+    if !total.is_finite() || (adjusted.iter().sum::<f64>() - total).abs() > 1e-6 {
+        return Err("party damage must be conserved".into());
+    }
+    Ok(json!({
+        "damage": damage,
+        "transfers": transfers,
+        "dotBonus": dot_bonus,
+        "seconds": sim.res.simulated_time / 1e9
+    }))
+}
