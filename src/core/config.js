@@ -115,8 +115,8 @@ let settingsMap = {
   invWorth: {
     id: "invWorth",
     desc: isZH
-      ? "在库存搜索栏下方显示战斗分、战斗资产、生活评分和总资产。"
-      : "Show combat score, combat assets, skilling score and total assets below inventory search.",
+      ? "在库存搜索栏下方显示战斗分、战斗着装评分、生活评分和总资产。"
+      : "Show combat score, Combat Gear Score, skilling score and total assets below inventory search.",
     isTrue: true,
   },
   showInventoryCombatPower: {
@@ -126,7 +126,9 @@ let settingsMap = {
   },
   showInventoryCombatScore: {
     id: "showInventoryCombatScore",
-    desc: isZH ? "库存显示战斗资产" : "Show combat assets in Inventory.",
+    desc: isZH
+      ? "库存显示战斗着装评分"
+      : "Show Combat Gear Score in Inventory.",
     isTrue: true,
   },
   showInventorySkillingScore: {
@@ -791,8 +793,8 @@ const catalogRows = [
     "inventory",
     "资产与能力概览",
     "Assets and scores",
-    "在库存上方显示战斗分、战斗资产、生活评分和总资产明细。",
-    "Show combat score, combat assets, skilling score and total assets above inventory.",
+    "在库存上方显示战斗分、战斗着装评分、生活评分和总资产明细。",
+    "Show combat score, Combat Gear Score, skilling score and total assets above inventory.",
   ],
   [
     "showInventoryCombatPower",
@@ -805,8 +807,8 @@ const catalogRows = [
   [
     "showInventoryCombatScore",
     "inventory",
-    "库存战斗资产",
-    "Inventory combat assets",
+    "库存战斗着装评分",
+    "Inventory Combat Gear Score",
     "查看战斗房屋、已装备技能、装备和战斗神龛的估值明细。",
     "Show the value of combat housing, equipped abilities, gear and combat shrines.",
   ],

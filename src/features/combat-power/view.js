@@ -71,8 +71,8 @@ function polygon(scale) {
   return axes.map((_, i) => point(i, scale).join(",")).join(" ");
 }
 
-function radar(values, raw, role, isZH) {
-  const labels = isZH
+function axisLabels(isZH) {
+  return isZH
     ? ["攻击", "防御", "治疗", "进攻辅助", "防御辅助"]
     : [
         "Attack",
@@ -81,6 +81,10 @@ function radar(values, raw, role, isZH) {
         "Offensive support",
         "Defensive support",
       ];
+}
+
+function radar(values, raw, role, isZH) {
+  const labels = axisLabels(isZH);
   // Clockwise from healing. Keep offense on the left and defense on the right,
   // with each personal score above its team counterpart.
   const order = [2, 1, 4, 3, 0];
@@ -146,29 +150,95 @@ function radar(values, raw, role, isZH) {
   </svg>`;
 }
 
+function methodHtml(isZH) {
+  const labels = axisLabels(isZH);
+  const [personal, maps, attack, defense, healing, support, offense, guard] =
+    isZH
+      ? [
+          "前三项各以本职业 200 级、装备 +20 的参照为 100 分，可超过 100 分。",
+          "攻击和防御先逐图除以本职业同图参照，再加权。石头、暮光、地狱、巨龙 T3 各占 12.5%，星座神殿 T1 占 50%。",
+          "关闭特殊技能。攻击分 = 100 × √(加权 DPS 比值)。",
+          "有效承伤 =（生命值 + 60 秒有效自疗）× 减免前伤害 ÷ 实际承伤。加权比值乘 100。",
+          "对四名持续缺血队友的总 HPS ÷ 参照 HPS × 100。",
+          "辅助只测星座神殿 T1。你替换木桩加入固定的十人队，直接伤害和治疗归零。每 1% 计 1 分，负值按 0 分。",
+          "十名队友总 DPS 的提升幅度。",
+          "全队承伤的降幅，包含你自己。",
+        ]
+      : [
+          "The first three scores can exceed 100. Each uses a level 200 build with +20 gear for your class as its 100-point reference.",
+          "Attack and defense use ratios to your class reference on each map. Golem Cave, Twilight Zone, Infernal Abyss and Dragon Planet T3 count for 12.5% each, Constellation Temple T1 for 50%.",
+          "Special abilities are off. Score = 100 × √(weighted DPS ratio).",
+          "Effective HP = (HP + effective self-healing in 60 seconds) × incoming damage before mitigation ÷ damage taken. Multiply the weighted ratio by 100.",
+          "Total HPS delivered to four injured allies ÷ reference HPS × 100.",
+          "Support uses Constellation Temple T1. You replace a dummy alongside ten fixed allies, with your direct damage and healing disabled. Each 1% earns 1 point, with a minimum of 0.",
+          "Increase in the ten allies’ combined DPS.",
+          "Reduction in damage taken by the entire team, including you.",
+        ];
+  const row = (i, value) =>
+    `<div style="margin-top:5px"><strong style="color:#8eeee1">${labels[i]}</strong> ${value}</div>`;
+  return `${personal}<div style="margin-top:5px">${maps}</div>${row(0, attack)}${row(1, defense)}${row(2, healing)}
+    <div style="margin-top:7px;padding-top:7px;border-top:1px solid #324154">${support}</div>${row(3, offense)}${row(4, guard)}`;
+}
+
+// Keep the native help button outside the lazy simulation toggle.
+export function attachCombatPowerHelp(toggle, isZH = true, open = false) {
+  const title = isZH ? "五维评分方法" : "How combat scores work";
+  const doc = toggle.ownerDocument;
+  const heading = doc.createElement("div");
+  heading.style.cssText = "display:flex;align-items:center;gap:3px;min-width:0";
+  const method = doc.createElement("section");
+  method.id = toggle.id + "Help";
+  method.tabIndex = 0;
+  method.setAttribute("aria-label", title);
+  method.style.cssText =
+    "box-sizing:border-box;width:345px;max-width:100%;max-height:min(52vh,26rem);overflow:auto;white-space:normal;overflow-wrap:anywhere;text-align:left;background:#111f30;color:#cbdced;margin:3px auto 6px;border:1px solid #34475e;border-radius:8px;padding:9px 11px;font-size:.8rem;line-height:1.5";
+  const help = doc.createElement("button");
+  help.type = "button";
+  help.className = "mwi-power-help-toggle";
+  help.style.cssText =
+    "display:grid;place-items:center;flex:none;box-sizing:border-box;padding:0;width:20px;height:20px;min-width:0;min-height:0;border-radius:50%;border:1px solid #529996;color:#8eeee1;background:#163740;font:bold 13px/1 sans-serif;cursor:pointer;outline-offset:1px";
+  help.title = title;
+  help.setAttribute("aria-label", title);
+  help.setAttribute("aria-controls", method.id);
+  help.textContent = "?";
+  toggle.before(heading, method);
+  toggle.style.setProperty("width", "fit-content", "important");
+  toggle.style.minWidth = "0";
+  heading.append(toggle, help);
+  function show(visible) {
+    method.hidden = !visible;
+    method.style.display = visible ? "block" : "none";
+    help.setAttribute("aria-expanded", String(visible));
+    if (visible && !method.hasChildNodes()) method.innerHTML = methodHtml(isZH);
+  }
+  show(open);
+  help.addEventListener("click", (event) => {
+    event.stopPropagation();
+    show(method.hidden);
+  });
+  const close = (event) => {
+    if (event.key !== "Escape" || method.hidden) return;
+    event.stopPropagation();
+    show(false);
+    help.focus();
+  };
+  method.addEventListener("keydown", close);
+  help.addEventListener("keydown", close);
+}
+
 export function combatPowerHtml(result, isZH = true) {
   const reason = errorFor(result);
   if (reason) return statusHtml(reason, isZH);
   const role = roles[result.role][isZH ? 0 : 1];
-  const personal = isZH
-    ? "攻击、防御、治疗以本职业满级为 100 分。"
-    : "Attack, defense and healing use 100 as the full-level reference for this class.";
   const warning = isZH
     ? "战斗达到时限，攻击按已发生伤害估算。"
     : "Time limit reached. Attack is estimated from damage dealt so far.";
-  const support = isZH
-    ? "队友增伤或全队减伤每 1% 计 1 分，负值按 0 分。"
-    : "Each 1% gain in ally DPS or reduction in team damage taken gives 1 point, with a minimum of 0.";
-  const attack = isZH
-    ? "攻击分按五图相对 DPS 加权后开平方换算。"
-    : "Attack uses the square root of weighted relative DPS across five maps.";
   return `<div class="mwi-power" style="display:block;box-sizing:border-box;min-width:0;width:100%;max-width:345px;margin:3px auto 6px;border:1px solid #34475e;border-radius:8px;background:radial-gradient(ellipse at 50% 45%,#192f46 0%,#101b2b 70%);padding:7px 9px;color:#eaf4ff;text-align:left;line-height:1.2;white-space:normal;overflow-wrap:anywhere">
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:3px 7px;margin-bottom:5px;font-size:.88rem;font-weight:700;color:#f2f7ff">
       ${role}
       <small style="font-size:.67rem;font-weight:600;line-height:1.3;color:#8eeee1;background:#1a3b42;border-radius:3px;padding:1px 5px">${isZH ? "模拟" : "Simulated"}</small>
     </div>
     ${radar(result.values, result.raw, role, isZH)}
-    <div style="padding-top:5px;border-top:1px solid #324154;font-size:.7rem;line-height:1.4;color:#afc2d9" title="${attack}">${personal}<br>${support}</div>
     ${result.partial === true ? `<div style="font-size:.73rem;line-height:1.4;color:#ffcf8c;padding-top:4px">${warning}</div>` : ""}
   </div>`;
 }

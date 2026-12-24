@@ -2372,7 +2372,7 @@
 						},
 						invWorth: {
 							id: "invWorth",
-							desc: isZH ? "在库存搜索栏下方显示战斗分、战斗资产、生活评分和总资产。" : "Show combat score, combat assets, skilling score and total assets below inventory search.",
+							desc: isZH ? "在库存搜索栏下方显示战斗分、战斗着装评分、生活评分和总资产。" : "Show combat score, Combat Gear Score, skilling score and total assets below inventory search.",
 							isTrue: !0,
 						},
 						showInventoryCombatPower: {
@@ -2382,7 +2382,7 @@
 						},
 						showInventoryCombatScore: {
 							id: "showInventoryCombatScore",
-							desc: isZH ? "库存显示战斗资产" : "Show combat assets in Inventory.",
+							desc: isZH ? "库存显示战斗着装评分" : "Show Combat Gear Score in Inventory.",
 							isTrue: !0,
 						},
 						showInventorySkillingScore: {
@@ -2854,9 +2854,16 @@
 							"双击库存物品打开对应市场窗口；货币和战利品不响应。",
 							"Double-click an inventory item to open it in the marketplace; currencies and loot are excluded.",
 						],
-						["invWorth", "inventory", "资产与能力概览", "Assets and scores", "在库存上方显示战斗分、战斗资产、生活评分和总资产明细。", "Show combat score, combat assets, skilling score and total assets above inventory."],
+						["invWorth", "inventory", "资产与能力概览", "Assets and scores", "在库存上方显示战斗分、战斗着装评分、生活评分和总资产明细。", "Show combat score, Combat Gear Score, skilling score and total assets above inventory."],
 						["showInventoryCombatPower", "inventory", "库存战斗分", "Inventory combat score", "展开后模拟攻击、防御、治疗、进攻辅助和防御辅助。", "Expand to simulate attack, defense, healing, offensive support and defensive support."],
-						["showInventoryCombatScore", "inventory", "库存战斗资产", "Inventory combat assets", "查看战斗房屋、已装备技能、装备和战斗神龛的估值明细。", "Show the value of combat housing, equipped abilities, gear and combat shrines."],
+						[
+							"showInventoryCombatScore",
+							"inventory",
+							"库存战斗着装评分",
+							"Inventory Combat Gear Score",
+							"查看战斗房屋、已装备技能、装备和战斗神龛的估值明细。",
+							"Show the value of combat housing, equipped abilities, gear and combat shrines.",
+						],
 						["showInventorySkillingScore", "inventory", "库存生活评分", "Inventory skilling score", "独立显示或隐藏库存上方的生活评分。", "Show or hide Inventory skilling scores independently."],
 						["showInventoryTotalAssets", "inventory", "库存总资产与盈亏", "Inventory assets and P/L", "独立显示或隐藏库存上方的总资产、明细与盈亏。", "Show or hide Inventory total assets, details, and P/L independently."],
 						[
@@ -9982,8 +9989,11 @@
 	function polygon(scale) {
 		return axes.map((_, i) => point(i, scale).join(",")).join(" ");
 	}
+	function axisLabels(isZH3) {
+		return isZH3 ? ["攻击", "防御", "治疗", "进攻辅助", "防御辅助"] : ["Attack", "Defense", "Healing", "Offensive support", "Defensive support"];
+	}
 	function radar(values, raw, role, isZH3) {
-		let labels = isZH3 ? ["攻击", "防御", "治疗", "进攻辅助", "防御辅助"] : ["Attack", "Defense", "Healing", "Offensive support", "Defensive support"],
+		let labels = axisLabels(isZH3),
 			order = [2, 1, 4, 3, 0],
 			positions = [
 				[153, 14],
@@ -10025,21 +10035,80 @@
     <text x="302" y="14" text-anchor="end" fill="#a8bcd0" font-size="11.5">0 – ${maximum}</text>
   </svg>`;
 	}
+	function methodHtml(isZH3) {
+		let labels = axisLabels(isZH3),
+			[personal, maps, attack, defense, healing, support, offense, guard] = isZH3
+				? [
+						"前三项各以本职业 200 级、装备 +20 的参照为 100 分，可超过 100 分。",
+						"攻击和防御先逐图除以本职业同图参照，再加权。石头、暮光、地狱、巨龙 T3 各占 12.5%，星座神殿 T1 占 50%。",
+						"关闭特殊技能。攻击分 = 100 × √(加权 DPS 比值)。",
+						"有效承伤 =（生命值 + 60 秒有效自疗）× 减免前伤害 ÷ 实际承伤。加权比值乘 100。",
+						"对四名持续缺血队友的总 HPS ÷ 参照 HPS × 100。",
+						"辅助只测星座神殿 T1。你替换木桩加入固定的十人队，直接伤害和治疗归零。每 1% 计 1 分，负值按 0 分。",
+						"十名队友总 DPS 的提升幅度。",
+						"全队承伤的降幅，包含你自己。",
+					]
+				: [
+						"The first three scores can exceed 100. Each uses a level 200 build with +20 gear for your class as its 100-point reference.",
+						"Attack and defense use ratios to your class reference on each map. Golem Cave, Twilight Zone, Infernal Abyss and Dragon Planet T3 count for 12.5% each, Constellation Temple T1 for 50%.",
+						"Special abilities are off. Score = 100 × √(weighted DPS ratio).",
+						"Effective HP = (HP + effective self-healing in 60 seconds) × incoming damage before mitigation ÷ damage taken. Multiply the weighted ratio by 100.",
+						"Total HPS delivered to four injured allies ÷ reference HPS × 100.",
+						"Support uses Constellation Temple T1. You replace a dummy alongside ten fixed allies, with your direct damage and healing disabled. Each 1% earns 1 point, with a minimum of 0.",
+						"Increase in the ten allies’ combined DPS.",
+						"Reduction in damage taken by the entire team, including you.",
+					],
+			row = (i, value) => `<div style="margin-top:5px"><strong style="color:#8eeee1">${labels[i]}</strong> ${value}</div>`;
+		return `${personal}<div style="margin-top:5px">${maps}</div>${row(0, attack)}${row(1, defense)}${row(2, healing)}
+    <div style="margin-top:7px;padding-top:7px;border-top:1px solid #324154">${support}</div>${row(3, offense)}${row(4, guard)}`;
+	}
+	function attachCombatPowerHelp(toggle, isZH3 = !0, open = !1) {
+		let title = isZH3 ? "五维评分方法" : "How combat scores work",
+			doc = toggle.ownerDocument,
+			heading = doc.createElement("div");
+		heading.style.cssText = "display:flex;align-items:center;gap:3px;min-width:0";
+		let method = doc.createElement("section");
+		((method.id = toggle.id + "Help"),
+			(method.tabIndex = 0),
+			method.setAttribute("aria-label", title),
+			(method.style.cssText =
+				"box-sizing:border-box;width:345px;max-width:100%;max-height:min(52vh,26rem);overflow:auto;white-space:normal;overflow-wrap:anywhere;text-align:left;background:#111f30;color:#cbdced;margin:3px auto 6px;border:1px solid #34475e;border-radius:8px;padding:9px 11px;font-size:.8rem;line-height:1.5"));
+		let help = doc.createElement("button");
+		((help.type = "button"),
+			(help.className = "mwi-power-help-toggle"),
+			(help.style.cssText =
+				"display:grid;place-items:center;flex:none;box-sizing:border-box;padding:0;width:20px;height:20px;min-width:0;min-height:0;border-radius:50%;border:1px solid #529996;color:#8eeee1;background:#163740;font:bold 13px/1 sans-serif;cursor:pointer;outline-offset:1px"),
+			(help.title = title),
+			help.setAttribute("aria-label", title),
+			help.setAttribute("aria-controls", method.id),
+			(help.textContent = "?"),
+			toggle.before(heading, method),
+			toggle.style.setProperty("width", "fit-content", "important"),
+			(toggle.style.minWidth = "0"),
+			heading.append(toggle, help));
+		function show(visible2) {
+			((method.hidden = !visible2), (method.style.display = visible2 ? "block" : "none"), help.setAttribute("aria-expanded", String(visible2)), visible2 && !method.hasChildNodes() && (method.innerHTML = methodHtml(isZH3)));
+		}
+		(show(open),
+			help.addEventListener("click", (event) => {
+				(event.stopPropagation(), show(method.hidden));
+			}));
+		let close = (event) => {
+			event.key !== "Escape" || method.hidden || (event.stopPropagation(), show(!1), help.focus());
+		};
+		(method.addEventListener("keydown", close), help.addEventListener("keydown", close));
+	}
 	function combatPowerHtml(result, isZH3 = !0) {
 		let reason = errorFor(result);
 		if (reason) return statusHtml(reason, isZH3);
 		let role = roles[result.role][isZH3 ? 0 : 1],
-			personal = isZH3 ? "攻击、防御、治疗以本职业满级为 100 分。" : "Attack, defense and healing use 100 as the full-level reference for this class.",
-			warning = isZH3 ? "战斗达到时限，攻击按已发生伤害估算。" : "Time limit reached. Attack is estimated from damage dealt so far.",
-			support = isZH3 ? "队友增伤或全队减伤每 1% 计 1 分，负值按 0 分。" : "Each 1% gain in ally DPS or reduction in team damage taken gives 1 point, with a minimum of 0.",
-			attack = isZH3 ? "攻击分按五图相对 DPS 加权后开平方换算。" : "Attack uses the square root of weighted relative DPS across five maps.";
+			warning = isZH3 ? "战斗达到时限，攻击按已发生伤害估算。" : "Time limit reached. Attack is estimated from damage dealt so far.";
 		return `<div class="mwi-power" style="display:block;box-sizing:border-box;min-width:0;width:100%;max-width:345px;margin:3px auto 6px;border:1px solid #34475e;border-radius:8px;background:radial-gradient(ellipse at 50% 45%,#192f46 0%,#101b2b 70%);padding:7px 9px;color:#eaf4ff;text-align:left;line-height:1.2;white-space:normal;overflow-wrap:anywhere">
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:3px 7px;margin-bottom:5px;font-size:.88rem;font-weight:700;color:#f2f7ff">
       ${role}
       <small style="font-size:.67rem;font-weight:600;line-height:1.3;color:#8eeee1;background:#1a3b42;border-radius:3px;padding:1px 5px">${isZH3 ? "模拟" : "Simulated"}</small>
     </div>
     ${radar(result.values, result.raw, role, isZH3)}
-    <div style="padding-top:5px;border-top:1px solid #324154;font-size:.7rem;line-height:1.4;color:#afc2d9" title="${attack}">${personal}<br>${support}</div>
     ${result.partial === !0 ? `<div style="font-size:.73rem;line-height:1.4;color:#ffcf8c;padding-top:4px">${warning}</div>` : ""}
   </div>`;
 	}
@@ -10335,12 +10404,13 @@
 				((details.style.display = isCollapsed ? "block" : "none"), toggle.setAttribute("aria-expanded", String(isCollapsed)), isCollapsed && onOpen?.(details), icon && (icon.textContent = isCollapsed ? "↓" : "+"));
 			});
 		};
-		(bindToggle("toggleCombatPower_profile", "combatPower_profile", (details) =>
-			mountCombatPower(details, profile_shared_obj.profile, {
-				load: getCombatPower,
-				isZH: runtime.config.isZH,
-			}),
-		),
+		(attachCombatPowerHelp(panel.querySelector("#toggleCombatPower_profile"), runtime.config.isZH),
+			bindToggle("toggleCombatPower_profile", "combatPower_profile", (details) =>
+				mountCombatPower(details, profile_shared_obj.profile, {
+					load: getCombatPower,
+					isZH: runtime.config.isZH,
+				}),
+			),
 			bindToggle("toggleScores_profile", "buildScores_profile"),
 			bindToggle("toggleSkillingScores_profile", "skillingScores_profile"));
 	}
@@ -16583,6 +16653,7 @@ ${preview}`,
 				previousSummary = invElem.parentElement?.querySelector("#script_inventory_summary"),
 				previousPower = previousSummary?.querySelector("#inventoryCombatPower"),
 				wasPowerOpen = previousPower?.style.display === "block",
+				wasHelpOpen = previousSummary?.querySelector(".mwi-power-help-toggle")?.getAttribute("aria-expanded") === "true",
 				wasCombatScoreOpen = previousSummary?.querySelector("#buildScores")?.style.display === "block",
 				wasSkillingScoreOpen = previousSummary?.querySelector("#skillingScores")?.style.display === "block",
 				wasNetworthOpen = previousSummary?.querySelector("#netWorthDetails")?.style.display === "block";
@@ -16601,7 +16672,7 @@ ${preview}`,
             <div class="mwi-summary-details" id="inventoryCombatPower" style="display: none;" aria-live="polite" hidden></div>
           </section>
 
-          ${inventoryScoreCard(scores, "battle", runtime.config.isZH ? "战斗资产：" : "Combat assets: ")}
+          ${inventoryScoreCard(scores, "battle", runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: ")}
           ${inventoryScoreCard(scores, "skilling", runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: ")}
 
           <section class="mwi-summary-card mwi-summary-card--assets">
@@ -16642,8 +16713,9 @@ ${preview}`,
 			summary.dataset.empty = String([...summary.querySelectorAll(".mwi-summary-card")].every((card) => card.hidden));
 			let toggleScores = summary.querySelector("#toggleScores"),
 				combatDetails = summary.querySelector("#buildScores"),
-				togglePower = summary.querySelector("#toggleCombatPower"),
-				powerDetails = summary.querySelector("#inventoryCombatPower");
+				togglePower = summary.querySelector("#toggleCombatPower");
+			attachCombatPowerHelp(togglePower, runtime.config.isZH, wasHelpOpen);
+			let powerDetails = summary.querySelector("#inventoryCombatPower");
 			wasPowerOpen && !powerDetails.closest(".mwi-summary-card").hidden && (powerDetails.replaceWith(previousPower), (powerDetails = previousPower));
 			let toggleSkillingScores = summary.querySelector("#toggleSkillingScores"),
 				skillingScoreDetails = summary.querySelector("#skillingScores"),

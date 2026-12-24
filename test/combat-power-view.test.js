@@ -3,6 +3,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 
 import {
+  attachCombatPowerHelp,
   clearCombatPower,
   combatPowerHtml,
   mountCombatPower,
@@ -27,8 +28,7 @@ test("radar shows individual scores, extends the scale above 100, and localizes 
   assert.equal(chart.querySelectorAll("circle").length, 5);
   assert.match(chart.textContent, /0 – 125/);
   assert.match(chart.textContent, /-3.85%/);
-  assert.match(root.textContent, /本职业满级为 100 分/);
-  assert.match(root.textContent, /每 1% 计 1 分/);
+  assert.doesNotMatch(root.textContent, /本职业满级为 100 分|每 1% 计 1 分/);
   assert.doesNotMatch(root.textContent, /总分|达到时限|NaN|Infinity/);
   root.innerHTML = combatPowerHtml(
     { ...result, partial: true, values: [100, 72.47, 0, 14.05, 0] },
@@ -39,8 +39,49 @@ test("radar shows individual scores, extends the scale above 100, and localizes 
   assert.match(root.textContent, /Simulated/);
   assert.match(root.textContent, /Offensive support/);
   assert.match(root.textContent, /Time limit reached/);
+  assert.doesNotMatch(root.textContent, /Each 1%|full-level/);
   assert.match(combatPowerHtml({ ...result, partial: true }), /战斗达到时限/);
   assert.doesNotMatch(root.textContent, /[\u4E00-\u9FFF]/);
+});
+
+test("independent radar help has localized formulas and returns focus on Escape", () => {
+  for (const isZH of [true, false]) {
+    const root = panel();
+    root.innerHTML = '<button id="toggle"></button>';
+    const toggle = root.firstChild;
+    attachCombatPowerHelp(toggle, isZH);
+    const help = root.querySelector(".mwi-power-help-toggle");
+    const method = root.querySelector("#" + help.getAttribute("aria-controls"));
+    assert.equal(toggle.contains(help), false);
+    assert.equal(help.type, "button");
+    assert.equal(method.hidden, true);
+    assert.equal(method.childElementCount, 0);
+    help.click();
+    assert.equal(help.getAttribute("aria-expanded"), "true");
+    assert.equal(method.hidden, false);
+    const words = isZH
+      ? ["攻击", "防御", "治疗", "进攻辅助", "防御辅助", "60 秒", "每 1%"]
+      : [
+          "Attack",
+          "Defense",
+          "Healing",
+          "Offensive support",
+          "Defensive support",
+          "60 seconds",
+          "Each 1%",
+        ];
+    for (const word of [...words, "12.5%", "50%", "√", "DPS", "HPS"])
+      assert.ok(method.textContent.includes(word), word);
+    method.focus();
+    method.dispatchEvent(
+      new root.ownerDocument.defaultView.KeyboardEvent("keydown", {
+        key: "Escape",
+      }),
+    );
+    assert.equal(root.ownerDocument.activeElement, help);
+    assert.equal(method.hidden, true);
+    assert.equal(help.getAttribute("aria-expanded"), "false");
+  }
 });
 
 test("personal offense and defense sit above the matching support axes in both languages", () => {

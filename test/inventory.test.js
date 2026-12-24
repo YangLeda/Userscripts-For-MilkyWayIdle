@@ -422,7 +422,7 @@ test("inventory asset summaries rerender without restoring the removed header UI
   );
   assert.match(
     document.querySelector("#toggleScores").textContent,
-    /战斗资产：\s*6\.0/,
+    /战斗着装评分：\s*6\.0/,
   );
   assert.match(
     document.querySelector("#toggleCombatPower").textContent,
@@ -521,6 +521,18 @@ test("inventory asset summaries rerender without restoring the removed header UI
 
   document.querySelector("#toggleScores").click();
   assert.equal(document.querySelector("#buildScores").hidden, false);
+  const help = document.querySelector(
+    "#toggleCombatPower + .mwi-power-help-toggle",
+  );
+  help.click();
+  assert.equal(
+    document.getElementById(help.getAttribute("aria-controls")).hidden,
+    false,
+  );
+  assert.equal(
+    document.querySelector("#inventoryCombatPower").childElementCount,
+    0,
+  );
   assert.equal(document.querySelector("#inventoryCombatPower").hidden, true);
   document.querySelector("#toggleCombatPower").click();
   assert.equal(document.querySelector("#inventoryCombatPower").hidden, false);
@@ -554,12 +566,23 @@ test("inventory asset summaries rerender without restoring the removed header UI
   }
   assert.match(
     document.querySelector("#toggleScores").textContent,
-    /Combat assets:\s*6\.0/,
+    /Combat Gear Score:\s*6\.0/,
   );
   assert.match(
     document.querySelector("#toggleCombatPower").textContent,
     /Combat score/,
   );
+  const englishHelp = document.querySelector(
+    "#toggleCombatPower + .mwi-power-help-toggle",
+  );
+  assert.equal(englishHelp.getAttribute("aria-expanded"), "true");
+  assert.match(
+    document.getElementById(englishHelp.getAttribute("aria-controls"))
+      .textContent,
+    /60 seconds/,
+  );
+  englishHelp.click();
+  assert.equal(document.querySelector("#inventoryCombatPower").hidden, false);
   assert.match(
     document.querySelector("#buildScores").textContent,
     /Combat shrine:\s*—/,
@@ -744,7 +767,7 @@ test("inventory summary returns when the game reuses a processed inventory node"
   const restoredSummary = document.querySelector("#script_inventory_summary");
   assert.ok(restoredSummary);
   assert.match(restoredSummary.textContent, /战斗分/);
-  assert.match(restoredSummary.textContent, /战斗资产/);
+  assert.match(restoredSummary.textContent, /战斗着装评分/);
   assert.match(restoredSummary.textContent, /总资产/);
 });
 
@@ -1225,7 +1248,7 @@ test("all nine game languages leave inventory summary visibility to the native p
     assert.ok(summary, locale);
     assert.notEqual(summary.style.display, "none", locale);
     assert.match(summary.textContent, /战斗分/, locale);
-    assert.match(summary.textContent, /战斗资产/, locale);
+    assert.match(summary.textContent, /战斗着装评分/, locale);
     assert.match(summary.textContent, /生活着装评分/, locale);
     assert.match(summary.textContent, /总资产/, locale);
 

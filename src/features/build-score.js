@@ -2,7 +2,11 @@ import { runtime } from "../core/runtime.js";
 import { waitForProfilePanel } from "./profile-panel.js";
 import { gearScoreRows } from "./gear-score-rows.js";
 import { getCombatPower } from "./combat-power/service.js";
-import { combatPowerIcon, mountCombatPower } from "./combat-power/view.js";
+import {
+  attachCombatPowerHelp,
+  combatPowerIcon,
+  mountCombatPower,
+} from "./combat-power/view.js";
 
 const SCORE_UNIT = 1000000;
 
@@ -381,6 +385,10 @@ async function showBuildScoreOnProfile(profile_shared_obj) {
       }
     });
   };
+  attachCombatPowerHelp(
+    panel.querySelector("#toggleCombatPower_profile"),
+    runtime.config.isZH,
+  );
   bindToggle("toggleCombatPower_profile", "combatPower_profile", (details) =>
     mountCombatPower(details, profile_shared_obj.profile, {
       load: getCombatPower,

@@ -474,6 +474,13 @@ test("profile scores include tools and show unavailable values when hidden", asy
   const radar = document.querySelector("#toggleCombatPower_profile");
   const chart = document.querySelector("#combatPower_profile");
   assert.match(radar.textContent, /五维战力/);
+  const help = radar.parentElement.querySelector(".mwi-power-help-toggle");
+  help.click();
+  assert.match(
+    document.getElementById(help.getAttribute("aria-controls")).textContent,
+    /60 秒/,
+  );
+  help.click();
   assert.equal(radar.getAttribute("aria-expanded"), "false");
   assert.equal(chart.childElementCount, 0);
   radar.click();

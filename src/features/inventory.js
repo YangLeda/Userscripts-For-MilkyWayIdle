@@ -2,6 +2,7 @@ import { runtime } from "../core/runtime.js";
 import { getCombatPower } from "./combat-power/service.js";
 import { gearScoreRows } from "./gear-score-rows.js";
 import {
+  attachCombatPowerHelp,
   combatPowerIcon,
   clearCombatPower,
   mountCombatPower,
@@ -695,6 +696,10 @@ async function calculateNetworth(options = {}) {
       "#inventoryCombatPower",
     );
     const wasPowerOpen = previousPower?.style.display === "block";
+    const wasHelpOpen =
+      previousSummary
+        ?.querySelector(".mwi-power-help-toggle")
+        ?.getAttribute("aria-expanded") === "true";
     const wasCombatScoreOpen =
       previousSummary?.querySelector("#buildScores")?.style.display === "block";
     const wasSkillingScoreOpen =
@@ -721,7 +726,7 @@ async function calculateNetworth(options = {}) {
             <div class="mwi-summary-details" id="inventoryCombatPower" style="display: none;" aria-live="polite" hidden></div>
           </section>
 
-          ${inventoryScoreCard(scores, "battle", runtime.config.isZH ? "战斗资产：" : "Combat assets: ")}
+          ${inventoryScoreCard(scores, "battle", runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: ")}
           ${inventoryScoreCard(scores, "skilling", runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: ")}
 
           <section class="mwi-summary-card mwi-summary-card--assets">
@@ -779,6 +784,7 @@ async function calculateNetworth(options = {}) {
     const toggleScores = summary.querySelector("#toggleScores");
     const combatDetails = summary.querySelector("#buildScores");
     const togglePower = summary.querySelector("#toggleCombatPower");
+    attachCombatPowerHelp(togglePower, runtime.config.isZH, wasHelpOpen);
     let powerDetails = summary.querySelector("#inventoryCombatPower");
     // Asset history may rebuild the whole summary independently of combat changes.
     if (wasPowerOpen && !powerDetails.closest(".mwi-summary-card").hidden) {
