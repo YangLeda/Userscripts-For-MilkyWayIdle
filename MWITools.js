@@ -5782,6 +5782,32 @@
 				(runtime.state.guildDataLoaded = !0))
 			: markLoaded && (runtime.state.guildDataLoaded = !0);
 	}
+	function applyCombatGuild(payload, reset = !1) {
+		let previous = reset ? {} : (runtime.state.combatGuild ?? {}),
+			guildId = payload.guildId;
+		if ((guildId === void 0 && (guildId = payload.character?.guildId), guildId === void 0 && (guildId = payload.guild?.id), payload.guild === null || guildId === null || guildId === 0)) {
+			runtime.state.combatGuild = { guildId: null };
+			return;
+		}
+		if (previous.guildId === null && guildId == null && !payload.guild) return;
+		let current = previous.guildId === null || (previous.guildId != null && guildId != null && String(guildId) !== String(previous.guildId)) ? {} : previous;
+		guildId != null && (current.guildId = guildId);
+		for (let key of ["characterGuildBuffMap", "guildBuildingLevelMap"]) Object.hasOwn(payload, key) && ((current[key] = payload[key] ?? {}), current.characterGuildBuffMap && delete current.guildBuffLevelMap);
+		for (let [source, key] of [
+			[payload, "characterGuildBuffLevelMap"],
+			[payload, "characterGuildBuffLevelDict"],
+			[payload.guild, "characterGuildBuffLevelMap"],
+			[payload, "guildBuffLevelMap"],
+			[payload, "guildBuffLevelDict"],
+			[payload, "guildBuffLevels"],
+			[payload.sharableCharacter, "guildBuffLevelMap"],
+		])
+			if (!(!source || !Object.hasOwn(source, key))) {
+				current.guildBuffLevelMap = source[key] ?? {};
+				break;
+			}
+		runtime.state.combatGuild = current;
+	}
 	function applyCharacterData(payload) {
 		let characterId = payload.character?.id ?? payload.character?.characterID ?? payload.characterID ?? payload.characterSkills?.[0]?.characterID ?? "";
 		(String(runtime.state.currentCharacterId) !== String(characterId) && ((runtime.state.guildBuffLevels = {}), (runtime.state.guildDataLoaded = !1), (runtime.state.guild = null)),
@@ -5795,11 +5821,10 @@
 			(runtime.state.initData_characterHouseRoomMap = payload.characterHouseRoomMap),
 			(runtime.state.initData_actionTypeDrinkSlotsMap = payload.actionTypeDrinkSlotsMap),
 			(runtime.state.initData_characterAbilities = payload.characterAbilities),
-			(runtime.state.initData_characterAchievements = payload.characterAchievements ?? []),
-			(runtime.state.initData_characterTalismans = payload.characterTalismans ?? []),
+			(runtime.state.initData_characterAchievements = payload.characterAchievements ?? payload.achievements ?? []),
+			(runtime.state.initData_characterTalismans = payload.characterTalismans ?? payload.slottedTalismans ?? []),
 			(runtime.state.initData_talismanCombatStats = payload.talismanCombatStats),
-			(runtime.state.initData_characterGuildBuffMap = payload.characterGuildBuffMap),
-			(runtime.state.initData_guildBuildingLevelMap = payload.guildBuildingLevelMap),
+			applyCombatGuild(payload, !0),
 			(runtime.state.initData_myMarketListings = payload.myMarketListings ?? []),
 			(runtime.state.initData_combatAbilities = payload.combatUnit?.combatAbilities ?? payload.equippedAbilities ?? null),
 			(runtime.state.currentActionsHridList = normalizeActionList(payload.characterActions ?? [])),
@@ -5959,7 +5984,8 @@
 				)
 					continue;
 				let worn = runtime.state.currentEquipmentMap[item.itemLocationHrid];
-				(item.count === 0 && worn && (worn.itemHrid !== item.itemHrid || (worn.id != null && item.id != null && worn.id !== item.id))) || (runtime.state.currentEquipmentMap[item.itemLocationHrid] = item.count === 0 ? null : item);
+				(item.count === 0 && worn && (worn.itemHrid !== item.itemHrid || (worn.id != null && item.id != null ? worn.id !== item.id : item.enhancementLevel != null && (worn.enhancementLevel ?? 0) !== item.enhancementLevel))) ||
+					(runtime.state.currentEquipmentMap[item.itemLocationHrid] = item.count === 0 ? null : item);
 			}
 	}
 	function applyCharacterAbilitiesUpdated(payload) {
@@ -5974,16 +6000,27 @@
 		runtime.state.initData_characterAbilities = current;
 	}
 	function applyTalismansUpdated(payload) {
-		let byId = new Map((runtime.state.initData_characterTalismans ?? []).map((item) => [item.id, item]));
+		let snapshot = payload.characterTalismans ?? payload.slottedTalismans,
+			delta = payload.deletedTalismanIds?.length || payload.endCharacterTalismans?.length;
+		if (
+			(!Array.isArray(snapshot) && !delta && !Object.hasOwn(payload, "talismanCombatStats")) ||
+			((runtime.state.initData_talismanCombatStats = payload.talismanCombatStats), Array.isArray(snapshot) ? (runtime.state.initData_characterTalismans = snapshot) : delta || (runtime.state.initData_characterTalismans = []), !delta)
+		)
+			return;
+		let byId = new Map((runtime.state.initData_characterTalismans ?? []).filter(Boolean).map((item) => [item.id ?? item, item]));
 		for (let id2 of payload.deletedTalismanIds ?? []) byId.delete(id2);
-		for (let item of payload.endCharacterTalismans ?? []) byId.set(item.id, item);
-		((runtime.state.initData_characterTalismans = [...byId.values()]), (runtime.state.initData_talismanCombatStats = void 0));
+		for (let item of payload.endCharacterTalismans ?? []) item && byId.set(item.id ?? item, item);
+		runtime.state.initData_characterTalismans = [...byId.values()];
 	}
 	function applyAchievementsUpdated(payload) {
-		if (!payload.achievements?.length) return;
-		let current = runtime.state.initData_characterAchievements ?? [],
-			byHrid = Object.fromEntries(Object.entries(current).map(([key, entry]) => [entry.achievementHrid ?? key, entry]));
-		for (let entry of payload.achievements) byHrid[entry.achievementHrid] = entry;
+		let updates = payload.achievements ?? payload.characterAchievements;
+		if (!updates) return;
+		let byHrid = {};
+		for (let records of [runtime.state.initData_characterAchievements, updates])
+			for (let [key, entry] of Object.entries(records ?? {})) {
+				let hrid = entry?.achievementHrid ?? entry?.hrid ?? key;
+				typeof hrid == "string" && hrid.startsWith("/achievements/") && (byHrid[hrid] = entry);
+			}
 		runtime.state.initData_characterAchievements = byHrid;
 	}
 	function applyGameMessage(payload) {
@@ -6022,10 +6059,7 @@
 				runtime.api.applyMarketListings(payload);
 				break;
 			case "guild_updated":
-				(applyGuildData(payload, !0),
-					applyGuildSnapshot(payload),
-					(Object.hasOwn(payload, "guildBuildingLevelMap") || payload.guild === null) && (runtime.state.initData_guildBuildingLevelMap = payload.guildBuildingLevelMap),
-					(Object.hasOwn(payload, "characterGuildBuffMap") || payload.guild === null) && (runtime.state.initData_characterGuildBuffMap = payload.characterGuildBuffMap ?? {}));
+				(applyGuildData(payload, !0), applyGuildSnapshot(payload), applyCombatGuild(payload));
 				break;
 			case "house_rooms_updated":
 				((runtime.state.initData_characterHouseRoomMap = payload.characterHouseRoomMap ?? runtime.state.initData_characterHouseRoomMap), applyActionTypeBuffs(payload));
@@ -6041,7 +6075,7 @@
 				applyAchievementsUpdated(payload);
 				break;
 			case "guild_buffs_updated":
-				(Object.hasOwn(payload, "characterGuildBuffMap") && (runtime.state.initData_characterGuildBuffMap = payload.characterGuildBuffMap ?? {}), applyActionTypeBuffs(payload));
+				(applyCombatGuild(payload), applyActionTypeBuffs(payload));
 				break;
 			case "achievement_buffs_updated":
 			case "moo_pass_buffs_updated":
@@ -9339,7 +9373,7 @@
 		for (let [location2, raw] of Object.entries(wearable)) {
 			let item = raw?.currentItem ?? raw;
 			if (!item?.itemHrid || item.count === 0) continue;
-			let key = item.itemLocationHrid ?? location2;
+			let key = item.itemLocationHrid ?? raw.itemLocationHrid ?? location2;
 			if (typeof key != "string" || !key.startsWith("/item_locations/")) continue;
 			let slot = key.slice(16);
 			if (!EQUIPMENT.has(slot)) continue;
@@ -9347,7 +9381,7 @@
 				detail = items[item.itemHrid]?.equipmentDetail,
 				target = isWeapon ? "weapon" : slot;
 			if (!detail || detail.type !== "/equipment_types/" + slot || equipment[target]) return { error: "unsupported" };
-			let enhancementLevel = Number(item.enhancementLevel ?? 0);
+			let enhancementLevel = Number(item.enhancementLevel ?? raw.enhancementLevel ?? 0);
 			if (!Number.isSafeInteger(enhancementLevel) || enhancementLevel < 0) return { error: "unsupported" };
 			((equipment[target] = { itemHrid: item.itemHrid, enhancementLevel }), isWeapon && (weapon = detail));
 		}
@@ -9406,7 +9440,7 @@
 	function roomLevels(rooms) {
 		let result = {};
 		for (let [key, room] of Object.entries(rooms ?? {})) {
-			let hrid = room?.houseRoomHrid ?? key,
+			let hrid = room?.houseRoomHrid ?? room?.roomHrid ?? room?.hrid ?? key,
 				level = Number(room?.level ?? room);
 			typeof hrid == "string" && hrid.startsWith("/house_rooms/") && Number.isSafeInteger(level) && level > 0 && (result[hrid] = level);
 		}
@@ -9415,23 +9449,24 @@
 	function completedAchievements(records) {
 		let result = {};
 		for (let [key, record] of Object.entries(records ?? {})) {
-			let hrid = record?.achievementHrid ?? key;
-			typeof hrid == "string" && hrid.startsWith("/achievements/") && (record === !0 || record?.isCompleted === !0) && (result[hrid] = !0);
+			let hrid = record?.achievementHrid ?? record?.hrid ?? key;
+			typeof hrid == "string" && hrid.startsWith("/achievements/") && (record === !0 || (record?.isCompleted ?? record?.completed) === !0) && (result[hrid] = !0);
 		}
 		return result;
 	}
-	function guildLevels(profile, state) {
-		let effective = profile ? (profile.guildBuffLevelMap ?? profile.sharableCharacter?.guildBuffLevelMap) : state.initData_characterGuildBuffMap == null ? state.guildBuffLevels : null,
-			purchased = profile ? profile.characterGuildBuffMap : state.initData_characterGuildBuffMap,
-			buildings = profile ? profile.guildBuildingLevelMap : state.initData_guildBuildingLevelMap,
+	function guildLevels(source, details) {
+		if (!source) return {};
+		let guildId = source.guildId === void 0 ? source.sharableCharacter?.guildId : source.guildId;
+		if (guildId === null || guildId === 0) return {};
+		let effective = source.guildBuffLevelMap ?? source.sharableCharacter?.guildBuffLevelMap,
 			result = {};
-		for (let [key, entry] of Object.entries(effective ?? purchased ?? {})) {
-			let hrid = entry?.guildBuffHrid ?? key,
-				detail = state.initData_guildBuffDetailMap?.[hrid];
+		for (let [key, entry] of Object.entries(effective ?? source.characterGuildBuffMap ?? {})) {
+			let hrid = entry?.guildBuffHrid ?? entry?.hrid ?? key,
+				detail = details?.[hrid];
 			if (typeof hrid != "string" || !hrid.startsWith("/guild_buffs/") || detail?.isCombat === !1) continue;
 			let level = Number(entry?.level ?? entry?.currentLevel ?? entry);
 			if (!effective) {
-				let building = buildings?.[detail?.shrineHrid];
+				let building = source.guildBuildingLevelMap?.[detail?.shrineHrid];
 				level = Math.min(level, Number(building?.level ?? building ?? 0));
 			}
 			Number.isSafeInteger(level) && level > 0 && (result[hrid] = level);
@@ -9444,14 +9479,14 @@
 			slots = /* @__PURE__ */ new Set();
 		for (let item of raw ?? []) {
 			if (!item || !(item.slotIndex > 0)) continue;
-			let { slotIndex, talismanTypeHrid, modifiers } = item;
-			if (!Number.isInteger(slotIndex) || slots.has(slotIndex)) return { error: "unsupported" };
-			if ((slots.add(slotIndex), !talismanTypeHrid)) return { error: "missing" };
+			let { slotIndex: slotIndex2, talismanTypeHrid, modifiers } = item;
+			if (!Number.isInteger(slotIndex2) || slots.has(slotIndex2)) return { error: "unsupported" };
+			if ((slots.add(slotIndex2), !talismanTypeHrid)) return { error: "missing" };
 			if (talismanTypeHrid === "/talisman_types/combat") {
 				if (!Array.isArray(modifiers) || modifiers.some((line) => !line?.hrid || !Number.isSafeInteger(line.grade) || line.grade < 1)) return { error: "missing" };
 				if (modifiers.length > 4 || new Set(modifiers.map((line) => line.hrid)).size !== modifiers.length) return { error: "unsupported" };
 				characterTalismans.push({
-					slotIndex,
+					slotIndex: slotIndex2,
 					talismanTypeHrid,
 					modifiers: modifiers.map(({ hrid, grade }) => ({ hrid, grade })),
 				});
@@ -9490,9 +9525,9 @@
 				triggerMap: {},
 				food: [],
 				drinks: [],
-				houseRooms: roomLevels(profile ? profile.characterHouseRoomMap : state.initData_characterHouseRoomMap),
-				achievements: completedAchievements(profile ? profile.characterAchievements : state.initData_characterAchievements),
-				guildBuffs: guildLevels(profile, state),
+				houseRooms: roomLevels(profile ? (profile.characterHouseRoomMap ?? profile.houseRooms) : state.initData_characterHouseRoomMap),
+				achievements: completedAchievements(profile ? (profile.characterAchievements ?? profile.achievements) : state.initData_characterAchievements),
+				guildBuffs: guildLevels(profile ?? state.combatGuild, state.initData_guildBuffDetailMap),
 				...talismans,
 			},
 		};
@@ -9522,8 +9557,9 @@
 			return base ? base + mult * (item.bonus?.[key] ?? 0) : 0;
 		}
 		function talismanStats() {
-			let stats = { ...config.talismanCombatStats },
-				beltPower = 1 + gearStat("belt", "talismanPower"),
+			let stats = { ...config.talismanCombatStats };
+			if (config.characterTalismans?.length && Object.keys(stats).length) throw Error("unsupported");
+			let beltPower = 1 + gearStat("belt", "talismanPower"),
 				maxSlots = gearStat("belt", "talismanSlots");
 			for (let stone of config.characterTalismans ?? [])
 				if (!(stone.talismanTypeHrid !== "/talisman_types/combat" || !(stone.slotIndex >= 1 && stone.slotIndex <= maxSlots)))
@@ -9536,6 +9572,7 @@
 							stats[key] = mod.special ? Math.max(stats[key] ?? -1 / 0, amount) : (stats[key] ?? 0) + amount;
 						}
 					}
+			for (let [key, value] of Object.entries(stats)) if (key === "talismanAttackSpeed" || !Object.hasOwn(ally.equipStats, key) || !Number.isFinite(value)) throw Error("unsupported");
 			return stats;
 		}
 		function permanentBuffs() {
@@ -10031,6 +10068,25 @@
 			},
 		});
 
+	// src/features/combat-power/templates.js
+	var combatTemplates,
+		init_templates = __esm({
+			"src/features/combat-power/templates.js"() {
+				combatTemplates = {
+					water: [49.49, 35.54, 42.75, 17.79, 3.03],
+					fire: [52.76, 33.97, 44.89, 4.03, 0],
+					nature: [49.99, 39.36, 43.83, 11.8, 4.26],
+					sword: [55.44, 42.66, 55.1, 15.4, 18.37],
+					mace: [54.15, 40.66, 51.63, 17.43, 0],
+					spear: [54.14, 42.67, 50.97, 17.89, 0],
+					bow: [53.81, 39.13, 52.42, 32.61, 0],
+					crossbow: [53.83, 37.71, 52.69, 25.65, 0],
+					shield: [56.01, 46.56, 51.96, 30.24, 14.82],
+					slasher: [55.28, 40.6, 53.04, 16.13, 9.99],
+				};
+			},
+		});
+
 	// src/features/combat-power/view.js
 	function statusHtml(reason, isZH3) {
 		return `<div class="mwi-power-status" role="status" style="font-size:.8rem;line-height:1.45;padding:5px 3px 8px;color:#b8c7dc;white-space:normal;overflow-wrap:anywhere">${(Object.hasOwn(messages, reason) ? messages[reason] : messages.failed)[isZH3 ? 0 : 1]}</div>`;
@@ -10041,8 +10097,8 @@
 		let values = result.values;
 		return !Array.isArray(values) || values.length !== 5 || !Array.from(values).every((v) => Number.isFinite(v) && v >= 0) ? "missing" : null;
 	}
-	function point(index, scale) {
-		return axes[index].map((v, k) => center[k] + v * 76 * scale);
+	function point(i, scale) {
+		return axes[i].map((x, k) => center[k] + x * scale);
 	}
 	function points(vertices) {
 		return vertices.map((pair) => pair.map((v) => Number(v.toFixed(4))).join(",")).join(" ");
@@ -10050,11 +10106,23 @@
 	function sectors(vertices, opacity) {
 		return vertices
 			.map((v, i) => {
-				let midpoint = (j) => v.map((x, k) => (x + vertices[j % 5][k]) / 2),
-					region = [center, midpoint(i + 4), v, midpoint(i + 1)];
-				return `<polygon points="${points(region)}" fill="${colors[order[i]]}" fill-opacity="${opacity}"/>`;
+				let mid = (j) => v.map((x, k) => (x + vertices[j % 3][k]) / 2);
+				return `<polygon points="${points([center, mid(i + 2), v, mid(i + 1)])}" fill="${colors[order[i]]}" fill-opacity="${opacity}"/>`;
 			})
 			.join("");
+	}
+	function triangle(values, template, maximum) {
+		let outline = axes.map((_, i) => point(i, 1)),
+			plot = (series) => order.map((metric3, i) => point(i, series[metric3] / maximum)),
+			vertices = plot(values),
+			grid = [5, 4, 3, 2, 1].map((step) => `<polygon points="${points(axes.map((_, i) => point(i, step / 5)))}" stroke="${step === 5 ? "#68809d" : "#40566d"}" stroke-width=".8" fill="none"/>`).join(""),
+			spokes = (ends, active3) => ends.map(([x, y], i) => `<line x1="${center[0]}" y1="${center[1]}" x2="${x}" y2="${y}" stroke="${active3 ? colors[order[i]] : "#51667b"}" stroke-width=".85"/>`).join("");
+		return `<g stroke-linejoin="round" aria-hidden="true">
+    ${sectors(outline, 0.065)}${grid}${spokes(outline, !1)}
+    ${sectors(vertices, 0.5)}${spokes(vertices, !0)}
+    <polygon class="mwi-power-outline" points="${points(vertices)}" fill="none" stroke="#baf8ee" stroke-width="1.25"/>
+    <polygon class="mwi-power-ghost" visibility="hidden" points="${points(plot(template))}" stroke="#e1edff" stroke-width="1.6" stroke-dasharray="4 3" fill="#d4e7ff" fill-opacity=".09"/>
+  </g>`;
 	}
 	function axisLabels(isZH3) {
 		return isZH3 ? ["攻击", "防御", "治疗", "进攻辅助", "防御辅助"] : ["Attack", "Defense", "Healing", "Offensive support", "Defensive support"];
@@ -10068,48 +10136,116 @@
 				? `${list}部分攻击样本未完成。DPS = 累计伤害 ÷ 实际交战时间。其他四项独立计算。`
 				: `Some attack samples${list ? " in " + list : ""} were incomplete. DPS = damage dealt ÷ time in combat. The other four scores are calculated separately.`;
 		return `<details class="mwi-power-estimate" style="display:block">
-    <summary aria-label="${isZH3 ? "查看攻击估算说明" : "Explain estimated attack"}" title="${description}" style="position:absolute;display:block;left:0;top:32%;width:26%;height:18%;min-height:30px;cursor:pointer;list-style:none;outline-offset:1px"></summary>
-    <div style="position:absolute;left:0;top:52%;z-index:1;box-sizing:border-box;max-width:100%;padding:7px 9px;border:1px solid #836855;border-radius:6px;background:#192739;color:#ffe4cc;font-size:.78rem;line-height:1.4">${description}</div>
+    <summary aria-label="${isZH3 ? "查看攻击估算说明" : "Explain estimated attack"}" title="${description}" style="position:absolute;display:block;left:0;top:0;padding:4px;color:#ffbe96;font-size:.8rem;cursor:pointer;list-style:none;outline-offset:1px">≈ ${isZH3 ? "估算说明" : "Estimate"}</summary>
+    <div style="position:absolute;left:0;top:10%;z-index:1;box-sizing:border-box;max-width:100%;padding:7px 9px;border:1px solid #836855;border-radius:6px;background:#192739;color:#ffe4cc;font-size:.78rem;line-height:1.4">${description}</div>
   </details>`;
 	}
-	function radar({ values, raw, partial, partialMaps }, role, isZH3) {
-		let labels2 = axisLabels(isZH3),
-			maximum = Math.max(100, Math.ceil(Math.max(...values.slice(0, 3)) / 25) * 25),
-			rims = [maximum, maximum, maximum, offenseRim, defenseRim],
-			outline = axes.map((_, i) => point(i, 1)),
-			vertices = order.map((metric3, i) => point(i, Math.min(1, values[metric3] / rims[metric3]))),
-			scores = values.map((v, i) => (i < 3 ? (partial && i === 0 ? "≈" : "") + format(v) : format(v) + "%" + (v - rims[i] > 1e-9 ? " ↑" : ""))),
-			accessible = order.map((metric3) => labels2[metric3] + " " + scores[metric3]).join(" · "),
+	function difference(value, reference, support, isZH3) {
+		let delta = (Math.round(Number(value.toFixed(2)) * 100) - Math.round(reference * 100)) / 100,
+			unit = support ? (isZH3 ? " 个百分点" : " pp") : isZH3 ? " 分" : " pts";
+		return (delta > 0 ? "+" : delta < 0 ? "−" : "") + Math.abs(delta).toFixed(2) + unit;
+	}
+	function radar({ values, raw, partial, partialMaps, role: job }, role, isZH3) {
+		let template = combatTemplates[job],
+			labels2 = axisLabels(isZH3),
+			maximum = Math.max(100, Math.ceil(Math.max(...values.slice(0, 3), ...template.slice(0, 3)) / 25) * 25),
+			rims = [maximum, maximum, maximum, 30, 20],
+			top = isZH3 ? "头部参考" : "Top reference",
+			short = isZH3 ? top : "Ref.",
+			display = (v, i) => format(v) + (i < 3 ? "" : "%" + (v - rims[i] > 1e-9 ? " ↑" : "")),
+			scores = values.map((v, i) => (i === 0 && partial ? "≈" : "") + display(v, i)),
+			reference = template.map(display),
+			accessible = [...order, 3, 4].map((i) => labels2[i] + " " + scores[i]).join(" · "),
 			personalScale = (isZH3 ? "个人 " : "Personal ") + "0 – " + maximum,
 			range = (i) => "0–" + rims[i] + "%",
-			scales = personalScale + " · " + labels2[3] + " " + range(3) + " · " + labels2[4] + " " + range(4),
-			layers = [5, 4, 3, 2, 1].map((i) => `<polygon points="${points(axes.map((_, k) => point(k, i / 5)))}" stroke="${i === 5 ? "#68809d" : "#40566d"}" stroke-width="${i === 5 ? 1 : 0.7}" fill="none"/>`).join("");
-		function spokes(vertices2, active3) {
-			return vertices2.map(([x, y], i) => `<line x1="153" y1="119" x2="${x.toFixed(4)}" y2="${y.toFixed(4)}" stroke="${active3 ? colors[order[i]] : "#51667b"}" stroke-width="${active3 ? 0.95 : 0.75}"/>`).join("");
-		}
-		let captions = positions
-			.map(([x, y], slot) => {
-				let i = order[slot],
-					details = i < 3 ? "" : `<title>${isZH3 ? "实际变化" : "Actual change"} ${format(Number.isFinite(raw?.[i]) ? raw[i] : values[i])}%</title>`;
-				return `<g transform="translate(${x} ${y})">${details}
-      <text font-size="${isZH3 ? 13 : 12.5}" font-weight="600" fill="${colors[i]}">${labels2[i]}</text>
-      <text y="18" font-size="16" font-weight="700" fill="#f4f9ff">${scores[i]}</text>
+			scales = [personalScale, ...[3, 4].map((i) => labels2[i] + " " + range(i))].join(" · ");
+		function metric3(i, x, y, box, content) {
+			let delta = difference(values[i], template[i], i >= 3, isZH3),
+				caption = labels2[i] + " " + scores[i] + " · " + top + " " + reference[i] + " · " + delta;
+			return `<g transform="translate(${x} ${y})" role="button" tabindex="0" aria-pressed="false" aria-label="${caption}" data-metric="${i}" data-delta="${labels2[i]}  ${delta}" style="cursor:pointer;outline-offset:1px">
+      <rect ${box} rx="5" fill="${colors[i]}" fill-opacity="0"/>
+      ${content}
     </g>`;
+		}
+		let individual = captions
+			.map(([x, y], slot) => {
+				let i = order[slot];
+				return metric3(
+					i,
+					x,
+					y,
+					'x="-50" y="-14" width="100" height="55"',
+					`
+      <text font-size="14" font-weight="600" fill="${colors[i]}">${labels2[i]}</text>
+      <text y="21" font-size="18" font-weight="700" fill="#f4f9ff">${scores[i]}</text>
+      <text y="37" font-size="11.5" class="mwi-power-ghost" visibility="hidden" fill="#cfdef4">${short} ${reference[i]}</text>`,
+				);
 			})
 			.join("");
-		return `<div style="position:relative"><svg class="mwi-power-radar" role="img" aria-label="${role} · ${accessible} · ${scales}" viewBox="0 0 306 228" style="display:block;width:100%;height:auto;overflow:visible;font-family:inherit;font-variant-numeric:tabular-nums">
-    <g stroke-linejoin="round" aria-hidden="true">
-      ${sectors(outline, 0.065)}${layers}${spokes(outline, !1)}
-      ${sectors(vertices, 0.48)}${spokes(vertices, !0)}
-      <polygon class="mwi-power-outline" points="${points(vertices)}" fill="none" stroke="#e2f3ff" stroke-width="1.25"/>
-    </g>
-    <g text-anchor="middle" aria-hidden="true">${captions}</g>
-    <text x="302" y="14" text-anchor="end" fill="#a8bcd0" font-size="10.5">${personalScale}</text>
-    <g font-size="10.5" fill="#b6c6db" aria-hidden="true">
-      <text x="98" y="182" text-anchor="end">${range(3)}</text>
-      <text x="208" y="182">${range(4)}</text>
-    </g>
-  </svg>${partial ? estimateNote(partialMaps, isZH3) : ""}</div>`;
+		function bar(i, y) {
+			let width = (v) => Number((310 * Math.min(1, v / rims[i])).toFixed(4)),
+				change = Number.isFinite(raw?.[i]) ? raw[i] : values[i];
+			return metric3(
+				i,
+				5,
+				y,
+				'x="-5" y="-17" width="320" height="46"',
+				`
+      <title>${isZH3 ? "实际变化" : "Actual change"} ${format(change)}%</title>
+      <text font-size="${isZH3 ? 14 : 11.5}" font-weight="600" fill="${colors[i]}">${labels2[i]}</text>
+      <text x="${isZH3 ? 186 : 222}" text-anchor="end" font-weight="700" font-size="${isZH3 ? 15 : 14}" fill="#f4f9ff">${scores[i]}</text>
+      <text x="${isZH3 ? 64 : 106}" font-size="11" fill="#b9cce1">${range(i)}</text>
+      <rect y="9" width="310" height="8" rx="2" fill="#2a4056"/>
+      <rect class="mwi-power-bar" y="9" width="${width(values[i])}" height="8" rx="2" fill="${colors[i]}"/>
+      <g class="mwi-power-ghost" visibility="hidden">
+        <text x="310" text-anchor="end" fill="#cfdef4" font-size="11">${short} ${reference[i]}</text>
+        <path d="M0 22H${width(template[i])}" stroke="#cedef5" stroke-width="3.5" stroke-dasharray="6 3"/>
+      </g>`,
+			);
+		}
+		return `<div style="position:relative">
+    <svg class="mwi-power-radar" role="group" aria-label="${role} · ${accessible} · ${scales}" viewBox="0 0 320 360" style="display:block;width:100%;height:auto;overflow:visible;font-family:inherit;font-variant-numeric:tabular-nums">
+      <text x="315" y="15" text-anchor="end" fill="#a8bcd0" font-size="11.5">${personalScale}</text>
+      <g class="mwi-power-ghost" visibility="hidden" aria-hidden="true">
+        <path d="M5 39h18" stroke="#cfdef4" stroke-width="1.6" stroke-dasharray="4 3"/>
+        <text x="28" y="43" fill="#cfdef4" font-size="11.5">${top}</text>
+      </g>
+      ${triangle(values, template, maximum)}
+      <g text-anchor="middle">${individual}</g>
+      <path d="M5 256H315" stroke="#354960"/>
+      ${bar(3, 278)}${bar(4, 328)}
+    </svg>${partial ? estimateNote(partialMaps, isZH3) : ""}
+  </div>`;
+	}
+	function bindComparison(panel) {
+		let metrics = [...panel.querySelectorAll("[data-metric]")],
+			ghosts = panel.querySelectorAll(".mwi-power-ghost"),
+			info = panel.querySelector(".mwi-power-comparison"),
+			badge = panel.querySelector("small"),
+			hint = info.textContent,
+			pinned = null;
+		function show(target) {
+			for (let ghost of ghosts) ghost.setAttribute("visibility", target ? "visible" : "hidden");
+			for (let item of metrics) (item.firstElementChild.setAttribute("fill-opacity", item === target ? ".13" : "0"), item.setAttribute("aria-pressed", String(item === pinned)));
+			((badge.hidden = !!target), (info.textContent = target?.dataset.delta ?? hint), (info.style.color = target ? colors[Number(target.dataset.metric)] : "#b6c9df"));
+		}
+		function toggle(item) {
+			((pinned = item === pinned ? null : item), show(pinned));
+		}
+		for (let item of metrics)
+			(item.addEventListener("pointerenter", (e) => {
+				e.pointerType !== "touch" && show(item);
+			}),
+				item.addEventListener("pointerleave", () => show(pinned)),
+				item.addEventListener("focus", () => show(item)),
+				item.addEventListener("blur", () => show(pinned)),
+				item.addEventListener("click", () => toggle(item)),
+				item.addEventListener("keydown", (e) => {
+					(e.key === "Enter" || e.key === " ") && (e.preventDefault(), e.repeat || toggle(item));
+				}));
+		panel.addEventListener("keydown", (e) => {
+			e.key === "Escape" && ((pinned = null), show(null), e.stopPropagation());
+		});
 	}
 	function methodHtml(isZH3) {
 		let labels2 = axisLabels(isZH3),
@@ -10120,7 +10256,7 @@
 						"100 × 加权有效生命比值",
 						"有效生命 =（生命上限 + 60 秒有效自疗）× 减伤前伤害 ÷ 实际承伤",
 						"100 × 四人总 HPS ÷ 参照 HPS",
-						"辅助以星座神殿 T1 固定十人队带木桩为参照，最低 0 分。↑ 表示超出外圈。",
+						"辅助以星座神殿 T1 固定十人队带木桩为参照，最低 0 分。↑ 表示超出条形刻度。",
 						"100 ×（队友总 DPS ÷ 参照 DPS − 1）",
 						"100 ×（1 − 全队承伤 ÷ 参照承伤）",
 					]
@@ -10130,13 +10266,14 @@
 						"100 × weighted effective HP ratio",
 						"Effective HP = (max HP + effective self-healing in 60 seconds) × pre-mitigation damage ÷ damage taken",
 						"100 × HPS to four allies ÷ reference HPS",
-						"Support uses ten allies and a dummy in Constellation Temple T1 as the reference. Minimum score is 0. ↑ marks values beyond the rim.",
+						"Support uses ten allies and a dummy in Constellation Temple T1 as the reference. Minimum score is 0. ↑ marks values beyond the bar scale.",
 						"100 × (allies’ total DPS ÷ reference DPS − 1)",
 						"100 × (1 − team damage taken ÷ reference damage taken)",
 					],
 			row = (i, value) => `<div style="margin-top:5px"><strong style="color:${colors[i]}">${labels2[i]}</strong> ${value}</div>`;
 		return `${personal}${row(0, attack)}${row(1, defense)}<div style="color:#afc3d8">${hp}</div>${row(2, healing)}
-    <div style="margin-top:7px;padding-top:7px;border-top:1px solid #324154">${support}</div>${row(3, offense)}${row(4, guard)}`;
+    <div style="margin-top:7px;padding-top:7px;border-top:1px solid #324154">${support}</div>${row(3, offense)}${row(4, guard)}
+    <div style="margin-top:7px;color:#b9cce1">${isZH3 ? "悬停或聚焦任意分数可对照五项。虚线为同职业头部参考（技能 100 级，精炼猎户腰带 +14，无符石）。差值 = 当前 − 头部参考。点按固定，再次点按或按 Esc 收起。" : "Hover or focus a score to compare all five. Dashes show the top reference for this class (level 100 skills, refined Orion’s Belt +14, no talismans). Difference = current − top reference. Tap to pin, tap again or press Esc to close."}</div>`;
 	}
 	function attachCombatPowerHelp(toggle, isZH3 = !0, open = !1) {
 		let title = isZH3 ? "五维评分方法" : "How combat scores work",
@@ -10178,10 +10315,11 @@
 		let reason = errorFor(result);
 		if (reason) return statusHtml(reason, isZH3);
 		let role = roles[result.role][isZH3 ? 0 : 1];
-		return `<div class="mwi-power" style="display:block;box-sizing:border-box;min-width:0;width:100%;max-width:345px;margin:3px auto 6px;border:1px solid #34475e;border-radius:8px;background:radial-gradient(ellipse at 50% 45%,#192f46 0%,#101b2b 70%);padding:7px 9px;color:#eaf4ff;text-align:left;line-height:1.2;white-space:normal;overflow-wrap:anywhere">
-    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:3px 7px;margin-bottom:5px;font-size:.88rem;font-weight:700;color:#f2f7ff">
+		return `<div class="mwi-power" style="display:block;container-type:inline-size;box-sizing:border-box;min-width:0;width:100%;max-width:345px;margin:3px auto 6px;border:1px solid #34475e;border-radius:8px;background:radial-gradient(ellipse at 50% 45%,#192f46 0%,#101b2b 70%);padding:7px 9px;color:#eaf4ff;text-align:left;line-height:1.2;white-space:normal;overflow-wrap:anywhere">
+    <div style="display:flex;align-items:center;gap:1.8cqi;min-height:1.2rem;margin-bottom:5px;font-size:min(.88rem,4.2cqi);font-weight:700;color:#f2f7ff">
       ${role}
-      <small style="font-size:.67rem;font-weight:600;line-height:1.3;color:#8eeee1;background:#1a3b42;border-radius:3px;padding:1px 5px">${isZH3 ? "模拟" : "Simulated"}</small>
+      <small style="font-size:min(.67rem,3.25cqi);font-weight:600;line-height:1.3;color:#8eeee1;background:#1a3b42;border-radius:3px;padding:1px 1.3cqi">${isZH3 ? "模拟" : "Simulated"}</small>
+      <span class="mwi-power-comparison" style="margin-left:auto;color:#b6c9df;font-size:min(.75rem,3.65cqi);font-weight:600;font-variant-numeric:tabular-nums">${isZH3 ? "头部参考" : "Top reference"}</span>
     </div>
     ${radar(result, role, isZH3)}
   </div>`;
@@ -10216,7 +10354,12 @@
 					return;
 				}
 				let html = combatPowerHtml(result, isZH3);
-				(request2.html !== html && (container.innerHTML = html), (request2.html = html), errorFor(result) && requests.delete(container));
+				if (request2.html !== html) {
+					container.innerHTML = html;
+					let panel = container.querySelector(".mwi-power");
+					panel && bindComparison(panel);
+				}
+				((request2.html = html), errorFor(result) && requests.delete(container));
 			})()),
 			request2.promise
 		);
@@ -10226,14 +10369,13 @@
 		combatPowerIcon,
 		order,
 		colors,
-		offenseRim,
-		defenseRim,
-		positions,
-		axes,
 		center,
+		axes,
+		captions,
 		requests,
 		init_view = __esm({
 			"src/features/combat-power/view.js"() {
+				init_templates();
 				((roles = {
 					water: ["水法", "Water mage"],
 					fire: ["火法", "Fire mage"],
@@ -10256,25 +10398,22 @@
 						loading: ["正在模拟战斗…", "Simulating combat…"],
 					}),
 					(combatPowerIcon = `<svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" style="flex:none;vertical-align:middle;float:none">
-  <polygon points="10,1 19,7.5 15.5,18 4.5,18 1,7.5" stroke="#76edda" stroke-width="1.3" fill="#69ead6" fill-opacity=".12" stroke-linejoin="round"/>
-  <polygon points="10,5 15,9 13,14.5 7,14.5 5,9" fill="#76edda" fill-opacity=".8"/>
+  <polygon points="10,1 1,13 19,13" stroke="#76edda" stroke-width="1.3" fill="#69ead6" fill-opacity=".18" stroke-linejoin="round"/>
+  <path d="M1 16h15" stroke="#ffc772" stroke-width="1.5"/><path d="M1 19h10" stroke="#bfaaff" stroke-width="1.5"/>
 </svg>`));
-				((order = [2, 1, 4, 3, 0]),
-					(colors = ["#ff9284", "#75b8ff", "#67e3be", "#ffc772", "#b9a5ff"]),
-					(offenseRim = 30),
-					(defenseRim = 20),
-					(positions = [
-						[153, 14],
-						[266, 89],
-						[218, 201],
-						[88, 201],
-						[40, 89],
+				((order = [2, 1, 0]),
+					(colors = ["#ff997c", "#80c1ff", "#67e3be", "#ffc772", "#bfaaff"]),
+					(center = [160, 146]),
+					(axes = [
+						[0, -84],
+						[108, 42],
+						[-108, 42],
 					]),
-					(axes = order.map((_, i) => {
-						let angle = (i * 2 * Math.PI) / 5;
-						return [Math.sin(angle), -Math.cos(angle)];
-					})),
-					(center = [153, 119]));
+					(captions = [
+						[160, 17],
+						[268, 209],
+						[52, 209],
+					]));
 				requests = /* @__PURE__ */ new WeakMap();
 			},
 		});
@@ -15204,11 +15343,10 @@ ${preview}`,
 		let style = documentRef.createElement("style");
 		((style.id = STYLE_ID5),
 			(style.textContent = `
-    [${BADGE_CONTAINER_ATTRIBUTE}]{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px;margin-inline-start:4px;vertical-align:middle}
-    [${BADGE_CONTAINER_ATTRIBUTE}][data-mwi-leaderboard-placement="profile"]{display:flex;flex-basis:100%;width:100%;margin-block-start:4px;margin-inline-start:0}
-    [${BADGE_CONTAINER_ATTRIBUTE}][data-mwi-leaderboard-placement="guild"]{display:inline-flex;width:auto;flex-wrap:nowrap;margin-block-start:0;margin-inline-start:4px}
-    .mwi-lb-badge{box-sizing:border-box;display:inline-flex;align-items:center;gap:1px;height:15px;min-height:15px;padding:0 3px 0 1px;border:1px solid;border-radius:999px;background:rgba(12,16,28,.78);color:#eef2ff;font:600 9px/1 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;white-space:nowrap;box-shadow:0 1px 2px rgba(0,0,0,.24);vertical-align:middle}
-    .mwi-lb-badge-icon{display:block;flex:none;width:11px;height:11px;object-fit:contain}
+    [${BADGE_CONTAINER_ATTRIBUTE}]{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:1px;margin-inline-start:2px;vertical-align:middle;min-width:0;max-width:calc(100% - 2px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+    [${BADGE_CONTAINER_ATTRIBUTE}][data-mwi-leaderboard-placement="profile"]{display:flex;flex-wrap:wrap;flex-basis:100%;width:100%;max-width:100%;overflow:visible;margin-block-start:4px;margin-inline-start:0}
+    .mwi-lb-badge{box-sizing:border-box;display:inline-flex;flex:none;align-items:center;gap:.5px;height:15px;min-height:15px;padding:0 2px 0 0;border:1px solid;border-radius:999px;background:rgba(12,16,28,.78);color:#eef2ff;font:600 9px/1 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;white-space:nowrap;box-shadow:0 1px 2px rgba(0,0,0,.24);vertical-align:middle}
+    .mwi-lb-badge-icon{display:block;flex:none;width:10px;height:10px;object-fit:contain}
     .mwi-lb-badge--rainbow{border-color:transparent;color:#f8fbff;background:linear-gradient(rgba(12,16,28,.9),rgba(12,16,28,.9)) padding-box,linear-gradient(105deg,#ff5f6d,#ffd166,#67e8a5,#5cb8ff,#c77dff,#ff6ec7) border-box;box-shadow:0 0 7px rgba(121,190,255,.48),0 0 3px rgba(255,103,199,.34),inset 0 0 3px rgba(255,255,255,.14)}
     .mwi-lb-badge--top-five{position:relative;overflow:hidden;isolation:isolate;contain:paint}
     .mwi-lb-badge--top-five::before{content:"";position:absolute;z-index:2;inset:-35% auto -35% -70%;width:42%;pointer-events:none;background:linear-gradient(105deg,transparent 0%,rgba(255,255,255,.04) 24%,rgba(255,255,255,.92) 50%,rgba(255,255,255,.08) 76%,transparent 100%);transform:translate3d(0,0,0) skewX(-18deg);opacity:0;animation:mwi-lb-badge-light-sweep 5s ease-in-out var(--mwi-lb-effect-delay,0s) infinite}
@@ -17576,13 +17714,13 @@ ${preview}`,
 			return `<div class="summary warning"><strong>${escapeHtml3(t6("当前物品没有足够的收购报价", "The selected item has insufficient buy-order depth"))}</strong><br>${escapeHtml3(t6("无法估算卖出换购结果。", "The sell-and-rebuy result cannot be estimated."))}</div>`;
 		if (result.status === "unaffordable") return `<div class="summary warning"><strong>${escapeHtml3(t6("税后收入不足以购买一个最优兑换批次", "Net sale proceeds cannot buy one batch of the best option"))}</strong></div>`;
 		let name = itemName2(best.itemHrid),
-			difference = Number(result.difference) || 0,
+			difference2 = Number(result.difference) || 0,
 			conclusion;
 		return (
-			difference > 0
-				? (conclusion = t6(`卖出当前物品并改买${name}，可多兑换 ${formatExact(difference)} 点信用。`, `Sell the selected items and buy ${name} to gain ${formatExact(difference)} more credits.`))
-				: difference < 0
-					? (conclusion = t6(`直接兑换更划算；改买${name}会少 ${formatExact(-difference)} 点信用。`, `Direct exchange is better; switching to ${name} yields ${formatExact(-difference)} fewer credits.`))
+			difference2 > 0
+				? (conclusion = t6(`卖出当前物品并改买${name}，可多兑换 ${formatExact(difference2)} 点信用。`, `Sell the selected items and buy ${name} to gain ${formatExact(difference2)} more credits.`))
+				: difference2 < 0
+					? (conclusion = t6(`直接兑换更划算；改买${name}会少 ${formatExact(-difference2)} 点信用。`, `Direct exchange is better; switching to ${name} yields ${formatExact(-difference2)} fewer credits.`))
 					: (conclusion = t6(`直接兑换与改买${name}获得的信用点相同。`, `Direct exchange and switching to ${name} yield the same credits.`)),
 			`<div class="summary"><strong>${escapeHtml3(conclusion)}</strong><br>${escapeHtml3(t6(`税后可用 ${formatNumber2(result.netSaleValue)}，可购买 ${formatExact(result.replacement.requiredItems)} 个材料。`, `${formatNumber2(result.netSaleValue)} net proceeds buy ${formatExact(result.replacement.requiredItems)} materials.`))}</div>`
 		);
@@ -27781,9 +27919,9 @@ ${locks}`
 						url: "https://shykai.github.io/MWICombatSimulatorTest/dist/",
 					},
 					{
-						zh: "新战斗模拟 Stella",
-						en: "New combat sim Stella",
-						url: "https://mwisim.org/combat/setup",
+						zh: "战斗模拟器（Layu）",
+						en: "Combat simulator (Layu)",
+						url: "https://layu.love/#simulator",
 					},
 					{
 						zh: "战斗榜 socko",
@@ -30658,8 +30796,8 @@ ${locks}`
 		let a = versionParts(left),
 			b = versionParts(right);
 		for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-			let difference = (a[index] ?? 0) - (b[index] ?? 0);
-			if (difference) return Math.sign(difference);
+			let difference2 = (a[index] ?? 0) - (b[index] ?? 0);
+			if (difference2) return Math.sign(difference2);
 		}
 		return 0;
 	}
@@ -31103,6 +31241,7 @@ ${locks}`
 								mainMode: "dps",
 								showHealing: !0,
 								showGraph: !1,
+								damageCredit: !0,
 								autoReset: !0,
 								language: defaultLanguage,
 								panelOpacity: 100,
@@ -31145,6 +31284,10 @@ ${locks}`
 							getShowHealing: () => state.showHealing,
 							setShowHealing: (v) => {
 								((state.showHealing = v), save());
+							},
+							getDamageCredit: () => state.damageCredit !== !1,
+							setDamageCredit: (enabled) => {
+								((state.damageCredit = !!enabled), save());
 							},
 							getShowGraph: () => state.showGraph,
 							setShowGraph: (v) => {
@@ -32551,16 +32694,22 @@ ${locks}`
 			combatZoneInfo = action?.combatZoneInfo;
 		return !hrid || !Number.isInteger(difficultyTier) || difficultyTier < 0 || difficultyTier > (action?.maxDifficulty ?? (combatZoneInfo?.isDungeon ? 2 : 5)) ? null : { hrid, difficultyTier, combatZoneInfo };
 	}
+	function slotIndex(hrid, slotNumber) {
+		return slotNumber == null ? (auras.includes(hrid) ? 0 : void 0) : Number(slotNumber) - 1;
+	}
+	function validSlot(hrid, slot) {
+		return slot == null ? !0 : auras.includes(hrid) ? slot === 0 : Number.isInteger(slot) && slot >= 1 && slot <= 4;
+	}
 	function knownSkills(list) {
 		if (!Array.isArray(list)) return;
 		let result = [];
 		for (let item of list) {
 			let hrid = item?.abilityHrid ?? item?.hrid;
-			if (!directSkills.includes(hrid) || item.slotNumber === 0) continue;
+			if (!directSkills.includes(hrid)) continue;
 			let level = Number(item.level);
 			if (!Number.isSafeInteger(level) || level < 1 || result.some((x) => x.hrid === hrid)) continue;
-			let slot = item.slotNumber == null ? void 0 : Number(item.slotNumber) - 1;
-			result.push({ hrid, level, slot });
+			let slot = slotIndex(hrid, item.slotNumber);
+			validSlot(hrid, slot) && result.push({ hrid, level, slot });
 		}
 		return result.sort((a, b) => (a.slot ?? 5) - (b.slot ?? 5) || a.hrid.localeCompare(b.hrid));
 	}
@@ -32581,7 +32730,8 @@ ${locks}`
 							? (previous?.curse ?? 0)
 							: 0,
 			slasher = cls === "sword" && item?.type === "/equipment_types/two_hand",
-			skills = knownSkills(equipped ?? config?.abilities ?? (self ? selfAbilities(runtime.state) : null)) ?? previous?.skills ?? [],
+			weaponChanged = weapon && previous?.weapon && weapon !== previous.weapon,
+			skills = knownSkills(equipped ?? config?.abilities ?? (self ? selfAbilities(runtime.state) : null)) ?? (weaponChanged ? [] : previous?.skills) ?? [],
 			sameGear = !weapon || weapon === previous?.build?.equipment.weapon.itemHrid,
 			build = config && config.equipment.weapon.itemHrid === weapon ? config : sameGear ? previous?.build : void 0;
 		if (build) {
@@ -32592,20 +32742,22 @@ ${locks}`
 			index = roles2.indexOf(id2);
 		return {
 			role: index < 0 && !weapon ? (previous?.role ?? -1) : index,
+			weapon: weapon || previous?.weapon,
 			build,
 			curse,
 			skills,
 		};
 	}
 	function owns(member2, source) {
-		return source === "curse" ? member2.curse > 0 : member2.skills?.some((a) => a.hrid === source);
+		return source === "curse" ? member2.curse > 0 : member2.skills?.some((a) => a.hrid === source && validSlot(source, a.slot));
 	}
 	function creditRates({ seconds, damage, transfers, bySource }, members) {
 		let n = members.length,
 			valid = (x) => Number.isFinite(x) && x >= 0,
 			square = (a) => Array.isArray(a) && a.length === n && a.every((row) => Array.isArray(row) && row.length === n && row.every(valid)),
 			entries = Object.entries(bySource ?? {});
-		if (seconds !== 7200 || !Array.isArray(damage) || damage.length !== n || !damage.every(valid) || !square(transfers) || !entries.length || entries.some(([k, v]) => !Object.hasOwn(labels, k) || !square(v))) throw Error("invalid report");
+		if (seconds !== 7200 || !Array.isArray(damage) || damage.length !== n || !damage.every(valid) || !square(transfers) || !entries.length || entries.some(([k, v]) => (k !== "curse" && !directSkills.includes(k)) || !square(v)))
+			throw Error("invalid report");
 		return transfers.map((row, i) => {
 			let d = damage[i],
 				rates = [];
@@ -32617,7 +32769,7 @@ ${locks}`
 						let value = matrix[i][j];
 						if (value) {
 							if (!d || i === j || !owns(members[j], source)) throw Error("invalid source");
-							((total += value), rates.push({ j, source, rate: value / d }));
+							((total += value), Object.hasOwn(labels, source) && rates.push({ j, source, rate: value / d }));
 						}
 					}
 					if (Math.abs(total - v) > 1e-6 || (v && (!d || i === j))) throw Error("invalid transfer");
@@ -32718,8 +32870,8 @@ ${locks}`
 		};
 		active2 = task;
 		try {
-			let enabled = members.some((m) => m.curse || m.skills.length);
-			if (names.length < 2) return;
+			let enabled = members.some((m) => m.curse > 0 || m.skills.some((s) => Object.hasOwn(labels, s.hrid)));
+			if (!names.length || (names.length < 2 && !old)) return;
 			if (names.length > 5 || names.some((n) => !n) || new Set(names).size !== names.length || !zone || members.some((m) => m.role < 0)) {
 				task.status = enabled ? "missing" : null;
 				return;
@@ -32728,7 +32880,7 @@ ${locks}`
 				task.status = enabled || old.status ? "missing" : null;
 				return;
 			}
-			if ((damage && (old && ((task.saved = transfersFor(old, damage)), task.saved.size && old.template && (task.template = !0)), (task.offsets = new Map(names.map((n) => [n, damage(n)])))), !enabled)) {
+			if ((damage && (old && ((task.saved = transfersFor(old, damage)), task.saved.size && old.template && (task.template = !0)), (task.offsets = new Map(names.map((n) => [n, damage(n)])))), !enabled || names.length < 2)) {
 				task.saved.size && (task.status = "ready");
 				return;
 			}
@@ -32771,16 +32923,17 @@ ${locks}`
 			old = members[i];
 		return ((members[i] = member(unit, name, cls ?? roles2[old.role], active2.weaponOf, old)), schedule({ ...active2, members, status: null, rates: null }));
 	}
-	function confirmCreditSkill(id2, name, hrid, level) {
+	function confirmCreditSkill(id2, name, hrid, level, slotNumber) {
 		if (!active2 || active2.id !== id2 || !directSkills.includes(hrid) || !Number.isSafeInteger(level) || level < 1) return;
 		let i = active2.names.indexOf(name);
 		if (i < 0) return;
 		let members = active2.members.slice(),
-			old = members[i];
-		if (old.skills.some((s) => s.hrid === hrid && s.level === level)) return;
-		let was = old.skills.find((s) => s.hrid === hrid),
-			skills = old.skills.filter((s) => s.hrid !== hrid);
-		return (skills.push({ hrid, level, slot: was?.slot }), (members[i] = { ...old, build: void 0, skills }), schedule({ ...active2, members, status: null, rates: null }));
+			old = members[i],
+			was = old.skills.find((s) => s.hrid === hrid),
+			slot = slotIndex(hrid, slotNumber) ?? was?.slot;
+		if (!validSlot(hrid, slot) || (was?.level === level && was.slot === slot)) return;
+		let skills = old.skills.filter((s) => s.hrid !== hrid && (slot == null || s.slot !== slot));
+		return (skills.push({ hrid, level, slot }), (members[i] = { ...old, build: void 0, skills }), schedule({ ...active2, members, status: null, rates: null }));
 	}
 	function getCreditView(view, zh = runtime.config.isZH) {
 		if (!view.current || view.type !== "combat" || !active2?.status || active2.id !== view.combatId) return null;
@@ -32795,6 +32948,7 @@ ${locks}`
 	}
 	var roles2,
 		labels,
+		auras,
 		directSkills,
 		active2,
 		init_damage_credit = __esm({
@@ -32806,12 +32960,11 @@ ${locks}`
 				roles2 = Object.keys(references);
 				((labels = {
 					curse: ["诅咒", "Curse"],
-					"/abilities/fierce_aura": ["物理光环", "Fierce Aura"],
-					"/abilities/mystic_aura": ["元素光环", "Mystic Aura"],
 					"/abilities/fracturing_impact": ["碎裂冲击", "Fracturing Impact"],
 					"/abilities/maim": ["血刃斩", "Maim"],
 				}),
-					(directSkills = Object.keys(labels).filter((key) => key !== "curse")));
+					(auras = ["/abilities/fierce_aura", "/abilities/mystic_aura"]),
+					(directSkills = [...auras, ...Object.keys(labels).filter((key) => key !== "curse")]));
 			},
 		});
 
@@ -34877,7 +35030,7 @@ ${locks}`
 								},
 							}),
 						),
-							!parallelGuildBattle && !isInLabyrinth && startCredit(Session.getMeta().id, p, classes, partyZone, ClassSystem.weaponHridFromPlayer, void 0, Session.getPlayerDamage));
+							Settings.getDamageCredit() && !parallelGuildBattle && !isInLabyrinth && startCredit(Session.getMeta().id, p, classes, partyZone, ClassSystem.weaponHridFromPlayer, void 0, Session.getPlayerDamage));
 					}
 					function processBattleUpdated(p) {
 						if (!haveBattle || isGuildBattle) return;
@@ -34906,7 +35059,7 @@ ${locks}`
 									(counterActors.push(k),
 										(counterDeltas[k] = nextCounter - previousCounter),
 										(completedActions[k] = completed),
-										!isInLabyrinth && preparingLevels[i] && nextCounter === previousCounter + 1 && confirmCreditSkill(Session.getMeta().id, playerName, completed, preparingLevels[i]),
+										Settings.getDamageCredit() && !isInLabyrinth && preparingLevels[i] && nextCounter === previousCounter + 1 && confirmCreditSkill(Session.getMeta().id, playerName, completed, preparingLevels[i]),
 										activatePlayerReflection(k, completed, ts),
 										activateDot(playerDotUntil, playerKnownDotAbilities, k, completed, ts, playerDotCasts));
 								}
@@ -35181,16 +35334,16 @@ ${locks}`
 							let learned = obj.type === "profile_shared" ? ClassSystem.learnProfile(messageData) : ClassSystem.learnBattleUnit(messageData);
 							if (
 								(obj.type === "battle_unit_fetched" ? (learnPlayerReflectionUnit(obj.unit || messageData.unit || {}), learnGuildReflectionState(obj.unit || messageData.unit || {})) : learnProfileReflectionEquipment(obj),
-								!isGuildBattle && !isInLabyrinth && !messageData.isGuildBattle && !obj.isGuildBattle && learned?.name)
+								Settings.getDamageCredit() && !isGuildBattle && !isInLabyrinth && !messageData.isGuildBattle && !obj.isGuildBattle && learned?.name)
 							) {
 								let fields = messageData.unit ?? messageData.battleUnit ?? messageData.combatUnit ?? messageData.profile ?? messageData.profileSharedData ?? messageData.profileData ?? messageData;
 								updateCredit(Session.getMeta().id, learned.name, fields, learned.classId);
 							}
 							learned && learned.name && learned.classId !== "unknown" && bus.dispatchEvent(new CustomEvent("classLearned", { detail: learned }));
 						}
-						if (obj.type === "battle_consumable_ability_updated" && !obj.isGuildBattle && !messageData.isGuildBattle && !isGuildBattle && !isInLabyrinth && messageData.ability) {
+						if (obj.type === "battle_consumable_ability_updated" && Settings.getDamageCredit() && !obj.isGuildBattle && !messageData.isGuildBattle && !isGuildBattle && !isInLabyrinth && messageData.ability) {
 							let { abilityHrid, level } = messageData.ability;
-							confirmCreditSkill(Session.getMeta().id, runtime.state.currentCharacterName, abilityHrid, level);
+							confirmCreditSkill(Session.getMeta().id, runtime.state.currentCharacterName, abilityHrid, level, messageData.ability.slotNumber);
 						}
 						if (obj.type === "new_battle") processNewBattle(obj);
 						else if (obj.type === "battle_updated") processBattleUpdated(obj);
@@ -36271,6 +36424,53 @@ ${locks}`
 			document.body.appendChild(select),
 			select.focus());
 	}
+	function creditSummary({ credit, elapsed, value, ps }) {
+		let { rawDamage, rawDps, creditAdded, creditGiven, creditLines } = credit,
+			summary = el("div", {
+				display: "grid",
+				gridTemplateColumns: "minmax(0,1fr) auto auto",
+				gap: "1px 8px",
+				padding: "5px 8px",
+				background: "rgba(139,71,204,.15)",
+				fontVariantNumeric: "tabular-nums",
+				lineHeight: "1.45",
+				overflowWrap: "anywhere",
+			}),
+			base = "#e8d6ff",
+			added = "#d4b9ff",
+			given = "#b6c6db";
+		function entry(label, damage, sign, color, rate) {
+			let name = el("span", { minWidth: "0", color }),
+				amount = el("span", { textAlign: "right", color }),
+				dps = el("span", { textAlign: "right", color });
+			((name.textContent = label),
+				(amount.textContent = " " + sign + damage.toLocaleString()),
+				(rate ??= elapsed >= 1 ? damage / elapsed : 0),
+				(dps.textContent = " " + sign + (rate > 0 && rate < 0.01 ? "<0.01" : formatRating(rate)) + " DPS"),
+				summary.append(name, amount, dps));
+		}
+		if (
+			(entry(langText2("原始伤害", "Raw damage"), rawDamage, "", base, rawDps),
+			creditAdded > 0 && entry(langText2("增伤部分", "Damage boost"), creditAdded, "+", added),
+			creditGiven > 0 && entry(langText2("转出增伤", "Given"), creditGiven, "−", given),
+			entry(langText2("有效伤害", "Effective damage"), value, "", "#fff", ps),
+			creditLines?.length)
+		) {
+			summary.appendChild(
+				el("div", {
+					gridColumn: "1 / -1",
+					margin: "3px 0",
+					borderTop: "1px solid rgba(255,255,255,.14)",
+				}),
+			);
+			for (let line of creditLines.slice().sort((a, b) => b.amount - a.amount)) {
+				let incoming = line.amount > 0,
+					label = (incoming ? langText2("来自 ", "From ") : langText2("转给 ", "To ")) + line.name + (line.label ? " · " + line.label : "");
+				entry(label, Math.abs(line.amount), incoming ? "+" : "−", incoming ? added : given);
+			}
+		}
+		return summary;
+	}
 	function renderAccuracyRows(container, rows2, rerender, emptyText) {
 		AccuracyBreakdownTooltip.close();
 		let tabs = container.querySelector(":scope > [data-kikimeter-accuracy-tabs]"),
@@ -36422,7 +36622,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 		if (DamageBreakdownTooltip.isOpenFor(container) && DamageBreakdownTooltip.update(rows2)) return;
 		let scrollTop = container.scrollTop;
 		container.replaceChildren();
-		let max = rows2.length ? Math.max(...rows2.map((r) => r.value), 1) : 1;
+		let max = rows2.reduce((n, r) => Math.max(n, r.value, r.credit?.rawDamage ?? 0), 1),
+			width = (damage) => ((100 * damage) / max).toFixed(2) + "%";
 		if (
 			(rows2.forEach((r, i) => {
 				let synthetic = r.synthetic === "unattributed-damage",
@@ -36446,7 +36647,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					left: "0",
 					top: "0",
 					bottom: "0",
-					width: ((100 * r.value) / max).toFixed(2) + "%",
+					width: width(r.value),
 					background: `linear-gradient(90deg,${cls.color}d9,${cls.color}70)`,
 					boxShadow: `inset 0 0 5px ${cls.color}`,
 				});
@@ -36459,6 +36660,21 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						boxShadow: "inset 1px 0 #e9cbff",
 					});
 					((segment.dataset.creditAdded = String(r.credit.creditAdded)), bar.appendChild(segment));
+				}
+				if ((line.appendChild(bar), r.credit?.creditGiven > 0)) {
+					let { rawDamage, creditAdded, creditGiven } = r.credit,
+						mixed = creditAdded > 0;
+					mixed && (bar.style.bottom = "5px");
+					let removed = el("div", {
+						position: "absolute",
+						bottom: "0",
+						left: width(rawDamage - creditGiven),
+						width: width(creditGiven),
+						height: mixed ? "5px" : "100%",
+						background: "repeating-linear-gradient(125deg,rgba(190,206,229,.6) 0 2px,rgba(46,57,76,.65) 2px 5px)",
+						boxShadow: "inset -1px 0 #b6c6db",
+					});
+					((removed.dataset.creditGiven = String(creditGiven)), line.appendChild(removed));
 				}
 				let content = el("div", {
 						position: "absolute",
@@ -36510,7 +36726,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						line.addEventListener("mouseenter", () => DamageBreakdownTooltip.show(line, r, container)),
 						line.addEventListener("mouseleave", DamageBreakdownTooltip.scheduleClose)),
 					content.append(rank, icon, name, stats),
-					line.append(bar, content),
+					line.appendChild(content),
 					container.appendChild(line));
 			}),
 			!rows2.length)
@@ -36594,36 +36810,10 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							textOverflow: "ellipsis",
 							whiteSpace: "nowrap",
 						});
-						if (((headerText.textContent = row.name + " · " + (row.breakdownTitle || langText4("伤害构成", "Damage Breakdown"))), header.append(classIcon, headerText), popup.appendChild(header), row.credit)) {
-							let { rawDamage, creditAdded, creditGiven, creditLines } = row.credit,
-								amount = (v) => Number(v.toFixed(2)).toLocaleString(),
-								summary = el("div", {
-									padding: "5px 8px",
-									background: "rgba(139,71,204,.15)",
-									color: "#e8d6ff",
-									fontVariantNumeric: "tabular-nums",
-									lineHeight: "1.5",
-									overflowWrap: "anywhere",
-								}),
-								parts = [langText4("原始伤害 ", "Raw damage ") + amount(rawDamage)];
-							(creditAdded > 0 && parts.push(langText4("增伤部分 +", "Damage boost +") + amount(creditAdded)),
-								creditGiven > 0 && parts.push(langText4("转出增伤 −", "Given −") + amount(creditGiven)),
-								Number.isFinite(row.credit.rawDps) && parts.push("DPS " + amount(row.credit.rawDps) + " → " + amount(row.credit.dps)),
-								(summary.textContent = parts.join(" · ")));
-							let lines = (creditLines || []).slice().sort((a, b) => b.amount - a.amount);
-							for (let source of lines) {
-								let item = el("div", {
-									color: source.amount > 0 ? "#d4b9ff" : "#b6c6db",
-									display: "flex",
-									justifyContent: "space-between",
-									gap: "6px",
-								});
-								item.textContent = (source.amount > 0 ? langText4("来自 ", "From ") : langText4("转给 ", "To ")) + source.name + (source.label ? " · " + source.label : "");
-								let value = el("span", { whiteSpace: "nowrap" });
-								((value.textContent = (source.amount > 0 ? " +" : " −") + amount(Math.abs(source.amount))), item.appendChild(value), summary.appendChild(item));
-							}
-							popup.appendChild(summary);
-						}
+						((headerText.textContent = row.name + " · " + (row.breakdownTitle || langText4("伤害构成", "Damage Breakdown"))),
+							header.append(classIcon, headerText),
+							popup.appendChild(header),
+							row.credit && popup.appendChild(creditSummary(row)));
 						let items = Array.isArray(row.breakdown) ? row.breakdown : [],
 							max = items.length ? Math.max(...items.map((item) => Number(item.value) || 0), 1) : 1;
 						if (
@@ -36984,9 +37174,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						mainGraphObj = null,
 						mainGraphWrap = null,
 						mainMode = Settings.getMainMode(),
-						useDamageCredit = !0,
 						displayingDamageCredit = !1,
-						creditControls;
+						creditStatus;
 					mainMode === "debug" && !Settings.getDebugMode() && (mainMode = "dps");
 					let callbacks = {},
 						isMobileViewport = () => !!(window.matchMedia && window.matchMedia("(max-width:700px), (pointer:coarse)").matches),
@@ -37159,8 +37348,11 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							button
 						);
 					}
+					function dismissSettings(event) {
+						!settingsMenu?.contains(event.target) && !settingsTab?.contains(event.target) && closeSettingsMenu();
+					}
 					function closeSettingsMenu() {
-						settingsMenu && (settingsMenu.remove(), (settingsMenu = null));
+						settingsMenu && (document.removeEventListener("pointerdown", dismissSettings), settingsMenu.remove(), (settingsMenu = null));
 					}
 					function toggleSettingsMenu(anchor) {
 						if (settingsMenu) {
@@ -37219,40 +37411,28 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								(Settings.setPanelOpacity(range.value), (value.textContent = Settings.getPanelOpacity() + "%"), applyPanelOpacity());
 							}),
 							opacityRow.append(opacityLabel, range, value));
-						let debugRow = el("label", {
-								display: "flex",
-								alignItems: "center",
-								gap: "7px",
-								cursor: "pointer",
-							}),
-							checkbox = document.createElement("input");
-						((checkbox.type = "checkbox"), (checkbox.checked = Settings.getDebugMode()), (checkbox.style.accentColor = ACCENT));
-						let debugLabel = el("span");
-						((debugLabel.textContent = english ? "Enable Debug mode" : "启用 Debug 模式"),
-							checkbox.addEventListener("change", () => {
-								(Settings.setDebugMode(checkbox.checked), refreshModeTabs(), !checkbox.checked && mainMode === "debug" && setMainMode("dps"));
-							}),
-							debugRow.append(checkbox, debugLabel),
-							menu.append(heading, opacityRow, debugRow),
-							document.body.appendChild(menu),
-							(settingsMenu = menu));
+						let creditRow = buildToggle(langText4("增伤归因", "Damage attribution"), Settings.getDamageCredit(), (enabled) => {
+							(Settings.setDamageCredit(enabled), enabled || resetCredit(), renderView(ViewData.get()));
+						});
+						creditRow.querySelector("input").dataset.damageCreditSetting = "true";
+						let help = el("div", {
+							color: "#bdbcc9",
+							margin: "2px 0 10px 22px",
+							fontSize: "10px",
+							lineHeight: "1.45",
+							whiteSpace: "normal",
+						});
+						help.textContent = langText4("只分配诅咒、血刃斩和碎裂冲击带来的队友增伤。关闭立即生效，重新开启从下一波开始。", "Credits Curse, Maim and Fracturing Impact. Disabling takes effect immediately. Re-enabling starts next wave.");
+						let debugRow = buildToggle(langText4("启用 Debug 模式", "Enable Debug mode"), Settings.getDebugMode(), (enabled) => {
+							(Settings.setDebugMode(enabled), refreshModeTabs(), !enabled && mainMode === "debug" && setMainMode("dps"));
+						});
+						(menu.append(heading, opacityRow, creditRow, help, debugRow), document.body.appendChild(menu), (settingsMenu = menu));
 						let rect = anchor.getBoundingClientRect(),
 							width = menu.offsetWidth || 230,
 							height = menu.offsetHeight || 120,
 							left = Math.max(5, Math.min(rect.right - width, window.innerWidth - width - 5)),
 							top = rect.bottom + 4 + height <= window.innerHeight ? rect.bottom + 4 : Math.max(5, rect.top - height - 4);
-						(Object.assign(menu.style, { left: left + "px", top: top + "px" }),
-							setTimeout(
-								() =>
-									document.addEventListener("pointerdown", function outside(event) {
-										if (!settingsMenu) {
-											document.removeEventListener("pointerdown", outside);
-											return;
-										}
-										!settingsMenu.contains(event.target) && event.target !== settingsTab && (closeSettingsMenu(), document.removeEventListener("pointerdown", outside));
-									}),
-								0,
-							));
+						(Object.assign(menu.style, { left: left + "px", top: top + "px" }), document.addEventListener("pointerdown", dismissSettings));
 					}
 					function buildPanel() {
 						let p = document.createElement("div");
@@ -37599,7 +37779,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						return (v === void 0 ? !currentlyOpen : !!v) ? ((panelOpen = !0), (panel.style.display = "flex"), placePanel(), tabBtn && (tabBtn.style.filter = "brightness(1.15)"), !0) : (close(), !1);
 					}
 					function buildToggle(label, initial, onChange) {
-						let row = el("div", {
+						let row = el("label", {
+								cursor: "pointer",
 								display: "flex",
 								alignItems: "center",
 								gap: "6px",
@@ -37816,7 +37997,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							window.visualViewport?.addEventListener("resize", viewportHandler));
 					}
 					function destroy() {
-						(close(),
+						(resetCredit(),
+							close(),
 							throttleTimer && (clearTimeout(throttleTimer), (throttleTimer = null)),
 							reinjector && (reinjector.disconnect(), (reinjector = null)),
 							viewportHandler && (window.removeEventListener("resize", viewportHandler), window.visualViewport?.removeEventListener("resize", viewportHandler), (viewportHandler = null)),
@@ -37840,71 +38022,46 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						renderDetailsRows(playersListEl, rows2, () => renderPlayers(names, getDps, getDmg, getHps, getKills, getSharePct, getColor));
 					}
 					function creditRanking(view) {
-						let credit = mainMode === "dps" && view.current && view.type === "combat" ? getCreditView(view, Settings.getLanguage() !== "en") : null,
-							ready2 = credit?.status === "ready",
-							adjusted = ready2 && useDamageCredit;
+						let credit = Settings.getDamageCredit() && mainMode === "dps" && view.current && view.type === "combat" ? getCreditView(view, Settings.getLanguage() !== "en") : null,
+							ready2 = credit?.status === "ready";
 						if (
-							(displayingDamageCredit !== adjusted && DamageBreakdownTooltip.close(),
-							(displayingDamageCredit = adjusted),
-							!!credit != !!creditControls?.isConnected && (playersListEl.style.marginBottom = playersListEl.style.paddingBottom = credit ? "0" : "8px"),
+							(displayingDamageCredit !== ready2 && DamageBreakdownTooltip.close(),
+							(displayingDamageCredit = ready2),
+							!!credit != !!creditStatus?.isConnected && (playersListEl.style.marginBottom = playersListEl.style.paddingBottom = credit ? "0" : "8px"),
 							!credit)
 						)
-							return (creditControls?.remove(), null);
-						if (!creditControls) {
-							creditControls = el("div", {
-								display: "flex",
-								alignItems: "center",
-								gap: "6px",
+							return (creditStatus?.remove(), null);
+						(creditStatus ||
+							((creditStatus = el("div", {
 								marginBottom: "3px",
 								fontSize: "10px",
-								lineHeight: "1.2",
+								lineHeight: "13px",
 								flexShrink: "0",
-							});
-							let button2 = el("button", {
-								font: "inherit",
-								fontWeight: "600",
-								lineHeight: "16px",
-								padding: "0 5px",
-								borderRadius: "5px",
-								border: "1px solid",
+								color: "#ccc6dc",
 								whiteSpace: "nowrap",
-								background: "rgba(152,91,218,.12)",
-							});
-							((button2.type = "button"),
-								(button2.dataset.damageCredit = "true"),
-								button2.addEventListener("click", () => {
-									((useDamageCredit = !useDamageCredit), renderView(ViewData.get()));
-								}),
-								creditControls.append(button2, el("span", { minWidth: "0", color: "#ccc6dc" })));
-						}
-						creditControls.isConnected || playersListEl.before(creditControls);
-						let [button, note] = creditControls.children,
-							raw = langText4("原始伤害", "Raw damage"),
-							estimate = langText4("增伤部分 · 估算", "Damage boost · Est.");
-						((button.disabled = !ready2),
-							button.setAttribute("aria-pressed", String(adjusted)),
-							(button.style.color = adjusted ? "#e0bfff" : "#c6c9d0"),
-							(button.style.cursor = ready2 ? "pointer" : "default"),
-							(button.textContent = adjusted ? estimate : raw));
-						let status = ready2
-							? adjusted
-								? langText4("紫色为增伤部分", "Purple = damage boost")
-								: langText4("点击查看估算", "Click for estimate")
+								overflow: "hidden",
+								textOverflow: "ellipsis",
+							})),
+							(creditStatus.dataset.creditStatus = "true"),
+							creditStatus.setAttribute("role", "status")),
+							creditStatus.isConnected || playersListEl.before(creditStatus));
+						let message = ready2
+							? langText4("增伤估算 · 紫色转入，斜纹转出", "Est. boost · purple in, stripes out") + (credit.template ? langText4(" · 含预设配装", " · presets") : "")
 							: credit.status === "pending"
-								? langText4("正在估算增伤…", "Estimating damage boost…")
+								? langText4("正在估算增伤，暂显原始伤害", "Estimating boost · raw damage")
 								: credit.status === "missing"
-									? langText4("缺少增伤数据", "Boost data unavailable")
-									: langText4("增伤估算失败", "Boost estimate failed");
+									? langText4("增伤数据不足，显示原始伤害", "Missing data · raw damage")
+									: langText4("增伤估算失败，显示原始伤害", "Estimate failed · raw damage");
 						return (
-							(note.textContent = credit.template && ready2 ? langText4("含职业模板 · ", "Class templates · ") + status : status),
-							(creditControls.title = ready2
-								? langText4(
-										`点击切换到${adjusted ? raw : estimate}。同图同难度模拟 2 小时，按每人获得的直接增伤比例折算。紫色是提供者为队友增加的伤害，队伍总伤害不变。`,
-										`Switch to ${adjusted ? raw : estimate}. A 2-hour simulation on the same map and tier estimates each ally’s damage gain from direct buffs and vulnerability. Purple shows credit from allies. Team damage stays unchanged.`,
-									)
-								: status),
-							button.setAttribute("aria-description", creditControls.title),
-							adjusted ? credit.players : null
+							creditStatus.textContent !== message &&
+								((creditStatus.textContent = message),
+								(creditStatus.title = ready2
+									? langText4(
+											"同图同难度模拟 2 小时，按队友和来源分配直接增伤。紫色为转入，斜纹为转出，队伍总伤害不变。",
+											"A 2-hour simulation on this map and tier estimates each ally’s contribution by source. Purple is received credit, stripes are transferred credit. Team damage stays unchanged.",
+										)
+									: message)),
+							ready2 ? credit.players : null
 						);
 					}
 					function renderView(view) {
@@ -38066,6 +38223,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								.map((p) => ({
 									name: p.name,
 									synthetic: p.synthetic,
+									elapsed: view.elapsed,
 									credit: credited && (p.creditAdded > 0 || p.creditGiven > 0) ? p : null,
 									value: mainMode === "hps" ? Number(p.healing) || 0 : mainMode === "taken" ? Number(p.taken) || 0 : Number(p.damage) || 0,
 									ps: mainMode === "hps" ? Number(p.hps) || 0 : mainMode === "taken" ? Number(p.takenPs) || 0 : Number(p.dps) || 0,
@@ -38077,7 +38235,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 									breakdownHover: mainMode === "taken" ? (Settings.getLanguage() === "en" ? "Hover to view monster and skill sources" : "悬停查看怪物与技能来源") : void 0,
 									breakdownEmpty: mainMode === "taken" ? (Settings.getLanguage() === "en" ? "No damage-taken sources" : "暂无承伤来源") : void 0,
 								}))
-								.filter((r) => r.value > 0)
+								.filter((r) => r.value > 0 || r.credit?.rawDamage > 0)
 								.sort((a, b) => b.value - a.value);
 						renderDetailsRows(playersListEl, rows2, () => renderView(ViewData.get()));
 					}

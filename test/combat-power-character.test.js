@@ -84,6 +84,20 @@ function profile(weapon = weapons[0]) {
   };
 }
 
+function reloadOwner(fields = {}) {
+  apply({
+    type: "init_character_data",
+    character: { id: 5 },
+    characterSkills: profile().characterSkills,
+    characterItems: [
+      { ...profile().wearableItemMap[main], itemLocationHrid: main, count: 1 },
+      belt,
+    ],
+    characterAbilities: globalThis.structuredClone(equipped),
+    ...fields,
+  });
+}
+
 test.beforeEach(() => {
   apply({
     type: "init_client_data",
@@ -98,14 +112,7 @@ test.beforeEach(() => {
       "/guild_buffs/force_skilling": { isCombat: false },
     },
   });
-  apply({
-    type: "init_character_data",
-    character: { id: 5 },
-    characterSkills: profile().characterSkills,
-    characterItems: [
-      { ...profile().wearableItemMap[main], itemLocationHrid: main, count: 1 },
-      belt,
-    ],
+  reloadOwner({
     characterAbilities: [
       ...globalThis.structuredClone(equipped),
       { abilityHrid: "/abilities/unused", slotNumber: 0, level: 200 },
@@ -322,6 +329,157 @@ test("a late removal for the previous weapon does not erase the new one", () => 
     ],
   });
   assert.equal(readCombatCharacter().role, "fire");
+});
+
+test("the same weapon swapped to another enhancement retains its new level", () => {
+  const old = { ...profile().wearableItemMap[main], itemLocationHrid: main };
+  apply({
+    type: "items_updated",
+    endCharacterItems: [
+      { ...old, enhancementLevel: 18, count: 1 },
+      { ...old, count: 0 },
+    ],
+  });
+  const { config } = readCombatCharacter();
+  assert.equal(config.equipment.weapon.enhancementLevel, 18);
+  const wrapped = {
+    ...profile(),
+    wearableItemMap: {
+      [main]: {
+        currentItem: { itemHrid: old.itemHrid },
+        enhancementLevel: 18,
+      },
+    },
+  };
+  assert.deepEqual(
+    readCombatCharacter(wrapped).config.equipment.weapon,
+    config.equipment.weapon,
+  );
+  apply({
+    type: "items_updated",
+    endCharacterItems: [
+      { itemHrid: old.itemHrid, itemLocationHrid: main, count: 0 },
+    ],
+  });
+  assert.deepEqual(readCombatCharacter(), { error: "weapon" });
+});
+
+test("profiles distinguish effective bonuses, purchased shrine caps and explicit guild absence", () => {
+  const input = {
+    ...profile(),
+    characterGuildBuffMap: [{ hrid: force, level: 8 }],
+    guildBuildingLevelMap: { [shrine]: { level: 6 } },
+  };
+  const bonuses = (change = {}) =>
+    readCombatCharacter({ ...input, ...change }).config.guildBuffs;
+  assert.deepEqual(bonuses(), { [force]: 6 });
+  assert.deepEqual(bonuses({ guildBuildingLevelMap: null }), {});
+  assert.deepEqual(bonuses({ characterGuildBuffMap: null }), {});
+  const shared = { sharableCharacter: { guildBuffLevelMap: { [force]: 4 } } };
+  assert.deepEqual(bonuses(shared), { [force]: 4 });
+  assert.deepEqual(bonuses({ ...shared, guildId: null }), {});
+  assert.deepEqual(
+    bonuses({ guildId: 0, guildBuffLevelMap: { [force]: 5 } }),
+    {},
+  );
+  assert.deepEqual(bonuses({ ...shared, guildBuffLevelMap: {} }), {});
+});
+
+test("combat ignores valuation cache entries for guildmates and previous sessions", () => {
+  const bonuses = () => readCombatCharacter().config.guildBuffs;
+  reloadOwner({
+    guild: { id: 701, characterGuildBuffLevelMap: { [force]: 6 } },
+  });
+  assert.deepEqual(bonuses(), { [force]: 6 });
+  apply({ type: "guild_updated", guildBuildingLevelMap: { [shrine]: 10 } });
+  assert.deepEqual(bonuses(), { [force]: 6 });
+  apply({ type: "guild_buffs_updated", guildBuffLevelMap: { [force]: 7 } });
+  assert.deepEqual(bonuses(), { [force]: 7 });
+  apply({ type: "guild_buffs_updated", guildBuffLevelMap: null });
+  assert.deepEqual(bonuses(), {});
+  const guildCharacters = [{ guildBuffLevelMap: { [force]: 15 } }];
+  reloadOwner({ guildCharacters });
+  assert.equal(runtime.state.guildBuffLevels[force], 15);
+  assert.deepEqual(bonuses(), {});
+  reloadOwner({ characterGuildBuffLevelMap: { [force]: { currentLevel: 9 } } });
+  assert.deepEqual(bonuses(), { [force]: 9 });
+  reloadOwner();
+  assert.deepEqual(bonuses(), {});
+});
+
+test("guild leave and transfer invalidate both purchases and building levels", () => {
+  const bonuses = () => readCombatCharacter().config.guildBuffs;
+  const purchase = { characterGuildBuffMap: { [force]: { level: 12 } } };
+  const building = { guildBuildingLevelMap: { [shrine]: 4 } };
+  apply({ type: "guild_updated", guild: null, ...purchase, ...building });
+  assert.deepEqual(bonuses(), {});
+  apply({ type: "guild_buffs_updated", guildBuffLevelMap: { [force]: 20 } });
+  assert.deepEqual(bonuses(), {});
+  apply({ type: "guild_updated", guild: { id: 701 }, ...building });
+  assert.deepEqual(bonuses(), {});
+  apply({ type: "guild_buffs_updated", ...purchase });
+  assert.deepEqual(bonuses(), { [force]: 4 });
+  apply({ type: "guild_updated", guild: { id: 702 }, ...purchase });
+  assert.deepEqual(bonuses(), {});
+  apply({ type: "guild_updated", guildBuildingLevelMap: { [shrine]: 15 } });
+  assert.deepEqual(bonuses(), { [force]: 12 });
+  reloadOwner({
+    character: { id: 5, guildId: null },
+    ...purchase,
+    ...building,
+  });
+  assert.deepEqual(bonuses(), {});
+});
+
+test("room and achievement records accept simulator maps and incremental completion flags", () => {
+  const second = "/achievements/second";
+  const config = readCombatCharacter({
+    ...profile(),
+    houseRooms: [{ roomHrid: room, level: 4 }],
+    achievements: [
+      { hrid: ach, completed: true },
+      { hrid: second, completed: false },
+    ],
+  }).config;
+  assert.deepEqual(config.houseRooms, { [room]: 4 });
+  assert.deepEqual(config.achievements, { [ach]: true });
+  apply({ type: "achievements_updated", achievements: { [ach]: true } });
+  apply({
+    type: "achievements_updated",
+    characterAchievements: [{ hrid: second, completed: true }],
+  });
+  assert.deepEqual(readCombatCharacter().config.achievements, {
+    [ach]: true,
+    [second]: true,
+  });
+  apply({ type: "achievements_updated", achievements: { [ach]: false } });
+  assert.deepEqual(readCombatCharacter().config.achievements, {
+    [second]: true,
+  });
+});
+
+test("talisman snapshots and deltas do not reuse a stale aggregate or drop an unchanged one", () => {
+  const aggregate = { attackSpeed: 0.1 };
+  const current = () => readCombatCharacter().config;
+  assert.equal(current().characterTalismans.length, 1);
+  apply({ type: "talismans_updated", talismanCombatStats: aggregate });
+  apply({ type: "talismans_updated" });
+  assert.deepEqual(current().talismanCombatStats, aggregate);
+  apply({
+    type: "talismans_updated",
+    talismanCombatStats: { attackSpeed: 0.2 },
+  });
+  assert.deepEqual(current().talismanCombatStats, { attackSpeed: 0.2 });
+  apply({
+    type: "talismans_updated",
+    slottedTalismans: [talisman],
+    talismanCombatStats: aggregate,
+  });
+  assert.equal(current().talismanCombatStats, undefined);
+  assert.equal(current().characterTalismans.length, 1);
+  apply({ type: "talismans_updated", deletedTalismanIds: [talisman.id] });
+  assert.equal(current().talismanCombatStats, undefined);
+  assert.deepEqual(current().characterTalismans, []);
 });
 
 test("talisman data is supplied once, and duplicate modifier lines are rejected", () => {

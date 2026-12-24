@@ -20,12 +20,18 @@ const panel = () =>
 test("radar shows individual scores, extends the scale above 100, and localizes notes", () => {
   const root = panel();
   root.innerHTML = combatPowerHtml(result);
-  const chart = root.querySelector("svg[role=img]");
+  const chart = root.querySelector("svg[role=group]");
   assert.match(
     chart.getAttribute("aria-label"),
-    /弩 · 治疗 0 · 防御 72.47 · 防御辅助 0% · 进攻辅助 14.05% · 攻击 110.20/,
+    /弩 · 治疗 0 · 防御 72.47 · 攻击 110.20 · 进攻辅助 14.05% · 防御辅助 0%/,
   );
   assert.equal(chart.querySelectorAll("circle").length, 0);
+  assert.match(root.textContent, /头部参考/);
+  assert.doesNotMatch(root.innerHTML, /模板/);
+  assert.equal(
+    chart.querySelectorAll('[data-metric][aria-label*="头部参考"]').length,
+    5,
+  );
   assert.equal(root.querySelector("details"), null);
   assert.doesNotMatch(chart.textContent, /≈/);
   assert.match(chart.textContent, /0 – 125/);
@@ -38,6 +44,8 @@ test("radar shows individual scores, extends the scale above 100, and localizes 
   );
   assert.match(root.textContent, /0 – 100/);
   assert.match(root.textContent, /Crossbow/);
+  assert.match(root.textContent, /Top reference/);
+  assert.doesNotMatch(root.innerHTML, /Top build|template value/i);
   assert.match(root.textContent, /Simulated/);
   assert.match(root.textContent, /Offensive support/);
   assert.doesNotMatch(root.textContent, /Time limit reached/);
@@ -91,10 +99,10 @@ test("zero vertices meet at the center without markers and tiny positive scores 
   const root = panel();
   const values = [0, 0, 0, 0, 0];
   root.innerHTML = combatPowerHtml({ ...result, values, raw: values });
-  const center = [153, 119];
+  const center = [160, 146];
   assert.deepEqual(
     coordinates(root.querySelector(".mwi-power-outline")),
-    Array(5).fill(center),
+    Array(3).fill(center),
   );
   assert.equal(root.querySelector("circle"), null);
   values[2] = 0.001;
@@ -106,13 +114,9 @@ test("zero vertices meet at the center without markers and tiny positive scores 
     /治疗 <0.01 · 防御 0/,
   );
   assert.match(root.textContent, /0 – 150/);
-  assert.ok(vertices[0][1] < 119);
-  assert.deepEqual(vertices.slice(1, 4), [center, center, center]);
-  assert.ok(
-    Math.abs(
-      Math.hypot(vertices[4][0] - 153, vertices[4][1] - 119) / 76 - 126 / 150,
-    ) < 0.00001,
-  );
+  assert.ok(vertices[0][1] < 146);
+  assert.deepEqual(vertices[1], center);
+  assert.ok(Math.abs((160 - vertices[2][0]) / 108 - 126 / 150) < 0.00001);
 });
 
 test("independent radar help has localized formulas and returns focus on Escape", () => {
@@ -128,6 +132,12 @@ test("independent radar help has localized formulas and returns focus on Escape"
     assert.equal(method.hidden, true);
     assert.equal(method.childElementCount, 0);
     help.click();
+    assert.match(
+      method.textContent,
+      isZH ? /当前 − 头部参考/ : /current − top reference/i,
+    );
+    assert.doesNotMatch(method.textContent, /模板|top build/i);
+
     assert.equal(help.getAttribute("aria-expanded"), "true");
     assert.equal(method.hidden, false);
     const words = isZH
@@ -173,63 +183,66 @@ test("independent radar help has localized formulas and returns focus on Escape"
   }
 });
 
-test("personal offense and defense sit above the matching support axes in both languages", () => {
+test("triangle keeps three colors and a thin continuous line from healing to defense to attack", () => {
   const root = panel();
-  for (const isZH of [true, false]) {
+  for (const zh of [true, false]) {
     const values = [92, 76, 63, 38, 21];
     root.innerHTML = combatPowerHtml(
       { ...result, values, raw: [92, 76, 63, 38, -21] },
-      isZH,
+      zh,
     );
     const chart = root.querySelector("svg");
-    const labels = isZH
-      ? ["治疗", "防御", "防御辅助", "进攻辅助", "攻击"]
+    const labels = zh
+      ? ["治疗", "防御", "攻击", "进攻辅助", "防御辅助"]
       : [
           "Healing",
           "Defense",
-          "Defensive support",
-          "Offensive support",
           "Attack",
+          "Offensive support",
+          "Defensive support",
         ];
-    const captions = [...chart.querySelectorAll("g[transform]")];
+    const metrics = [...chart.querySelectorAll("[data-metric]")];
     const outline = chart.querySelector("polygon.mwi-power-outline");
     const vertices = coordinates(outline);
-    const fills = [...chart.querySelectorAll("polygon[fill-opacity]")].slice(
-      -5,
-    );
-    assert.equal(new Set(fills.map((p) => p.getAttribute("fill"))).size, 5);
+    const fills = [
+      ...chart.querySelectorAll("polygon[fill-opacity]:not(.mwi-power-ghost)"),
+    ].slice(-3);
+    assert.equal(new Set(fills.map((p) => p.getAttribute("fill"))).size, 3);
     assert.equal(chart.querySelector("circle"), null);
     assert.ok(Number(outline.getAttribute("stroke-width")) < 1.5);
-    for (const [i, expected] of [63, 76, 21, 38, 92].entries()) {
-      const [label, score] = captions[i].querySelectorAll("text");
+    assert.equal(vertices.length, 3);
+    for (const [i, expected] of [63, 76, 92, 38, 21].entries()) {
+      const [label, score] = metrics[i].querySelectorAll("text");
       assert.equal(label.textContent, labels[i]);
       assert.equal(parseFloat(score.textContent), expected);
-      if (i === 2 || i === 3) assert.match(score.textContent, /% ↑$/);
+      if (i >= 3) {
+        assert.match(score.textContent, /% ↑$/);
+        continue;
+      }
       const region = coordinates(fills[i]);
       assert.equal(fills[i].getAttribute("fill"), label.getAttribute("fill"));
-      assert.deepEqual(region[0], [153, 119]);
+      assert.deepEqual(region[0], [160, 146]);
       assert.deepEqual(region[2], vertices[i]);
-      assert.deepEqual(region[3], coordinates(fills[(i + 1) % 5])[1]);
-      const x = vertices[i][0] - 153;
-      const y = vertices[i][1] - 119;
-      assert.equal(
-        Math.round((Math.hypot(x, y) * 100) / 76),
-        i === 2 || i === 3 ? 100 : expected,
+      assert.deepEqual(region[3], coordinates(fills[(i + 1) % 3])[1]);
+      assert.deepEqual(
+        vertices[i],
+        [
+          [160, 93.08],
+          [242.08, 177.92],
+          [60.64, 184.64],
+        ][i],
       );
-      assert.equal(Math.sign(x), [0, 1, 1, -1, -1][i]);
-      assert.equal(Math.sign(y), [-1, -1, 1, 1, -1][i]);
     }
-    assert.match(captions[2].querySelector("title").textContent, /-21.00%/);
-    assert.match(captions[3].querySelector("title").textContent, /38.00%/);
+    assert.match(metrics[4].querySelector("title").textContent, /-21.00%/);
+    assert.match(metrics[3].querySelector("title").textContent, /38.00%/);
     assert.equal(chart.querySelectorAll("title").length, 2);
   }
 });
 
-test("support axes use fixed 30% and 20% rims even when a personal score exceeds 100", () => {
+test("support bars keep 30% and 20% scales even if the personal scale expands", () => {
   const root = panel();
-  for (const zh of [true, false]) {
+  for (const zh of [true, false])
     for (const fraction of [0, 0.2, 0.5, 1, 1.4]) {
-      // Real DPS ratios can represent a gain of exactly 30% as 30.000000000000004.
       const values = [
         130,
         97,
@@ -246,23 +259,131 @@ test("support axes use fixed 30% and 20% rims even when a personal score exceeds
         assert.ok(chart.textContent.includes(text));
         assert.ok(chart.getAttribute("aria-label").includes(text));
       }
-      const vertices = coordinates(chart.querySelector(".mwi-power-outline"));
-      for (const [i, m] of [
-        [2, 4],
-        [3, 3],
-      ]) {
-        const [x, y] = vertices[i];
-        const expected = Math.min(1, fraction);
-        assert.ok(
-          Math.abs(Math.hypot(x - 153, y - 119) / 76 - expected) < 1e-5,
+      for (const i of [3, 4]) {
+        const item = chart.querySelector('[data-metric="' + i + '"]');
+        const width = Number(
+          item.querySelector(".mwi-power-bar").getAttribute("width"),
         );
-        const caption = chart.querySelectorAll("g[transform]")[i];
-        const displayed = caption.querySelectorAll("text")[1].textContent;
-        assert.equal(parseFloat(displayed), Number(values[m].toFixed(2)));
+        assert.equal(width, 310 * Math.min(1, fraction));
+        const displayed = item.querySelectorAll("text")[1].textContent;
+        assert.equal(parseFloat(displayed), Number(values[i].toFixed(2)));
         assert.equal(displayed.includes("↑"), fraction > 1);
       }
+      assert.match(
+        chart.querySelector('[data-metric="3"] .mwi-power-ghost').textContent,
+        /30.24% ↑/,
+      );
     }
+});
+
+test("hover shows all five comparisons and the signed difference without loading again", async () => {
+  for (const zh of [true, false]) {
+    const root = panel();
+    let calls = 0;
+    const load = async () => {
+      calls++;
+      return { ...result, role: "sword", values: [63.2, 38.5, 18.3, 12.6, 15] };
+    };
+    await mountCombatPower(root, null, { load, isZH: zh });
+    const info = root.querySelector(".mwi-power-comparison");
+    const ghosts = [...root.querySelectorAll(".mwi-power-ghost")];
+    const items = [...root.querySelectorAll("[data-metric]")];
+    const { Event } = root.ownerDocument.defaultView;
+    assert.equal(ghosts.length, 7);
+    assert.equal(items.length, 5);
+    const visible = (state) =>
+      assert.ok(
+        ghosts.every(
+          (el) =>
+            el.getAttribute("visibility") === (state ? "visible" : "hidden"),
+        ),
+      );
+    visible(false);
+    const delta = ["+7.76", "−4.16", "−36.80", "−2.80", "−3.37"];
+    for (const item of items) {
+      item.dispatchEvent(new Event("pointerenter"));
+      visible(true);
+      const id = Number(item.dataset.metric);
+      assert.ok(info.textContent.includes(delta[id]));
+      assert.ok(
+        info.textContent.endsWith(
+          id >= 3 ? (zh ? "个百分点" : "pp") : zh ? "分" : "pts",
+        ),
+      );
+      for (const number of ["55.44", "42.66", "55.10", "15.40%", "18.37%"])
+        assert.ok(ghosts.some((g) => g.textContent.includes(number)));
+      item.dispatchEvent(new Event("pointerleave"));
+      visible(false);
+    }
+    assert.equal(calls, 1);
   }
+});
+
+test("tap, keyboard, Escape and pinning stay scoped to one score panel", async () => {
+  const root = panel();
+  const other = root.ownerDocument.createElement("div");
+  root.after(other);
+  const { KeyboardEvent, Event } = root.ownerDocument.defaultView;
+  for (const target of [root, other])
+    await mountCombatPower(target, null, { load: async () => result });
+  const [a, b] = root.querySelectorAll("[data-metric]");
+  const ghost = root.querySelector(".mwi-power-ghost");
+  const press = (item, key) =>
+    item.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  const tap = () => a.dispatchEvent(new Event("click", { bubbles: true }));
+  a.focus();
+  assert.equal(ghost.getAttribute("visibility"), "visible");
+  press(a, "Enter");
+  assert.equal(a.getAttribute("aria-pressed"), "true");
+  b.focus();
+  assert.match(root.querySelector(".mwi-power-comparison").textContent, /防御/);
+  b.blur();
+  assert.match(root.querySelector(".mwi-power-comparison").textContent, /治疗/);
+  press(b, "Escape");
+  assert.equal(ghost.getAttribute("visibility"), "hidden");
+  assert.equal(a.getAttribute("aria-pressed"), "false");
+  tap();
+  a.dispatchEvent(new Event("pointerleave"));
+  assert.equal(ghost.getAttribute("visibility"), "visible");
+  assert.equal(
+    other.querySelector(".mwi-power-ghost").getAttribute("visibility"),
+    "hidden",
+  );
+  tap();
+  assert.equal(ghost.getAttribute("visibility"), "hidden");
+  press(b, " ");
+  assert.equal(b.getAttribute("aria-pressed"), "true");
+});
+
+test("a refreshed loadout keeps every class comparison while a class switch replaces all five", async () => {
+  const root = panel();
+  const render = (role, values) =>
+    mountCombatPower(root, null, {
+      refresh: true,
+      load: async () => ({ role, values }),
+    });
+  const ghost = () =>
+    [...root.querySelectorAll(".mwi-power-ghost")]
+      .slice(1)
+      .map((x) => x.outerHTML);
+  await render("sword", result.values);
+  const initial = ghost();
+  const player = root
+    .querySelector(".mwi-power-outline")
+    .getAttribute("points");
+  await render("sword", [119, 31, 0, 0, 20]);
+  assert.deepEqual(ghost(), initial);
+  assert.notEqual(
+    root.querySelector(".mwi-power-outline").getAttribute("points"),
+    player,
+  );
+  await render("sword", [79, 31, 0, 0, 20]);
+  // Scale changes reposition the outline without changing the five numbers.
+  assert.deepEqual(ghost().slice(1), initial.slice(1));
+  assert.notEqual(ghost()[0], initial[0]);
+  await render("bow", result.values);
+  assert.ok(ghost().every((el, i) => el !== initial[i]));
+  assert.match(root.textContent, /32.61% ↑/);
 });
 
 test("hidden or incomplete builds cannot produce a chart or placeholder scores", async () => {
@@ -379,4 +500,6 @@ test("disconnected panels discard completed loads and failed loads can be retrie
   assert.match(root.textContent, /Simulation failed/);
   await mountCombatPower(root, null, props);
   assert.match(root.textContent, /Crossbow/);
+  assert.match(root.textContent, /Top reference/);
+  assert.doesNotMatch(root.innerHTML, /Top build|template value/i);
 });

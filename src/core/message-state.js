@@ -144,6 +144,48 @@ function applyGuildData(payload, markLoaded = false) {
   }
 }
 
+// The valuation cache above merges guild records from several sources, even
+// other members. Combat needs only the current character's active bonuses.
+function applyCombatGuild(payload, reset = false) {
+  const previous = reset ? {} : (runtime.state.combatGuild ?? {});
+  let guildId = payload.guildId;
+  if (guildId === undefined) guildId = payload.character?.guildId;
+  if (guildId === undefined) guildId = payload.guild?.id;
+  if (payload.guild === null || guildId === null || guildId === 0) {
+    runtime.state.combatGuild = { guildId: null };
+    return;
+  }
+  if (previous.guildId === null && guildId == null && !payload.guild) return;
+  const changed =
+    previous.guildId === null ||
+    (previous.guildId != null &&
+      guildId != null &&
+      String(guildId) !== String(previous.guildId));
+  const current = changed ? {} : previous;
+  if (guildId != null) current.guildId = guildId;
+  for (const key of ["characterGuildBuffMap", "guildBuildingLevelMap"]) {
+    if (Object.hasOwn(payload, key)) {
+      current[key] = payload[key] ?? {};
+      // A building update alone cannot replace an effective-only snapshot.
+      if (current.characterGuildBuffMap) delete current.guildBuffLevelMap;
+    }
+  }
+  for (const [source, key] of [
+    [payload, "characterGuildBuffLevelMap"],
+    [payload, "characterGuildBuffLevelDict"],
+    [payload.guild, "characterGuildBuffLevelMap"],
+    [payload, "guildBuffLevelMap"],
+    [payload, "guildBuffLevelDict"],
+    [payload, "guildBuffLevels"],
+    [payload.sharableCharacter, "guildBuffLevelMap"],
+  ]) {
+    if (!source || !Object.hasOwn(source, key)) continue;
+    current.guildBuffLevelMap = source[key] ?? {};
+    break;
+  }
+  runtime.state.combatGuild = current;
+}
+
 function applyCharacterData(payload) {
   const characterId =
     payload.character?.id ??
@@ -177,11 +219,11 @@ function applyCharacterData(payload) {
     payload.actionTypeDrinkSlotsMap;
   runtime.state.initData_characterAbilities = payload.characterAbilities;
   runtime.state.initData_characterAchievements =
-    payload.characterAchievements ?? [];
-  runtime.state.initData_characterTalismans = payload.characterTalismans ?? [];
+    payload.characterAchievements ?? payload.achievements ?? [];
+  runtime.state.initData_characterTalismans =
+    payload.characterTalismans ?? payload.slottedTalismans ?? [];
   runtime.state.initData_talismanCombatStats = payload.talismanCombatStats;
-  runtime.state.initData_characterGuildBuffMap = payload.characterGuildBuffMap;
-  runtime.state.initData_guildBuildingLevelMap = payload.guildBuildingLevelMap;
+  applyCombatGuild(payload, true);
   runtime.state.initData_myMarketListings = payload.myMarketListings ?? [];
   runtime.state.initData_combatAbilities =
     payload.combatUnit?.combatAbilities ?? payload.equippedAbilities ?? null;
@@ -440,7 +482,10 @@ function applyItemsUpdated(payload) {
       item.count === 0 &&
       worn &&
       (worn.itemHrid !== item.itemHrid ||
-        (worn.id != null && item.id != null && worn.id !== item.id))
+        (worn.id != null && item.id != null
+          ? worn.id !== item.id
+          : item.enhancementLevel != null &&
+            (worn.enhancementLevel ?? 0) !== item.enhancementLevel))
     )
       continue;
     runtime.state.currentEquipmentMap[item.itemLocationHrid] =
@@ -473,30 +518,41 @@ function applyCharacterAbilitiesUpdated(payload) {
 }
 
 function applyTalismansUpdated(payload) {
+  const snapshot = payload.characterTalismans ?? payload.slottedTalismans;
+  const delta =
+    payload.deletedTalismanIds?.length || payload.endCharacterTalismans?.length;
+  if (
+    !Array.isArray(snapshot) &&
+    !delta &&
+    !Object.hasOwn(payload, "talismanCombatStats")
+  )
+    return;
+  runtime.state.initData_talismanCombatStats = payload.talismanCombatStats;
+  if (Array.isArray(snapshot))
+    runtime.state.initData_characterTalismans = snapshot;
+  else if (!delta) runtime.state.initData_characterTalismans = [];
+  if (!delta) return;
   const byId = new Map(
-    (runtime.state.initData_characterTalismans ?? []).map((item) => [
-      item.id,
-      item,
-    ]),
+    (runtime.state.initData_characterTalismans ?? [])
+      .filter(Boolean)
+      .map((item) => [item.id ?? item, item]),
   );
   for (const id of payload.deletedTalismanIds ?? []) byId.delete(id);
   for (const item of payload.endCharacterTalismans ?? [])
-    byId.set(item.id, item);
+    if (item) byId.set(item.id ?? item, item);
   runtime.state.initData_characterTalismans = [...byId.values()];
-  runtime.state.initData_talismanCombatStats = undefined;
 }
 
 function applyAchievementsUpdated(payload) {
-  if (!payload.achievements?.length) return;
-  const current = runtime.state.initData_characterAchievements ?? [];
-  const byHrid = Object.fromEntries(
-    Object.entries(current).map(([key, entry]) => [
-      entry.achievementHrid ?? key,
-      entry,
-    ]),
-  );
-  for (const entry of payload.achievements)
-    byHrid[entry.achievementHrid] = entry;
+  const updates = payload.achievements ?? payload.characterAchievements;
+  if (!updates) return;
+  const byHrid = {};
+  for (const records of [runtime.state.initData_characterAchievements, updates])
+    for (const [key, entry] of Object.entries(records ?? {})) {
+      const hrid = entry?.achievementHrid ?? entry?.hrid ?? key;
+      if (typeof hrid === "string" && hrid.startsWith("/achievements/"))
+        byHrid[hrid] = entry;
+    }
   runtime.state.initData_characterAchievements = byHrid;
 }
 
@@ -543,18 +599,7 @@ function applyGameMessage(payload) {
     case "guild_updated":
       applyGuildData(payload, true);
       applyGuildSnapshot(payload);
-      if (
-        Object.hasOwn(payload, "guildBuildingLevelMap") ||
-        payload.guild === null
-      )
-        runtime.state.initData_guildBuildingLevelMap =
-          payload.guildBuildingLevelMap;
-      if (
-        Object.hasOwn(payload, "characterGuildBuffMap") ||
-        payload.guild === null
-      )
-        runtime.state.initData_characterGuildBuffMap =
-          payload.characterGuildBuffMap ?? {};
+      applyCombatGuild(payload);
       break;
     case "house_rooms_updated":
       runtime.state.initData_characterHouseRoomMap =
@@ -573,9 +618,7 @@ function applyGameMessage(payload) {
       applyAchievementsUpdated(payload);
       break;
     case "guild_buffs_updated":
-      if (Object.hasOwn(payload, "characterGuildBuffMap"))
-        runtime.state.initData_characterGuildBuffMap =
-          payload.characterGuildBuffMap ?? {};
+      applyCombatGuild(payload);
       applyActionTypeBuffs(payload);
       break;
     case "achievement_buffs_updated":

@@ -56,7 +56,7 @@ function readGear(wearable, items) {
   for (const [location, raw] of Object.entries(wearable)) {
     const item = raw?.currentItem ?? raw;
     if (!item?.itemHrid || item.count === 0) continue;
-    const key = item.itemLocationHrid ?? location;
+    const key = item.itemLocationHrid ?? raw.itemLocationHrid ?? location;
     if (typeof key !== "string" || !key.startsWith("/item_locations/"))
       continue;
     const slot = key.slice("/item_locations/".length);
@@ -70,7 +70,9 @@ function readGear(wearable, items) {
       equipment[target]
     )
       return { error: "unsupported" };
-    const enhancementLevel = Number(item.enhancementLevel ?? 0);
+    const enhancementLevel = Number(
+      item.enhancementLevel ?? raw.enhancementLevel ?? 0,
+    );
     if (!Number.isSafeInteger(enhancementLevel) || enhancementLevel < 0)
       return { error: "unsupported" };
     equipment[target] = { itemHrid: item.itemHrid, enhancementLevel };
@@ -158,7 +160,7 @@ function readAbilities(equipped, details) {
 function roomLevels(rooms) {
   const result = {};
   for (const [key, room] of Object.entries(rooms ?? {})) {
-    const hrid = room?.houseRoomHrid ?? key;
+    const hrid = room?.houseRoomHrid ?? room?.roomHrid ?? room?.hrid ?? key;
     const level = Number(room?.level ?? room);
     if (
       typeof hrid === "string" &&
@@ -174,36 +176,34 @@ function roomLevels(rooms) {
 function completedAchievements(records) {
   const result = {};
   for (const [key, record] of Object.entries(records ?? {})) {
-    const hrid = record?.achievementHrid ?? key;
+    const hrid = record?.achievementHrid ?? record?.hrid ?? key;
     if (
       typeof hrid === "string" &&
       hrid.startsWith("/achievements/") &&
-      (record === true || record?.isCompleted === true)
+      (record === true || (record?.isCompleted ?? record?.completed) === true)
     )
       result[hrid] = true;
   }
   return result;
 }
 
-function guildLevels(profile, state) {
+function guildLevels(source, details) {
+  if (!source) return {};
+  const guildId =
+    source.guildId === undefined
+      ? source.sharableCharacter?.guildId
+      : source.guildId;
+  if (guildId === null || guildId === 0) return {};
   // Profiles publish effective levels. The owner's purchased levels are
   // capped separately by the level of the corresponding guild shrine.
-  const effective = profile
-    ? (profile.guildBuffLevelMap ??
-      profile.sharableCharacter?.guildBuffLevelMap)
-    : state.initData_characterGuildBuffMap == null
-      ? state.guildBuffLevels
-      : null;
-  const purchased = profile
-    ? profile.characterGuildBuffMap
-    : state.initData_characterGuildBuffMap;
-  const buildings = profile
-    ? profile.guildBuildingLevelMap
-    : state.initData_guildBuildingLevelMap;
+  const effective =
+    source.guildBuffLevelMap ?? source.sharableCharacter?.guildBuffLevelMap;
   const result = {};
-  for (const [key, entry] of Object.entries(effective ?? purchased ?? {})) {
-    const hrid = entry?.guildBuffHrid ?? key;
-    const detail = state.initData_guildBuffDetailMap?.[hrid];
+  for (const [key, entry] of Object.entries(
+    effective ?? source.characterGuildBuffMap ?? {},
+  )) {
+    const hrid = entry?.guildBuffHrid ?? entry?.hrid ?? key;
+    const detail = details?.[hrid];
     if (
       typeof hrid !== "string" ||
       !hrid.startsWith("/guild_buffs/") ||
@@ -212,7 +212,7 @@ function guildLevels(profile, state) {
       continue;
     let level = Number(entry?.level ?? entry?.currentLevel ?? entry);
     if (!effective) {
-      const building = buildings?.[detail?.shrineHrid];
+      const building = source.guildBuildingLevelMap?.[detail?.shrineHrid];
       level = Math.min(level, Number(building?.level ?? building ?? 0));
     }
     if (Number.isSafeInteger(level) && level > 0) result[hrid] = level;
@@ -311,15 +311,18 @@ export function readCombatCharacter(profile = null) {
       drinks: [],
       houseRooms: roomLevels(
         profile
-          ? profile.characterHouseRoomMap
+          ? (profile.characterHouseRoomMap ?? profile.houseRooms)
           : state.initData_characterHouseRoomMap,
       ),
       achievements: completedAchievements(
         profile
-          ? profile.characterAchievements
+          ? (profile.characterAchievements ?? profile.achievements)
           : state.initData_characterAchievements,
       ),
-      guildBuffs: guildLevels(profile, state),
+      guildBuffs: guildLevels(
+        profile ?? state.combatGuild,
+        state.initData_guildBuffDetailMap,
+      ),
       ...talismans,
     },
   };

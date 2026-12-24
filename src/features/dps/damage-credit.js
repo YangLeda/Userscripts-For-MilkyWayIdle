@@ -32,24 +32,42 @@ function zoneFor(battle, party) {
 
 const labels = {
   curse: ["诅咒", "Curse"],
-  "/abilities/fierce_aura": ["物理光环", "Fierce Aura"],
-  "/abilities/mystic_aura": ["元素光环", "Mystic Aura"],
   "/abilities/fracturing_impact": ["碎裂冲击", "Fracturing Impact"],
   "/abilities/maim": ["血刃斩", "Maim"],
 };
-const directSkills = Object.keys(labels).filter((key) => key !== "curse");
+// Keep observed auras in the fight and validate their report entries. Only
+// the sources with labels above can trigger an estimate or move damage.
+const auras = ["/abilities/fierce_aura", "/abilities/mystic_aura"];
+const directSkills = [
+  ...auras,
+  ...Object.keys(labels).filter((key) => key !== "curse"),
+];
+
+function slotIndex(hrid, slotNumber) {
+  if (slotNumber == null) return auras.includes(hrid) ? 0 : undefined;
+  return Number(slotNumber) - 1;
+}
+
+function validSlot(hrid, slot) {
+  // Compact equipped lists and confirmed casts can omit the slot. Explicit
+  // game slots are converted to 0 (aura) or 1–4 (ordinary) before this check.
+  if (slot == null) return true;
+  return auras.includes(hrid)
+    ? slot === 0
+    : Number.isInteger(slot) && slot >= 1 && slot <= 4;
+}
 
 function knownSkills(list) {
   if (!Array.isArray(list)) return;
   const result = [];
   for (const item of list) {
     const hrid = item?.abilityHrid ?? item?.hrid;
-    if (!directSkills.includes(hrid) || item.slotNumber === 0) continue;
+    if (!directSkills.includes(hrid)) continue;
     const level = Number(item.level);
     if (!Number.isSafeInteger(level) || level < 1) continue;
     if (result.some((x) => x.hrid === hrid)) continue;
-    const slot =
-      item.slotNumber == null ? undefined : Number(item.slotNumber) - 1;
+    const slot = slotIndex(hrid, item.slotNumber);
+    if (!validSlot(hrid, slot)) continue;
     result.push({ hrid, level, slot });
   }
   return result.sort(
@@ -82,13 +100,15 @@ function member(unit, name, cls, weaponOf, previous) {
         ? (previous?.curse ?? 0)
         : 0;
   const slasher = cls === "sword" && item?.type === "/equipment_types/two_hand";
+  const weaponChanged =
+    weapon && previous?.weapon && weapon !== previous.weapon;
   const skills =
     knownSkills(
       equipped ??
         config?.abilities ??
         (self ? selfAbilities(runtime.state) : null),
     ) ??
-    previous?.skills ??
+    (weaponChanged ? [] : previous?.skills) ??
     [];
   const sameGear =
     !weapon || weapon === previous?.build?.equipment.weapon.itemHrid;
@@ -118,6 +138,7 @@ function member(unit, name, cls, weaponOf, previous) {
   const index = roles.indexOf(id);
   return {
     role: index < 0 && !weapon ? (previous?.role ?? -1) : index,
+    weapon: weapon || previous?.weapon,
     build,
     curse,
     skills,
@@ -127,7 +148,9 @@ function member(unit, name, cls, weaponOf, previous) {
 function owns(member, source) {
   return source === "curse"
     ? member.curse > 0
-    : member.skills?.some((a) => a.hrid === source);
+    : member.skills?.some(
+        (a) => a.hrid === source && validSlot(source, a.slot),
+      );
 }
 
 // The denominator includes the extra damage. Periodic credits are already
@@ -149,7 +172,9 @@ export function creditRates({ seconds, damage, transfers, bySource }, members) {
     !damage.every(valid) ||
     !square(transfers) ||
     !entries.length ||
-    entries.some(([k, v]) => !Object.hasOwn(labels, k) || !square(v))
+    entries.some(
+      ([k, v]) => (k !== "curse" && !directSkills.includes(k)) || !square(v),
+    )
   )
     throw Error("invalid report");
   return transfers.map((row, i) => {
@@ -165,7 +190,10 @@ export function creditRates({ seconds, damage, transfers, bySource }, members) {
         if (!d || i === j || !owns(members[j], source))
           throw Error("invalid source");
         total += value;
-        rates.push({ j, source, rate: value / d });
+        // The full matrix includes aura damage, but it stays with the dealer.
+        // Do not renormalize the remaining sources to that larger total.
+        if (Object.hasOwn(labels, source))
+          rates.push({ j, source, rate: value / d });
       }
       if (Math.abs(total - v) > 1e-6 || (v && (!d || i === j)))
         throw Error("invalid transfer");
@@ -284,8 +312,10 @@ async function schedule(input) {
   };
   active = task;
   try {
-    const enabled = members.some((m) => m.curse || m.skills.length);
-    if (names.length < 2) return;
+    const enabled = members.some(
+      (m) => m.curse > 0 || m.skills.some((s) => Object.hasOwn(labels, s.hrid)),
+    );
+    if (!names.length || (names.length < 2 && !old)) return;
     if (
       names.length > 5 ||
       names.some((n) => !n) ||
@@ -307,7 +337,7 @@ async function schedule(input) {
       }
       task.offsets = new Map(names.map((n) => [n, damage(n)]));
     }
-    if (!enabled) {
+    if (!enabled || names.length < 2) {
       if (task.saved.size) task.status = "ready";
       return;
     }
@@ -374,7 +404,7 @@ export function updateCredit(id, name, unit, cls) {
   return schedule({ ...active, members, status: null, rates: null });
 }
 
-export function confirmCreditSkill(id, name, hrid, level) {
+export function confirmCreditSkill(id, name, hrid, level, slotNumber) {
   if (
     !active ||
     active.id !== id ||
@@ -387,10 +417,14 @@ export function confirmCreditSkill(id, name, hrid, level) {
   if (i < 0) return;
   const members = active.members.slice(),
     old = members[i];
-  if (old.skills.some((s) => s.hrid === hrid && s.level === level)) return;
   const was = old.skills.find((s) => s.hrid === hrid);
-  const skills = old.skills.filter((s) => s.hrid !== hrid);
-  skills.push({ hrid, level, slot: was?.slot });
+  const slot = slotIndex(hrid, slotNumber) ?? was?.slot;
+  if (!validSlot(hrid, slot) || (was?.level === level && was.slot === slot))
+    return;
+  const skills = old.skills.filter(
+    (s) => s.hrid !== hrid && (slot == null || s.slot !== slot),
+  );
+  skills.push({ hrid, level, slot });
   members[i] = { ...old, build: undefined, skills };
   return schedule({ ...active, members, status: null, rates: null });
 }

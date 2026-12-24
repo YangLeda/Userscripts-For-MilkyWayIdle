@@ -29,6 +29,10 @@ export function compileCombatPlayer(config, roleIndex, data) {
   }
   function talismanStats() {
     const stats = { ...config.talismanCombatStats };
+    // Aggregates already include the belt bonus. Mixing them with raw stones
+    // would count the same modifiers twice.
+    if (config.characterTalismans?.length && Object.keys(stats).length)
+      throw Error("unsupported");
     const beltPower = 1 + gearStat("belt", "talismanPower");
     const maxSlots = gearStat("belt", "talismanSlots");
     for (const stone of config.characterTalismans ?? []) {
@@ -49,6 +53,15 @@ export function compileCombatPlayer(config, roleIndex, data) {
         }
       }
     }
+    // talismanAttackSpeed is an engine output slot. Both input formats use
+    // attackSpeed. Reject unknown values instead of silently dropping them.
+    for (const [key, value] of Object.entries(stats))
+      if (
+        key === "talismanAttackSpeed" ||
+        !Object.hasOwn(ally.equipStats, key) ||
+        !Number.isFinite(value)
+      )
+        throw Error("unsupported");
     return stats;
   }
   function permanentBuffs() {

@@ -270,7 +270,7 @@ test("only direct effects with a confirmed level trigger estimates, and waves/re
       if (i) b.players.reverse();
       await startCredit("a", b, classes, zone, weapon, run, () => 0);
     }
-    const direct = [aura, mystic, maim, impact].includes(hrid);
+    const direct = [maim, impact].includes(hrid);
     assert.equal(calls, direct ? 1 : 0);
     assert.equal(
       getCreditView(view("a"))?.status,
@@ -282,7 +282,7 @@ test("only direct effects with a confirmed level trigger estimates, and waves/re
     let calls = 0;
     await startCredit(
       "x",
-      withoutBow(aura, level),
+      withoutBow(maim, level),
       classes,
       zone,
       weapon,
@@ -313,7 +313,7 @@ test("late loadout and changed skills affect only subsequent damage, one transfe
   data.players[2].damage += 100;
   assert.equal(getCreditView(data, true).players[1].creditAdded, 10);
   await updateCredit("a", "A", {
-    equippedAbilities: [{ abilityHrid: aura, level: 42 }],
+    equippedAbilities: [{ abilityHrid: impact, level: 42 }],
   });
   assert.equal(calls, 2);
   data.players[2].damage += 200;
@@ -321,7 +321,7 @@ test("late loadout and changed skills affect only subsequent damage, one transfe
   assert.equal(out.players[1].creditAdded, 30);
   assert.deepEqual(out.players[1].creditLines, [
     { name: "B", label: "血刃斩", amount: 10 },
-    { name: "B", label: "物理光环", amount: 20 },
+    { name: "B", label: "碎裂冲击", amount: 20 },
   ]);
   assert.equal(out.players[2].creditGiven, 30);
   await updateCredit("a", "A", { equippedAbilities: [] });
@@ -330,7 +330,7 @@ test("late loadout and changed skills affect only subsequent damage, one transfe
   assert.equal(getCreditView(view("a")).status, "missing");
 });
 
-test("validated provider matrix conserves each dealer, handles zero damage and ignores historical DoT bonus", () => {
+test("validate the complete matrix but transfer only vulnerability, without adding DoT again", () => {
   const members = [
     { skills: [{ hrid: aura }] },
     { skills: [{ hrid: maim }] },
@@ -370,12 +370,15 @@ test("validated provider matrix conserves each dealer, handles zero damage and i
   assert.deepEqual(
     result.map((x) => [x.creditGiven, x.creditAdded]),
     [
-      [188, 0],
-      [0, 100],
+      [88, 0],
+      [0, 0],
       [0, 88],
     ],
   );
-  assert.equal(result[0].damage, 1000);
+  assert.equal(result[0].damage, 1100);
+  assert.deepEqual(result[0].creditLines, [
+    { name: "B", label: "血刃斩", amount: -88 },
+  ]);
   for (const change of [
     { bySource: {} },
     { bySource: { curse: base } },
@@ -394,7 +397,7 @@ test("late simulated result cannot overwrite the next configuration or a reset",
   let resolve, guard;
   const first = startCredit(
     "a",
-    withoutBow(aura),
+    withoutBow(impact),
     classes,
     zone,
     weapon,
@@ -414,7 +417,7 @@ test("late simulated result cannot overwrite the next configuration or a reset",
     () => 0,
   );
   assert.equal(guard(), false);
-  resolve(singleSource(aura));
+  resolve(singleSource(impact));
   await first;
   assert.equal(
     getCreditView(view("a"), true).players[1].creditLines[0].label,
@@ -447,6 +450,9 @@ test("without a bow, actual worker input keeps matching confirmed abilities and 
   const result = getCreditView(view("a"), true);
   assert.equal(result?.status, "ready");
   assert.ok(report.bySource[mystic][1][0] > 0);
+  assert.equal(result.players.find((p) => p.name === "A").creditAdded, 0);
+  for (const row of result.players)
+    assert.ok(row.creditLines.every((line) => line.label === "血刃斩"));
   assert.equal(report.bySource[mystic][2][0], 0);
   assert.ok(report.bySource[maim][0][2] > 0);
   assert.ok(report.bySource.curse.flat().every((x) => x === 0));
@@ -472,14 +478,18 @@ test("owner's unequipped and indirect skills do not schedule a worker, including
     const run = ({ members }) => {
       calls++;
       assert.equal(members[0].skills[0].level, 145);
-      return singleSource(aura);
+      return singleSource(maim);
     };
     resetCredit();
     await startCredit("a", b, classes, zone, weapon, run, () => 0);
     assert.equal(calls, 0);
     state.initData_characterAbilities = [
       { abilityHrid: aura, level: 145, slotNumber: 1 },
+      { abilityHrid: maim, level: 145, slotNumber: 0 },
     ];
+    await startCredit("a", b, classes, zone, weapon, run, () => 0);
+    assert.equal(calls, 0);
+    state.initData_characterAbilities[1].slotNumber = 3;
     await startCredit("a", b, classes, zone, weapon, run, () => 0);
     assert.equal(calls, 1);
     assert.equal(getCreditView(view("a")).status, "ready");
@@ -492,4 +502,209 @@ test("owner's unequipped and indirect skills do not schedule a worker, including
     state.initData_characterAbilities = learned;
     resetCredit();
   }
+});
+
+test("slot 1 is special, 2–5 are ordinary, and no aura alone starts a simulation", async () => {
+  let runs = 0;
+  const run = () => {
+    runs++;
+    return singleSource(impact);
+  };
+  for (const slotNumber of [
+    0,
+    "0",
+    1,
+    "1",
+    1.5,
+    2,
+    3,
+    4,
+    5,
+    "5",
+    6,
+    "unknown",
+  ]) {
+    resetCredit();
+    runs = 0;
+    const b = withoutBow(impact);
+    b.players[0].combatAbilities[0].slotNumber = slotNumber;
+    await startCredit("a", b, classes, zone, weapon, run, () => 0);
+    const allowed = [2, 3, 4, 5, "5"].includes(slotNumber);
+    assert.equal(runs, allowed ? 1 : 0, String(slotNumber));
+    assert.equal(
+      getCreditView(view("a"))?.status,
+      allowed ? "ready" : undefined,
+    );
+  }
+  resetCredit();
+  runs = 0;
+  const b = withoutBow(null);
+  await startCredit("a", b, classes, zone, weapon, run, () => 0);
+  await confirmCreditSkill("a", "A", aura, 100, 1);
+  await confirmCreditSkill("a", "A", mystic, 100, 1);
+  await confirmCreditSkill("a", "A", impact, 100, 0);
+  await confirmCreditSkill("a", "A", impact, 100, 1);
+  await confirmCreditSkill("a", "A", impact, 100, 6);
+  assert.equal(runs, 0);
+  await confirmCreditSkill("a", "A", impact, 100, 3);
+  assert.equal(runs, 1);
+  assert.equal(getCreditView(view("a")).status, "ready");
+});
+
+test("changing weapon, losing the source, or changing party starts a new damage interval", async () => {
+  resetCredit();
+  const source = view("a");
+  const count = (name) => source.players.find((p) => p.name === name)?.damage;
+  const b = battle();
+  const run = () => sample;
+  await startCredit("a", b, classes, zone, weapon, run, count);
+  const dealer = source.players[2];
+  dealer.damage += 100;
+  await updateCredit("a", "A", { weaponHrid: "/items/archers_bow" });
+  dealer.damage += 300;
+  assert.equal(getCreditView(source, true).players[1].creditAdded, 10);
+  const solo = { players: [b.players[1]] };
+  await startCredit("a", solo, classes, zone, weapon, run, count);
+  dealer.damage += 100;
+  const changed = {
+    players: [
+      { name: "C", weaponHrid: "/items/cursed_bow" },
+      b.players[1],
+      { name: "A", weaponHrid: "/items/archers_bow" },
+    ],
+  };
+  await startCredit("a", changed, classes, zone, weapon, run, count);
+  dealer.damage += 200;
+  const out = getCreditView(source, true);
+  assert.equal(out.status, "ready");
+  assert.deepEqual(out.players[2].creditLines, [
+    { name: "A", label: "诅咒", amount: -10 },
+    { name: "C", label: "诅咒", amount: -20 },
+  ]);
+  assert.equal(out.players[0].creditAdded, 20);
+  assert.equal(out.players[1].creditAdded, 10);
+  assert.equal(out.players[2].creditGiven, 30);
+});
+
+test("a previous ordinary effect is not inferred after replacing a weapon", async () => {
+  resetCredit();
+  const b = withoutBow(maim);
+  b.players[0].weaponHrid = "/items/regal_sword_refined";
+  let runs = 0;
+  await startCredit(
+    "a",
+    b,
+    { ...classes, A: "sword" },
+    zone,
+    weapon,
+    () => {
+      runs++;
+      return singleSource(maim);
+    },
+    () => 0,
+  );
+  await updateCredit("a", "A", { weaponHrid: "/items/archers_bow" }, "bow");
+  assert.equal(runs, 1);
+  assert.equal(getCreditView(view("a")), null);
+});
+
+test("temple WASM separates two bows and both vulnerabilities while both auras stay with the dealers", async () => {
+  resetCredit();
+  const { engine, scenarios } = await getCombatSnapshot();
+  const names = ["Bow 1", "Bow 2", "Sword", "Mace", "Mage"];
+  const skill = (abilityHrid, slotNumber) => ({
+    abilityHrid,
+    slotNumber,
+    level: 100,
+  });
+  const players = [
+    {
+      weaponHrid: "/items/cursed_bow_refined",
+      combatAbilities: [skill(aura, 1)],
+    },
+    {
+      weaponHrid: "/items/cursed_bow_refined",
+      combatAbilities: [skill(mystic, 1)],
+    },
+    { combatAbilities: [skill(maim, 4)] },
+    { combatAbilities: [skill(impact, 5)] },
+    {},
+  ].map((p, i) => ({ ...p, name: names[i] }));
+  const roster = {
+    "Bow 1": "bow",
+    "Bow 2": "bow",
+    Sword: "sword",
+    Mace: "mace",
+    Mage: "fire",
+  };
+  let stats;
+  await startCredit(
+    "a",
+    { players },
+    roster,
+    { actionHrid: "/actions/combat/constellation_temple", difficultyTier: 1 },
+    weapon,
+    async (party) => {
+      stats = await openSimulator(
+        engine,
+        scenarios,
+        compileCombatPlayer,
+        null,
+        null,
+        null,
+        {},
+        party,
+      );
+      return { stats };
+    },
+  );
+  assert.equal(stats.seconds, 7200);
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+  assert.ok(sum(stats.bySource[aura].flat()) > 0);
+  assert.ok(sum(stats.bySource[mystic].flat()) > 0);
+  const data = {
+    ...view("a"),
+    elapsed: stats.seconds,
+    players: stats.damage.map((damage, i) => ({
+      name: names[i],
+      damage,
+      dps: damage / stats.seconds,
+    })),
+  };
+  const { status, players: rows } = getCreditView(data, true);
+  assert.equal(status, "ready");
+  const mage = rows[4];
+  assert.deepEqual(
+    mage.creditLines.map((line) => [line.name, line.label]),
+    [
+      ["Bow 1", "诅咒"],
+      ["Bow 2", "诅咒"],
+      ["Sword", "血刃斩"],
+      ["Mace", "碎裂冲击"],
+    ],
+  );
+  assert.notEqual(mage.creditLines[0].amount, mage.creditLines[1].amount);
+  for (const [i, row] of rows.entries()) {
+    const claimed = sum(
+      ["curse", maim, impact].map((key) => sum(stats.bySource[key][i])),
+    );
+    assert.equal(row.creditGiven, Math.round(claimed));
+    assert.equal(row.damage, row.rawDamage - row.creditGiven + row.creditAdded);
+    assert.equal(row.dps, row.damage / 7200);
+    for (const line of row.creditLines) {
+      assert.notEqual(line.name, row.name);
+      assert.doesNotMatch(line.label, /光环/);
+      const other = rows.find((r) => r.name === line.name);
+      assert.ok(
+        other.creditLines.some(
+          (l) =>
+            l.name === row.name &&
+            l.label === line.label &&
+            l.amount === -line.amount,
+        ),
+      );
+    }
+  }
+  assert.equal(sum(rows.map((p) => p.damage)), sum(stats.damage));
+  assert.ok(rows[0].creditAdded > 0 && rows[0].creditGiven > 0);
 });

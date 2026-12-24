@@ -475,6 +475,68 @@ function openClassPicker(name, anchor, rerender) {
   select.focus();
 }
 
+function creditSummary({ credit, elapsed, value, ps }) {
+  const { rawDamage, rawDps, creditAdded, creditGiven, creditLines } = credit;
+  const summary = el("div", {
+    display: "grid",
+    gridTemplateColumns: "minmax(0,1fr) auto auto",
+    gap: "1px 8px",
+    padding: "5px 8px",
+    background: "rgba(139,71,204,.15)",
+    fontVariantNumeric: "tabular-nums",
+    lineHeight: "1.45",
+    overflowWrap: "anywhere",
+  });
+  const base = "#e8d6ff",
+    added = "#d4b9ff",
+    given = "#b6c6db";
+  function entry(label, damage, sign, color, rate) {
+    const name = el("span", { minWidth: "0", color });
+    const amount = el("span", { textAlign: "right", color });
+    const dps = el("span", { textAlign: "right", color });
+    name.textContent = label;
+    amount.textContent = " " + sign + damage.toLocaleString();
+    rate ??= elapsed >= 1 ? damage / elapsed : 0;
+    dps.textContent =
+      " " +
+      sign +
+      (rate > 0 && rate < 0.01 ? "<0.01" : formatRating(rate)) +
+      " DPS";
+    summary.append(name, amount, dps);
+  }
+  entry(langText("原始伤害", "Raw damage"), rawDamage, "", base, rawDps);
+  if (creditAdded > 0)
+    entry(langText("增伤部分", "Damage boost"), creditAdded, "+", added);
+  if (creditGiven > 0)
+    entry(langText("转出增伤", "Given"), creditGiven, "−", given);
+  entry(langText("有效伤害", "Effective damage"), value, "", "#fff", ps);
+  if (creditLines?.length) {
+    summary.appendChild(
+      el("div", {
+        gridColumn: "1 / -1",
+        margin: "3px 0",
+        borderTop: "1px solid rgba(255,255,255,.14)",
+      }),
+    );
+    for (const line of creditLines
+      .slice()
+      .sort((a, b) => b.amount - a.amount)) {
+      const incoming = line.amount > 0;
+      const label =
+        (incoming ? langText("来自 ", "From ") : langText("转给 ", "To ")) +
+        line.name +
+        (line.label ? " · " + line.label : "");
+      entry(
+        label,
+        Math.abs(line.amount),
+        incoming ? "+" : "−",
+        incoming ? added : given,
+      );
+    }
+  }
+  return summary;
+}
+
 const DamageBreakdownTooltip = (() => {
   let popup = null,
     container = null,
@@ -546,53 +608,7 @@ const DamageBreakdownTooltip = (() => {
       (row.breakdownTitle || langText("伤害构成", "Damage Breakdown"));
     header.append(classIcon, headerText);
     popup.appendChild(header);
-    if (row.credit) {
-      const { rawDamage, creditAdded, creditGiven, creditLines } = row.credit;
-      const amount = (v) => Number(v.toFixed(2)).toLocaleString();
-      const summary = el("div", {
-        padding: "5px 8px",
-        background: "rgba(139,71,204,.15)",
-        color: "#e8d6ff",
-        fontVariantNumeric: "tabular-nums",
-        lineHeight: "1.5",
-        overflowWrap: "anywhere",
-      });
-      const parts = [langText("原始伤害 ", "Raw damage ") + amount(rawDamage)];
-      if (creditAdded > 0)
-        parts.push(
-          langText("增伤部分 +", "Damage boost +") + amount(creditAdded),
-        );
-      if (creditGiven > 0)
-        parts.push(langText("转出增伤 −", "Given −") + amount(creditGiven));
-      if (Number.isFinite(row.credit.rawDps))
-        parts.push(
-          "DPS " + amount(row.credit.rawDps) + " → " + amount(row.credit.dps),
-        );
-      summary.textContent = parts.join(" · ");
-      const lines = (creditLines || [])
-        .slice()
-        .sort((a, b) => b.amount - a.amount);
-      for (const source of lines) {
-        const item = el("div", {
-          color: source.amount > 0 ? "#d4b9ff" : "#b6c6db",
-          display: "flex",
-          justifyContent: "space-between",
-          gap: "6px",
-        });
-        item.textContent =
-          (source.amount > 0
-            ? langText("来自 ", "From ")
-            : langText("转给 ", "To ")) +
-          source.name +
-          (source.label ? " · " + source.label : "");
-        const value = el("span", { whiteSpace: "nowrap" });
-        value.textContent =
-          (source.amount > 0 ? " +" : " −") + amount(Math.abs(source.amount));
-        item.appendChild(value);
-        summary.appendChild(item);
-      }
-      popup.appendChild(summary);
-    }
+    if (row.credit) popup.appendChild(creditSummary(row));
     const items = Array.isArray(row.breakdown) ? row.breakdown : [];
     const max = items.length
       ? Math.max(...items.map((item) => Number(item.value) || 0), 1)
@@ -1117,7 +1133,13 @@ function renderDetailsRows(container, rows, rerender) {
     return;
   const scrollTop = container.scrollTop;
   container.replaceChildren();
-  const max = rows.length ? Math.max(...rows.map((r) => r.value), 1) : 1;
+  // The effective ranking and original damage share a scale. A damage dealer
+  // can have a longer raw bar than the highest effective score.
+  const max = rows.reduce(
+    (n, r) => Math.max(n, r.value, r.credit?.rawDamage ?? 0),
+    1,
+  );
+  const width = (damage) => ((100 * damage) / max).toFixed(2) + "%";
   rows.forEach((r, i) => {
     const synthetic = r.synthetic === "unattributed-damage",
       cls = synthetic
@@ -1142,7 +1164,7 @@ function renderDetailsRows(container, rows, rerender) {
       left: "0",
       top: "0",
       bottom: "0",
-      width: ((100 * r.value) / max).toFixed(2) + "%",
+      width: width(r.value),
       background: `linear-gradient(90deg,${cls.color}d9,${cls.color}70)`,
       boxShadow: `inset 0 0 5px ${cls.color}`,
     });
@@ -1158,6 +1180,26 @@ function renderDetailsRows(container, rows, rerender) {
       });
       segment.dataset.creditAdded = String(r.credit.creditAdded);
       bar.appendChild(segment);
+    }
+    line.appendChild(bar);
+    if (r.credit?.creditGiven > 0) {
+      // Both transfers start at own damage. Give the removed tail its own
+      // lane when a purple incoming segment would otherwise cover it.
+      const { rawDamage, creditAdded, creditGiven } = r.credit;
+      const mixed = creditAdded > 0;
+      if (mixed) bar.style.bottom = "5px";
+      const removed = el("div", {
+        position: "absolute",
+        bottom: "0",
+        left: width(rawDamage - creditGiven),
+        width: width(creditGiven),
+        height: mixed ? "5px" : "100%",
+        background:
+          "repeating-linear-gradient(125deg,rgba(190,206,229,.6) 0 2px,rgba(46,57,76,.65) 2px 5px)",
+        boxShadow: "inset -1px 0 #b6c6db",
+      });
+      removed.dataset.creditGiven = String(creditGiven);
+      line.appendChild(removed);
     }
     const content = el("div", {
       position: "absolute",
@@ -1222,7 +1264,7 @@ function renderDetailsRows(container, rows, rerender) {
       line.addEventListener("mouseleave", DamageBreakdownTooltip.scheduleClose);
     }
     content.append(rank, icon, name, stats);
-    line.append(bar, content);
+    line.appendChild(content);
     container.appendChild(line);
   });
   if (!rows.length) {

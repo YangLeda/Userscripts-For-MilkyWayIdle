@@ -39,7 +39,7 @@ test("third-party navigation links use the requested sites and order", () => {
       "插件合集 Q7",
       "利润网 Polokikiki（含强化模拟）",
       "战斗模拟 shykai",
-      "新战斗模拟 Stella",
+      "战斗模拟器（Layu）",
       "战斗榜 socko",
       "人才市场 Shiin",
       "牛牛手册",
@@ -64,7 +64,7 @@ test("third-party navigation links use the requested sites and order", () => {
       "https://js.nainai.eu.org/",
       "https://polokikiki.github.io/Milkonomy/#/dashboard",
       "https://shykai.github.io/MWICombatSimulatorTest/dist/",
-      "https://mwisim.org/combat/setup",
+      "https://layu.love/#simulator",
       "https://sockosnewcombattracker.pages.dev/",
       "https://greasyfork.org/zh-CN/scripts/559347-mwi-talent-market",
     ],
@@ -81,4 +81,22 @@ test("third-party navigation links use the requested sites and order", () => {
     document.querySelectorAll('[data-mwitools-external-link="true"]').length,
     links.length,
   );
+});
+
+test("the English combat simulator entry opens Layu with its simulator fragment", () => {
+  runtime.config.isZH = false;
+  try {
+    document.body.innerHTML =
+      '<div class="NavigationBar_minorNavigationLinks__dbxh7"></div>';
+    const opened = [];
+    window.open = (...args) => opened.push(args);
+    runtime.api.add3rdPartyLinks();
+    const links = document.querySelectorAll("[data-mwitools-external-link]");
+    assert.equal(links[2].textContent, "Combat sim shykai");
+    assert.equal(links[3].textContent, "Combat simulator (Layu)");
+    links[3].click();
+    assert.deepEqual(opened, [["https://layu.love/#simulator", "_blank"]]);
+  } finally {
+    runtime.config.isZH = true;
+  }
 });
