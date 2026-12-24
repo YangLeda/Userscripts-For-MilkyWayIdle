@@ -42,7 +42,7 @@
 // @require      https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.3.3/chart.umd.min.js#sha256-AaB6aVBgu9b1y80d/HEgMq4AnFJ7K/Y+9tzK1/MrvF4=
 // @require      https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-zoom/2.0.1/chartjs-plugin-zoom.min.js#sha256-UDxwmAK+KFxnav4Dab9fcgZtCwwjkpGIwxWPNcAyepw=
 // @require      https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js#sha256-eVNjHw5UeU0jUqPPpZHAkU1z4U+QFBBY488WvueTm88=
-// @resource     mwiCombat https://raw.githubusercontent.com/YangLeda/Userscripts-For-MilkyWayIdle/c22a5a1b00d63882fb98c21de1fabe7b398c7af9/src/features/combat-power/snapshot.json#sha256-NAwPwWvh49ZiSGTOYxzC38Gb69z9kZFEs704NTB9FaE=
+// @resource     mwiCombat https://raw.githubusercontent.com/YangLeda/Userscripts-For-MilkyWayIdle/60e0b844c41ce6a03a589d00d62bfbf00db55ab7/src/features/combat-power/snapshot.json#sha256-14kjHtP8tWfZVR3crWYVHoWFyBVL5cTLAWGkkFEJYyY=
 // ==/UserScript==
 
 // 特别感谢：ColaCola、Zhulimoon、400badrequest、Q7

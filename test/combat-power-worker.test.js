@@ -11,6 +11,7 @@ import { compileCombatPlayer } from "../src/features/combat-power/player.js";
 import { references } from "../src/features/combat-power/reference.js";
 import {
   combatWorkerSource,
+  simulateParty,
   getCombatPower,
 } from "../src/features/combat-power/service.js";
 import {
@@ -202,4 +203,43 @@ test("jobs coalesce, ignore stale replies, expire and recover without caching er
   last.worker.send(last.id, { stats });
   assert.deepEqual(await recovered, score);
   t.mock.timers.tick(30000);
+});
+
+test("stale party requests waiting behind a radar job are skipped and idle resources released", async (t) => {
+  const original = globalThis.Worker;
+  t.after(() => {
+    if (original) globalThis.Worker = original;
+    else delete globalThis.Worker;
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const posts = [];
+  globalThis.Worker = class {
+    postMessage(input) {
+      posts.push({ worker: this, input });
+    }
+    terminate() {
+      this.stopped = true;
+    }
+  };
+  const radar = getCombatPower(profile(7));
+  await setImmediate();
+  const pending = Array.from({ length: 30 }, (_, i) =>
+    simulateParty({ i }, () => i === 29),
+  );
+  assert.equal(posts.length, 1);
+  posts[0].worker.onmessage({
+    data: { id: posts[0].input.id, error: "failed" },
+  });
+  assert.deepEqual(await radar, { error: "failed" });
+  await setImmediate();
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].input.party.i, 29);
+  posts[1].worker.onmessage({
+    data: { id: posts[1].input.id, stats: { seconds: 7200 } },
+  });
+  const out = await Promise.all(pending);
+  assert.equal(out.filter((x) => x.error === "stale").length, 29);
+  assert.deepEqual(out[29].stats, { seconds: 7200 });
+  t.mock.timers.tick(31000);
+  assert.ok(posts.every((x) => x.worker.stopped));
 });

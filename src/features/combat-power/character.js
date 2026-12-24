@@ -98,7 +98,7 @@ function readLevels(skills) {
 
 // Character abilities include learned but unequipped skills. The game sends
 // slot 1 for the special, 2–5 for normal skills, and 0 for unequipped skills.
-function selfAbilities(state) {
+export function selfAbilities(state) {
   const learned = state.initData_characterAbilities;
   if (learned != null && !Array.isArray(learned)) return null;
   if (learned?.some((entry) => entry?.slotNumber != null))

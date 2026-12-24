@@ -64,17 +64,60 @@ export async function openSimulator(
       difficultyTier,
       combatZoneInfo: combatZoneInfo ?? preset?.zone.combatZoneInfo,
     };
-    const players = party.members.map(({ role, build, curse }, i) => {
-      const source = build ? compile(build, role, data) : allies[role];
-      // Never infer a debuff from the chosen class template.
-      return {
-        ...source,
-        hrid: "player" + (i + 1),
-        equipStats: { ...source.equipStats, curse },
-      };
-    });
+    const creditSources = [];
+    const players = party.members.map(
+      ({ role, build, curse, skills = [] }, i) => {
+        const source = build ? compile(build, role, data) : allies[role];
+        const allowed = skills.map((x) => x.hrid);
+        if (curse) allowed.push("curse");
+        creditSources.push(allowed);
+        let abilities = source.abilities;
+        if (!build) {
+          // Fill gaps with the normal rotation, never its unverified team effects.
+          // Do not mutate the shared template used by the next radar or party.
+          abilities = abilities.map((a) =>
+            a && party.directSkills.includes(a.hrid) ? null : a,
+          );
+          const used = new Set();
+          for (const { hrid, level, slot } of skills) {
+            const def = gameData.abilities[hrid];
+            if (!def) throw Error("unsupported");
+            let index = def.isSpecialAbility ? 0 : slot;
+            if (index == null) {
+              index = source.abilities.findIndex(
+                (a, j) => a?.hrid === hrid && !used.has(j),
+              );
+              if (index < 1) index = abilities.findIndex((a, j) => j > 0 && !a);
+              if (index < 1) index = [4, 3, 2, 1].find((j) => !used.has(j));
+            }
+            if (
+              !Number.isInteger(index) ||
+              index < 0 ||
+              index >= abilities.length ||
+              used.has(index) ||
+              Boolean(def.isSpecialAbility) !== (index === 0)
+            )
+              throw Error("unsupported");
+            used.add(index);
+            abilities[index] = {
+              hrid,
+              level,
+              triggers: def.defaultCombatTriggers ?? [],
+            };
+          }
+        }
+        return {
+          ...source,
+          abilities,
+          hrid: "player" + (i + 1),
+          equipStats: { ...source.equipStats, curse },
+        };
+      },
+    );
     return call("sim_party", {
       gameData,
+      creditSources,
+      attribution: true,
       frame: { ...frames.golem_cave, zone, players },
     });
   }

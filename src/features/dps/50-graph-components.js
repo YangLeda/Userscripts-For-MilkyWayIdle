@@ -506,10 +506,11 @@ const DamageBreakdownTooltip = (() => {
       rect.right + 6 + width <= window.innerWidth
         ? rect.right + 6
         : Math.max(6, rect.left - width - 6);
+    // Measure after wrapping detailed transfer rows at the final width.
+    popup.style.width = width + "px";
     const height = popup.offsetHeight || 180,
       top = Math.max(6, Math.min(rect.top, window.innerHeight - height - 6));
     Object.assign(popup.style, {
-      width: width + "px",
       left: left + "px",
       top: top + "px",
     });
@@ -545,8 +546,8 @@ const DamageBreakdownTooltip = (() => {
       (row.breakdownTitle || langText("伤害构成", "Damage Breakdown"));
     header.append(classIcon, headerText);
     popup.appendChild(header);
-    if (row.bow) {
-      const { rawDamage, bowAdded, bowGiven, bowLines } = row.bow;
+    if (row.credit) {
+      const { rawDamage, creditAdded, creditGiven, creditLines } = row.credit;
       const amount = (v) => Number(v.toFixed(2)).toLocaleString();
       const summary = el("div", {
         padding: "5px 8px",
@@ -557,18 +558,37 @@ const DamageBreakdownTooltip = (() => {
         overflowWrap: "anywhere",
       });
       const parts = [langText("原始伤害 ", "Raw damage ") + amount(rawDamage)];
-      if (bowAdded > 0)
-        parts.push(langText("弓增伤 +", "Bow credit +") + amount(bowAdded));
-      if (bowGiven > 0)
-        parts.push(langText("归给弓 −", "To bow −") + amount(bowGiven));
+      if (creditAdded > 0)
+        parts.push(
+          langText("增伤部分 +", "Damage boost +") + amount(creditAdded),
+        );
+      if (creditGiven > 0)
+        parts.push(langText("转出增伤 −", "Given −") + amount(creditGiven));
+      if (Number.isFinite(row.credit.rawDps))
+        parts.push(
+          "DPS " + amount(row.credit.rawDps) + " → " + amount(row.credit.dps),
+        );
       summary.textContent = parts.join(" · ");
-      for (const source of bowLines || []) {
-        const item = el("div", { color: "#c6aedf" });
+      const lines = (creditLines || [])
+        .slice()
+        .sort((a, b) => b.amount - a.amount);
+      for (const source of lines) {
+        const item = el("div", {
+          color: source.amount > 0 ? "#d4b9ff" : "#b6c6db",
+          display: "flex",
+          justifyContent: "space-between",
+          gap: "6px",
+        });
         item.textContent =
-          langText("来自 ", "From ") +
+          (source.amount > 0
+            ? langText("来自 ", "From ")
+            : langText("转给 ", "To ")) +
           source.name +
-          "  +" +
-          amount(source.amount);
+          (source.label ? " · " + source.label : "");
+        const value = el("span", { whiteSpace: "nowrap" });
+        value.textContent =
+          (source.amount > 0 ? " +" : " −") + amount(Math.abs(source.amount));
+        item.appendChild(value);
         summary.appendChild(item);
       }
       popup.appendChild(summary);
@@ -591,7 +611,10 @@ const DamageBreakdownTooltip = (() => {
         position: "absolute",
         inset: "0 auto 0 0",
         width: ((100 * (Number(item.value) || 0)) / max).toFixed(2) + "%",
-        background: `linear-gradient(90deg,${cls.color}c9,${cls.color}55)`,
+        background:
+          item.source === "damage-credit"
+            ? "linear-gradient(90deg,#7134ae,#995acd)"
+            : `linear-gradient(90deg,${cls.color}c9,${cls.color}55)`,
       });
       const content = el("div", {
         position: "absolute",
@@ -610,10 +633,19 @@ const DamageBreakdownTooltip = (() => {
       });
       rank.textContent = String(index + 1) + ".";
       const itemLabel = item.label || DamageSources.label(item.source);
-      const icon = iconElement(
-        item.icon || DamageSources.icon(item.source, row.name),
-        itemLabel,
-      );
+      const icon =
+        item.source === "damage-credit"
+          ? el("span", {
+              fontSize: "16px",
+              fontWeight: "700",
+              textAlign: "center",
+              color: "#ebceff",
+            })
+          : iconElement(
+              item.icon || DamageSources.icon(item.source, row.name),
+              itemLabel,
+            );
+      if (item.source === "damage-credit") icon.textContent = "+";
       Object.assign(icon.style, {
         width: "20px",
         height: "20px",
@@ -692,7 +724,7 @@ const DamageBreakdownTooltip = (() => {
   function update(rows) {
     if (!popup) return false;
     const row = (rows || []).find((item) => item.name === playerName);
-    if (row && (Array.isArray(row.breakdown) || row.bow)) render(row);
+    if (row && (Array.isArray(row.breakdown) || row.credit)) render(row);
     else close();
     return !!popup;
   }
@@ -1114,15 +1146,17 @@ function renderDetailsRows(container, rows, rerender) {
       background: `linear-gradient(90deg,${cls.color}d9,${cls.color}70)`,
       boxShadow: `inset 0 0 5px ${cls.color}`,
     });
-    if (r.bow?.bowAdded > 0 && r.value > 0) {
+    if (r.credit?.creditAdded > 0 && r.value > 0) {
       const segment = el("div", {
         position: "absolute",
         inset: "0 0 0 auto",
-        width: Math.min(100, (100 * r.bow.bowAdded) / r.value).toFixed(2) + "%",
+        width:
+          Math.min(100, (100 * r.credit.creditAdded) / r.value).toFixed(2) +
+          "%",
         background: "linear-gradient(90deg,#8d47d6,#c482ff)",
         boxShadow: "inset 1px 0 #e9cbff",
       });
-      segment.dataset.bowAdded = String(r.bow.bowAdded);
+      segment.dataset.creditAdded = String(r.credit.creditAdded);
       bar.appendChild(segment);
     }
     const content = el("div", {
@@ -1176,7 +1210,7 @@ function renderDetailsRows(container, rows, rerender) {
       `${formatDamage(r.value)}（${formatRate(r.ps)} ${r.rateLabel || "DPS"}，${r.pct.toFixed(1)}%）`,
       `${formatDamage(r.value)} (${formatRate(r.ps)} ${r.rateLabel || "DPS"}, ${r.pct.toFixed(1)}%)`,
     );
-    if (Array.isArray(r.breakdown) || r.bow) {
+    if (Array.isArray(r.breakdown) || r.credit) {
       line.title =
         r.breakdownHover ||
         (Settings.getLanguage() === "en"

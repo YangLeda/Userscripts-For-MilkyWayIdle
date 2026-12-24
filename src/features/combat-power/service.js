@@ -92,9 +92,11 @@ const cache = new Map();
 const pending = new Map();
 let queue = Promise.resolve();
 // Serialize party attribution with radar jobs. They share read-only assets only.
-export function simulateParty(party) {
+export function simulateParty(party, isCurrent = () => true) {
   const job = queue
-    .then(() => runWorker({ party }, () => {}))
+    .then(() =>
+      isCurrent() ? runWorker({ party }, () => {}) : { error: "stale" },
+    )
     .catch(() => ({ error: "failed" }));
   queue = job;
   return job;

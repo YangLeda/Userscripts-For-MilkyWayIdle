@@ -6,7 +6,13 @@ import {
   DamageSources,
   TakenSources,
 } from "./10-combat-sources.js";
-import { resetBow, startBow } from "./bow-credit.js";
+import {
+  resetCredit,
+  startCredit,
+  confirmCreditSkill,
+  updateCredit,
+} from "./damage-credit.js";
+import { runtime } from "../../core/runtime.js";
 import { Capture, Diagnostics, Session } from "./20-session.js";
 
 const COMBAT_STYLES = new Set(["stab", "slash", "smash", "ranged", "magic"]);
@@ -151,6 +157,7 @@ const SocketHook = (() => {
   let playerKnownReflectionAbilities = {}; // 玩家槽位 → 本场装备/观察到的反伤技能
   let playerReflectUntil = {}; // 玩家槽位 → performance.now() 时间轴上的反伤到期点
   let playerReflectSource = {}; // 玩家槽位 → 反伤技能 Hrid
+  let preparingLevels = [];
   let currentAction = []; // ability courante par joueur, décalée d'un message :
   // les dégâts d'un cast à temps d'incantation sont
   // crédités au sort N-1 (breakdown par sort futur).
@@ -2150,6 +2157,7 @@ const SocketHook = (() => {
     playerReflectUntil = {};
     playerReflectSource = {};
     currentAction = [];
+    preparingLevels = [];
     keyToName.clear();
     haveBattle = false;
     lastCombatStartTime = null;
@@ -2300,6 +2308,7 @@ const SocketHook = (() => {
     });
     // preparingAbilityHrid : l'intention de cast au début de vague — le sort
     // en incantation dont les dégâts atterriront dans les premiers messages.
+    preparingLevels = (p.players || []).map((pl) => pl.preparingAbilityLevel);
     currentAction = (p.players || []).map((pl) =>
       pl.preparingAbilityHrid
         ? pl.preparingAbilityHrid
@@ -2334,12 +2343,14 @@ const SocketHook = (() => {
       }),
     );
     if (!parallelGuildBattle && !isInLabyrinth)
-      startBow(
+      startCredit(
         Session.getMeta().id,
         p,
         classes,
         partyZone,
         ClassSystem.weaponHridFromPlayer,
+        undefined,
+        Session.getPlayerDamage,
       );
   }
 
@@ -2391,6 +2402,17 @@ const SocketHook = (() => {
           counterActors.push(k);
           counterDeltas[k] = nextCounter - previousCounter;
           completedActions[k] = completed;
+          if (
+            !isInLabyrinth &&
+            preparingLevels[i] &&
+            nextCounter === previousCounter + 1
+          )
+            confirmCreditSkill(
+              Session.getMeta().id,
+              playerName,
+              completed,
+              preparingLevels[i],
+            );
           activatePlayerReflection(k, completed, ts);
           activateDot(
             playerDotUntil,
@@ -2782,6 +2804,7 @@ const SocketHook = (() => {
     for (const k of idx) {
       const i = +k,
         pv = pMap[k];
+      preparingLevels[i] = pv.abilityLevel ?? pv.preparingAbilityLevel;
       currentAction[i] = pv.abilityHrid
         ? pv.abilityHrid
         : pv.isAutoAtk
@@ -2849,7 +2872,7 @@ const SocketHook = (() => {
       );
     }
     if (obj.type === "init_character_data" || obj.type === "party_updated") {
-      if (obj.type === "init_character_data") resetBow();
+      if (obj.type === "init_character_data") resetCredit();
       const party = messageData.partyInfo?.party ?? messageData.party;
       partyZone = party && {
         actionHrid: party.actionHrid,
@@ -2866,15 +2889,53 @@ const SocketHook = (() => {
     if (obj.type === "battle_unit_fetched" || obj.type === "profile_shared") {
       const learned =
         obj.type === "profile_shared"
-          ? ClassSystem.learnProfile(obj)
-          : ClassSystem.learnBattleUnit(obj);
+          ? ClassSystem.learnProfile(messageData)
+          : ClassSystem.learnBattleUnit(messageData);
       if (obj.type === "battle_unit_fetched") {
         learnPlayerReflectionUnit(obj.unit || messageData.unit || {});
         learnGuildReflectionState(obj.unit || messageData.unit || {});
       } else learnProfileReflectionEquipment(obj);
+      if (
+        !isGuildBattle &&
+        !isInLabyrinth &&
+        !messageData.isGuildBattle &&
+        !obj.isGuildBattle &&
+        learned?.name
+      ) {
+        const fields =
+          messageData.unit ??
+          messageData.battleUnit ??
+          messageData.combatUnit ??
+          messageData.profile ??
+          messageData.profileSharedData ??
+          messageData.profileData ??
+          messageData;
+        updateCredit(
+          Session.getMeta().id,
+          learned.name,
+          fields,
+          learned.classId,
+        );
+      }
       if (learned && learned.name && learned.classId !== "unknown") {
         bus.dispatchEvent(new CustomEvent("classLearned", { detail: learned }));
       }
+    }
+    if (
+      obj.type === "battle_consumable_ability_updated" &&
+      !obj.isGuildBattle &&
+      !messageData.isGuildBattle &&
+      !isGuildBattle &&
+      !isInLabyrinth &&
+      messageData.ability
+    ) {
+      const { abilityHrid, level } = messageData.ability;
+      confirmCreditSkill(
+        Session.getMeta().id,
+        runtime.state.currentCharacterName,
+        abilityHrid,
+        level,
+      );
     }
     if (obj.type === "new_battle") processNewBattle(obj);
     else if (obj.type === "battle_updated") processBattleUpdated(obj);

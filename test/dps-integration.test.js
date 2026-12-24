@@ -87,7 +87,7 @@ test("details refresh preserves scroll while viewing the fifth player", async (t
   assert.equal(container.lastElementChild.dataset.player, "Player 5");
 });
 
-test("bow credit only affects current combat DPS rows and can return to raw damage", async (t) => {
+test("damage boost only affects current combat DPS rows and can return to raw damage", async (t) => {
   const dom = new JSDOM("<!doctype html><body></body>", {
     url: "https://www.milkywayidle.com/",
   });
@@ -110,10 +110,11 @@ test("bow credit only affects current combat DPS rows and can return to raw dama
     },
     plugins: [
       {
-        name: "bow-fixture",
+        name: "credit-fixture",
         setup(builder) {
-          builder.onLoad({ filter: /bow-credit\.js$/ }, () => ({
-            contents: "export const getBowView = (view) => view.bowFixture()",
+          builder.onLoad({ filter: /damage-credit\.js$/ }, () => ({
+            contents:
+              "export const getCreditView = (view) => view.creditFixture()",
           }));
         },
       },
@@ -133,10 +134,10 @@ test("bow credit only affects current combat DPS rows and can return to raw dama
       damage: 120,
       dps: 12,
       rawDamage: 80,
-      bowAdded: 40,
-      bowLines: [{ name: "Mage", amount: 40 }],
+      creditAdded: 40,
+      creditLines: [{ name: "Mage", amount: 40 }],
     },
-    { ...players[1], damage: 80, dps: 8, rawDamage: 120, bowGiven: 40 },
+    { ...players[1], damage: 80, dps: 8, rawDamage: 120, creditGiven: 40 },
   ];
   const ready = { status: "ready", template: true, players: adjusted };
   const view = {
@@ -144,7 +145,7 @@ test("bow credit only affects current combat DPS rows and can return to raw dama
     type: "combat",
     teamDamage: 200,
     players,
-    bowFixture: () => ready,
+    creditFixture: () => ready,
   };
   ViewData.get = () => view;
   Settings.setLanguage("zh");
@@ -153,9 +154,9 @@ test("bow credit only affects current combat DPS rows and can return to raw dama
     KikiMeter.destroy();
     dom.window.close();
   });
-  const control = () => document.querySelector("[data-bow-credit]");
+  const control = () => document.querySelector("[data-damage-credit]");
   const first = () => document.querySelector("#kikimeter-panel [data-player]");
-  const segment = () => document.querySelector("[data-bow-added]");
+  const segment = () => document.querySelector("[data-credit-added]");
   const hover = (name) =>
     document
       .querySelector(`[data-player="${name}"]`)
@@ -164,36 +165,39 @@ test("bow credit only affects current combat DPS rows and can return to raw dama
   assert.equal(first().dataset.player, "Bow");
   assert.match(first().textContent, /120.*12\.0 DPS.*60\.0%/);
   assert.equal(segment().style.width, "33.33%");
-  assert.match(control().parentNode.textContent, /弓增伤.*估算.*含职业模板/);
-  assert.match(control().parentNode.title, /2 小时.*诅咒.*队伍总伤害不变/);
+  assert.match(control().parentNode.textContent, /增伤部分.*估算.*含职业模板/);
+  assert.match(control().parentNode.title, /2 小时.*直接增伤.*队伍总伤害不变/);
   hover("Bow");
   assert.match(
     document.body.textContent,
-    /原始伤害 80.*弓增伤 \+40.*来自 Mage.*\+40/,
+    /原始伤害 80.*增伤部分 \+40.*来自 Mage.*\+40/,
   );
   hover("Mage");
-  assert.match(document.body.textContent, /原始伤害 120.*归给弓 −40/);
+  assert.match(document.body.textContent, /原始伤害 120.*转出增伤 −40/);
   control().click();
   assert.equal(control().textContent, "原始伤害");
   assert.equal(segment(), null);
   assert.equal(first().dataset.player, "Mage");
-  assert.doesNotMatch(document.body.textContent, /归给弓 −40/);
+  assert.doesNotMatch(document.body.textContent, /转出增伤 −40/);
   Settings.setLanguage("en");
   control().click();
-  assert.match(control().parentNode.textContent, /Bow credit.*Class templates/);
+  assert.match(
+    control().parentNode.textContent,
+    /Damage boost.*Class templates/,
+  );
   hover("Bow");
   assert.match(document.body.textContent, /Raw damage 80.*From Mage/);
   for (const status of ["pending", "failed", "missing"]) {
-    KikiMeter.renderView({ ...view, bowFixture: () => ({ status }) });
+    KikiMeter.renderView({ ...view, creditFixture: () => ({ status }) });
     assert.equal(control().disabled, true);
     assert.equal(control().textContent, "Raw damage");
     assert.equal(first().dataset.player, "Mage");
     assert.equal(segment(), null);
   }
-  KikiMeter.renderView({ ...view, bowFixture: () => null });
+  KikiMeter.renderView({ ...view, creditFixture: () => null });
   assert.equal(control(), null);
-  view.bowFixture = () =>
-    assert.fail("history, trials and HPS must not request bow credit");
+  view.creditFixture = () =>
+    assert.fail("history, trials and HPS must not request damage boost");
   KikiMeter.renderView({ ...view, current: false });
   KikiMeter.renderView({ ...view, type: "trial" });
   KikiMeter.togglePrimaryMode();
