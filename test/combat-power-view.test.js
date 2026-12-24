@@ -229,7 +229,14 @@ test("support axes use fixed 30% and 20% rims even when a personal score exceeds
   const root = panel();
   for (const zh of [true, false]) {
     for (const fraction of [0, 0.2, 0.5, 1, 1.4]) {
-      const values = [130, 97, 20, 30 * fraction, 20 * fraction];
+      // Real DPS ratios can represent a gain of exactly 30% as 30.000000000000004.
+      const values = [
+        130,
+        97,
+        20,
+        100 * (130 / 100 - 1) * fraction,
+        100 * (1 - 80 / 100) * fraction,
+      ];
       root.innerHTML = combatPowerHtml(
         { role: "shield", values, raw: values },
         zh,
@@ -249,10 +256,9 @@ test("support axes use fixed 30% and 20% rims even when a personal score exceeds
         assert.ok(
           Math.abs(Math.hypot(x - 153, y - 119) / 76 - expected) < 1e-5,
         );
-        const displayed = chart
-          .querySelectorAll("g[transform]")
-          [i].querySelectorAll("text")[1].textContent;
-        assert.equal(parseFloat(displayed), values[m]);
+        const caption = chart.querySelectorAll("g[transform]")[i];
+        const displayed = caption.querySelectorAll("text")[1].textContent;
+        assert.equal(parseFloat(displayed), Number(values[m].toFixed(2)));
         assert.equal(displayed.includes("↑"), fraction > 1);
       }
     }

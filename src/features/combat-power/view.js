@@ -155,7 +155,7 @@ function radar({ values, raw, partial, partialMaps }, role, isZH) {
   const scores = values.map((v, i) =>
     i < 3
       ? (partial && i === 0 ? "≈" : "") + format(v)
-      : format(v) + "%" + (v > rims[i] ? " ↑" : ""),
+      : format(v) + "%" + (v - rims[i] > 1e-9 ? " ↑" : ""),
   );
   const accessible = order
     .map((metric) => labels[metric] + " " + scores[metric])
