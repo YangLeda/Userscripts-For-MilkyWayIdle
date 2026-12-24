@@ -9,7 +9,7 @@ const MARKET_NAV_ID = "mwitools-procurement-market-nav";
 const PRODUCTION_ID = "mwitools-procurement-production";
 const PRODUCTION_REFRESH_ID = "mwitools-procurement-inventory-refresh";
 const PROCUREMENT_SURFACE_SELECTOR =
-  'div[class*="SkillActionDetail"],div[class*="MarketplacePanel"],div[class*="HousePanel"],div[class*="HouseRoom"]';
+  'div[class*="SkillActionDetail"],div[class*="MarketplacePanel"],[class*="HousePanel"],[class*="HouseRoom"]';
 const OWNED_PROCUREMENT_SELECTOR = `#${HOST_ID},#${MARKET_NAV_ID},#${PRODUCTION_ID},#${PRODUCTION_REFRESH_ID},.mwi-procurement-badge,.mwi-procurement-market-target,.mwi-procurement-refresh-host`;
 const procurement = runtime.api.procurement;
 
@@ -1647,15 +1647,17 @@ function clearProductionUi() {
 }
 
 function renderProductionProcurement() {
+  // A house dialog may open over an action panel that is still mounted.
+  const houseModal = findActiveHouseModal();
+  if (houseModal) {
+    removeInventoryRefreshButtons();
+    renderHouseProcurement(houseModal);
+    return;
+  }
   const context = resolveActionPanel();
   if (!context) {
     removeInventoryRefreshButtons();
-    const houseModal = findActiveHouseModal();
-    if (!houseModal) {
-      clearProductionUi();
-      return;
-    }
-    renderHouseProcurement(houseModal);
+    clearProductionUi();
     return;
   }
   if (context.count === null) {
@@ -2045,41 +2047,24 @@ function parseHouseCount(value) {
   return Number.isFinite(number) && number >= 0 ? number : null;
 }
 
-function houseItemHrid(element) {
-  const use = element?.querySelector("svg use");
-  const href =
-    use?.getAttribute("href") ?? use?.getAttribute("xlink:href") ?? "";
-  const fragment = href.includes("#") ? href.split("#").at(-1) : href;
-  return procurement.normalizeItemHrid(fragment);
-}
-
 function extractHouseRequirementsFromDom(modal) {
   const requirementsRoot = modal.querySelector(
     '[class*="HousePanel_itemRequirements"]',
   );
   if (!requirementsRoot) return null;
-  let itemElements = [
-    ...requirementsRoot.querySelectorAll(
-      ':scope > [class*="Item_itemContainer"]',
-    ),
-  ];
-  if (!itemElements.length) {
-    itemElements = [
-      ...requirementsRoot.querySelectorAll(
-        '[class*="HousePanel_itemRequirementCell"] [class*="Item_itemContainer"]',
-      ),
-    ];
-  }
-  const inputElements = [
-    ...requirementsRoot.querySelectorAll(
-      ':scope > [class*="HousePanel_inputCount"]',
-    ),
-  ];
-  if (!itemElements.length || inputElements.length < itemElements.length) {
+  // Old dialogs list item icons directly. In the new cost grid each row
+  // contains owned quantity, required quantity and the icon, in that order.
+  const itemElements = requirementsRoot.querySelectorAll(
+    ':scope > [class*="Item_itemContainer"], [class*="HousePanel_itemRequirementCell"] [class*="Item_itemContainer"]',
+  );
+  const inputElements = requirementsRoot.querySelectorAll(
+    '[class*="HousePanel_inputCount"]',
+  );
+  if (!itemElements.length || inputElements.length !== itemElements.length) {
     return null;
   }
-  const requirements = itemElements.map((element, index) => ({
-    itemHrid: houseItemHrid(element),
+  const requirements = Array.from(itemElements, (element, index) => ({
+    itemHrid: itemHridFromRequirement(element),
     enhancementLevel: 0,
     count: parseHouseCount(inputElements[index]?.textContent),
   }));
@@ -2192,6 +2177,7 @@ function renderHouseProcurement(modal = findActiveHouseModal()) {
   });
   root.append(add);
   const anchor =
+    modal.querySelector('[class*="HousePanel_buttonContainer"]') ??
     modal.querySelector('[class*="HousePanel_upgradeButton"]') ??
     modal.lastElementChild;
   anchor?.insertAdjacentElement("beforebegin", root);

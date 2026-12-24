@@ -832,6 +832,7 @@ const ViewData = (() => {
       key: "current",
       label: langText("当前战斗", "Current combat"),
       current: true,
+      combatId: Session.getMeta().id,
       type: Session.getMeta().type || "combat",
       elapsed,
       teamDamage,

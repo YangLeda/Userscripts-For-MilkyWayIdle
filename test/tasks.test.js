@@ -2905,3 +2905,61 @@ test("a manual count edit takes precedence over a pending task merge", async (t)
   assert.equal(runtime.state.pendingMergedTask, null);
   assert.equal(document.querySelector(".mwi-task-merge-toast"), existingToast);
 });
+
+test("task observers share native changes but preserve feature-specific repair and exclusion rules", async (t) => {
+  const { shouldRenderTaskTrainMutations } =
+    await import("../src/features/task-train-planner.js");
+  const { shouldRenderTaskNewMutations } =
+    await import("../src/features/task-new-badge.js");
+  const list = document.createElement("div");
+  list.className = "TasksPanel_taskList__fixture";
+  list.innerHTML =
+    '<div class="RandomTask_randomTask__fixture"><span>Native</span></div>';
+  document.body.append(list);
+  t.after(() => list.remove());
+  const target = list.firstElementChild;
+  const decide = (...records) => [
+    shouldRenderTaskMutations(records, Number.MAX_SAFE_INTEGER),
+    shouldRenderTaskTrainMutations(records),
+    shouldRenderTaskNewMutations(records),
+  ];
+  const decoration = (name) => {
+    const el = document.createElement("span");
+    el.className = "mwi-task-" + name;
+    return el;
+  };
+  assert.deepEqual(decide({ target: target.firstChild.firstChild }), [
+    true,
+    true,
+    true,
+  ]);
+  assert.deepEqual(decide({ target: list, addedNodes: [target] }), [
+    true,
+    true,
+    true,
+  ]);
+  for (const name of ["reroll-lock", "dungeon-badges"]) {
+    assert.deepEqual(decide({ target, addedNodes: [decoration(name)] }), [
+      false,
+      true,
+      true,
+    ]);
+  }
+  for (const name of ["bg", "train-planner"]) {
+    const removed = { target, removedNodes: [decoration(name)] };
+    assert.deepEqual(decide(removed), [
+      name === "bg",
+      name === "train-planner",
+      false,
+    ]);
+    assert.deepEqual(
+      decide(removed, { target, addedNodes: [decoration(name)] }),
+      [false, false, false],
+    );
+    assert.deepEqual(decide({ ...removed, target: target.cloneNode(true) }), [
+      false,
+      false,
+      false,
+    ]);
+  }
+});

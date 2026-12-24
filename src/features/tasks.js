@@ -15,13 +15,17 @@ import {
 import { createFrameScheduler } from "../core/frame-scheduler.js";
 import { subscribeTaskSurfaceMutations } from "../core/mutation-channel.js";
 import {
+  TASK_SELECTOR,
+  hasTaskMutation,
+  lostTaskDecoration,
+  TASK_DECORATIONS,
+} from "../core/task-mutations.js";
+import {
   getGameSpriteHref,
   loadGameSpriteManifest,
 } from "../core/game-assets.js";
 
 const STYLE_ID = "mwitools-task-style";
-const TASK_SELECTOR =
-  'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])';
 const ACTION_COUNT_INPUT_SELECTOR =
   'div[class*="SkillActionDetail_maxActionCountInput"] input';
 const REROLL_OPTIONS_SELECTOR = '[class*="RandomTask_rerollOptionsContainer"]';
@@ -31,8 +35,7 @@ const TASK_FILTER_LOCK_STORAGE_PREFIX = "MWITools_task_filter_locks_v1";
 const TASK_FILTER_LOCK_HOLD_MS = 1_000;
 const TASK_FILTER_LOCK_FEEDBACK_DELAY_MS = 500;
 const TASK_FILTER_LOCK_MOVE_TOLERANCE = 10;
-const OWNED_TASK_SELECTOR =
-  '.mwi-task-insight,.mwi-task-toolbar,.mwi-task-profession-group,.mwi-task-combat-location,.mwi-task-combat-mode,.mwi-task-bg,.mwi-task-dungeon-badges,.mwi-task-merged-note,.mwi-task-merge-toast,.mwi-task-train-planner,.mwi-task-new-badge,.mwi-task-reroll-lock,[data-mwitools-task-mirror="true"]';
+const OWNED_TASK_SELECTOR = `${TASK_DECORATIONS},.mwi-task-dungeon-badges,.mwi-task-reroll-lock`;
 const MERGE_HANDLER = Symbol("mwitoolsTaskMergeHandler");
 const REROLL_LOCK_HANDLER = Symbol("mwitoolsTaskRerollLockHandler");
 const REROLL_CHOICE_HANDLER = Symbol("mwitoolsTaskRerollChoiceHandler");
@@ -2190,72 +2193,17 @@ function applyPendingMerge() {
 }
 
 export function shouldRenderTaskMutations(records, now = Date.now()) {
-  const rerollOptionsChanged = records.some((record) => {
-    const target =
-      record.target?.nodeType === 1
-        ? record.target
-        : record.target?.parentElement;
-    const changedNodes = [
-      ...(record.addedNodes ?? []),
-      ...(record.removedNodes ?? []),
-    ].filter((node) => node?.nodeType === 1);
-    return (
-      target?.closest?.(REROLL_OPTIONS_SELECTOR) ||
-      changedNodes.some(
-        (node) =>
-          node.matches?.(REROLL_OPTIONS_SELECTOR) ||
-          node.querySelector?.(REROLL_OPTIONS_SELECTOR),
-      )
-    );
-  });
-  if (rerollOptionsChanged) return true;
+  // Reroll choices still need wiring during the ten-second native reset window.
+  if (hasTaskMutation(records, REROLL_OPTIONS_SELECTOR, null)) return true;
   if (now < nativeResetChoiceUntil) return false;
-  const removedBackground = records.some((record) => {
-    const target =
-      record.target?.nodeType === 1
-        ? record.target
-        : record.target?.parentElement;
-    return (
-      target?.isConnected &&
-      target?.closest?.(TASK_SELECTOR) &&
-      [...(record.removedNodes ?? [])].some(
-        (node) => node?.nodeType === 1 && node.matches?.(".mwi-task-bg"),
-      )
-    );
-  });
-  const addedBackground = records.some((record) =>
-    [...(record.addedNodes ?? [])].some(
-      (node) => node?.nodeType === 1 && node.matches?.(".mwi-task-bg"),
-    ),
+  return (
+    lostTaskDecoration(records, ".mwi-task-bg") ||
+    hasTaskMutation(
+      records,
+      '[class*="TasksPanel_taskList"]',
+      OWNED_TASK_SELECTOR,
+    )
   );
-  if (removedBackground && !addedBackground) return true;
-  return records.some((record) => {
-    const target =
-      record.target?.nodeType === 1
-        ? record.target
-        : record.target?.parentElement;
-    if (target?.closest?.(OWNED_TASK_SELECTOR)) return false;
-    const changedNodes = [
-      ...(record.addedNodes ?? []),
-      ...(record.removedNodes ?? []),
-    ].filter((node) => node?.nodeType === 1);
-    if (
-      changedNodes.length &&
-      changedNodes.every(
-        (node) =>
-          node.matches?.(OWNED_TASK_SELECTOR) ||
-          node.closest?.(OWNED_TASK_SELECTOR),
-      )
-    ) {
-      return false;
-    }
-    if (target?.closest?.('[class*="TasksPanel_taskList"]')) return true;
-    return changedNodes.some(
-      (node) =>
-        node.matches?.('[class*="TasksPanel_taskList"]') ||
-        node.querySelector?.('[class*="TasksPanel_taskList"]'),
-    );
-  });
 }
 
 function reactCooldownState(button) {

@@ -15,6 +15,7 @@ import {
   isSelectedTrialTabBar,
 } from "./00-bootstrap.js";
 import { getGameTranslation } from "../../core/game-localization.js";
+import { getCreditView } from "./damage-credit.js";
 import { ClassDebug, ClassProbe, ClassSystem } from "./10-combat-sources.js";
 import {
   HistoryStore,
@@ -102,6 +103,9 @@ const KikiMeter = (() => {
   let mainGraphObj = null,
     mainGraphWrap = null;
   let mainMode = Settings.getMainMode();
+  let useDamageCredit = true,
+    displayingDamageCredit = false,
+    creditControls;
   if (mainMode === "debug" && !Settings.getDebugMode()) mainMode = "dps";
   let callbacks = {};
 
@@ -1300,7 +1304,89 @@ const KikiMeter = (() => {
     );
   }
 
+  function creditRanking(view) {
+    const credit =
+      mainMode === "dps" && view.current && view.type === "combat"
+        ? getCreditView(view, Settings.getLanguage() !== "en")
+        : null;
+    const ready = credit?.status === "ready";
+    const adjusted = ready && useDamageCredit;
+    if (displayingDamageCredit !== adjusted) DamageBreakdownTooltip.close();
+    displayingDamageCredit = adjusted;
+    // Use the list's spare bottom gap so the fifth row still fits at default height.
+    if (Boolean(credit) !== Boolean(creditControls?.isConnected)) {
+      playersListEl.style.marginBottom = playersListEl.style.paddingBottom =
+        credit ? "0" : "8px";
+    }
+    if (!credit) {
+      creditControls?.remove();
+      return null;
+    }
+    if (!creditControls) {
+      creditControls = el("div", {
+        display: "flex",
+        alignItems: "center",
+        gap: "6px",
+        marginBottom: "3px",
+        fontSize: "10px",
+        lineHeight: "1.2",
+        flexShrink: "0",
+      });
+      const button = el("button", {
+        font: "inherit",
+        fontWeight: "600",
+        lineHeight: "16px",
+        padding: "0 5px",
+        borderRadius: "5px",
+        border: "1px solid",
+        whiteSpace: "nowrap",
+        background: "rgba(152,91,218,.12)",
+      });
+      button.type = "button";
+      button.dataset.damageCredit = "true";
+      button.addEventListener("click", () => {
+        useDamageCredit = !useDamageCredit;
+        renderView(ViewData.get());
+      });
+      creditControls.append(
+        button,
+        el("span", { minWidth: "0", color: "#ccc6dc" }),
+      );
+    }
+    if (!creditControls.isConnected) playersListEl.before(creditControls);
+    const [button, note] = creditControls.children;
+    const raw = langText("原始伤害", "Raw damage");
+    const estimate = langText("增伤部分 · 估算", "Damage boost · Est.");
+    button.disabled = !ready;
+    button.setAttribute("aria-pressed", String(adjusted));
+    button.style.color = adjusted ? "#e0bfff" : "#c6c9d0";
+    button.style.cursor = ready ? "pointer" : "default";
+    button.textContent = adjusted ? estimate : raw;
+    const status = ready
+      ? adjusted
+        ? langText("紫色为增伤部分", "Purple = damage boost")
+        : langText("点击查看估算", "Click for estimate")
+      : credit.status === "pending"
+        ? langText("正在估算增伤…", "Estimating damage boost…")
+        : credit.status === "missing"
+          ? langText("缺少增伤数据", "Boost data unavailable")
+          : langText("增伤估算失败", "Boost estimate failed");
+    note.textContent =
+      credit.template && ready
+        ? langText("含职业模板 · ", "Class templates · ") + status
+        : status;
+    creditControls.title = ready
+      ? langText(
+          `点击切换到${adjusted ? raw : estimate}。同图同难度模拟 2 小时，按每人获得的直接增伤比例折算。紫色是提供者为队友增加的伤害，队伍总伤害不变。`,
+          `Switch to ${adjusted ? raw : estimate}. A 2-hour simulation on the same map and tier estimates each ally’s damage gain from direct buffs and vulnerability. Purple shows credit from allies. Team damage stays unchanged.`,
+        )
+      : status;
+    button.setAttribute("aria-description", creditControls.title);
+    return adjusted ? credit.players : null;
+  }
+
   function renderView(view) {
+    const credited = creditRanking(view);
     refreshSegmentSelect(segmentSelect);
     refreshModeTabs();
     refreshToolbarLanguage();
@@ -1506,10 +1592,11 @@ const KikiMeter = (() => {
               0,
             )
           : view.teamDamage;
-    const rows = (view.players || [])
+    const rows = (credited || view.players || [])
       .map((p) => ({
         name: p.name,
         synthetic: p.synthetic,
+        credit: credited && (p.creditAdded > 0 || p.creditGiven > 0) ? p : null,
         value:
           mainMode === "hps"
             ? Number(p.healing) || 0

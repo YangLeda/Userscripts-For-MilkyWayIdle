@@ -117,6 +117,7 @@ test("inventory summary cards are independently optional and show the profit ave
     ["combat", "showInventoryCombatScore"],
     ["skilling", "showInventorySkillingScore"],
     ["assets", "showInventoryTotalAssets"],
+    ["power", "showInventoryCombatPower"],
   ];
   const previous = cards.map(
     ([, setting]) => runtime.settings.settingsMap[setting].isTrue,
@@ -124,7 +125,7 @@ test("inventory summary cards are independently optional and show the profit ave
   runtime.api.assetHistory = { getSevenDayAverage: () => 2_000 };
   runtime.settings.settingsMap.invWorth.isTrue = true;
   try {
-    for (let mask = 0; mask < 8; mask += 1) {
+    for (let mask = 0; mask < 2 ** cards.length; mask += 1) {
       for (const [index, [, setting]] of cards.entries()) {
         runtime.settings.settingsMap[setting].isTrue = Boolean(
           mask & (1 << index),
@@ -308,7 +309,7 @@ test("inventory asset summaries rerender without restoring the removed header UI
   assert.equal(
     document.querySelectorAll(".mwi-inventory-summary-grid .mwi-summary-card")
       .length,
-    3,
+    4,
   );
   assert.equal(document.querySelectorAll(".mwi-summary-icon").length, 0);
   assert.equal(
@@ -424,6 +425,15 @@ test("inventory asset summaries rerender without restoring the removed header UI
     /战斗着装评分：\s*6\.0/,
   );
   assert.match(
+    document.querySelector("#toggleCombatPower").textContent,
+    /战斗分/,
+  );
+  assert.doesNotMatch(
+    document.querySelector("#toggleCombatPower").textContent,
+    /6\.0|战斗着装评分/,
+  );
+  assert.ok(document.querySelector("#toggleCombatPower svg polygon"));
+  assert.match(
     document.querySelector("#toggleSkillingScores").textContent,
     /生活着装评分：\s*10\.0/,
   );
@@ -434,6 +444,15 @@ test("inventory asset summaries rerender without restoring the removed header UI
   assert.match(
     document.querySelector("#buildScores").textContent,
     /战斗神龛：\s*—/,
+  );
+  assert.equal(
+    document.querySelector("#inventoryCombatPower").childElementCount,
+    0,
+  );
+  runtime.api.refreshCombatPower();
+  assert.equal(
+    document.querySelector("#inventoryCombatPower").childElementCount,
+    0,
   );
   assert.match(
     document.querySelector("#skillingScores").textContent,
@@ -502,6 +521,26 @@ test("inventory asset summaries rerender without restoring the removed header UI
 
   document.querySelector("#toggleScores").click();
   assert.equal(document.querySelector("#buildScores").hidden, false);
+  const help = document.querySelector(
+    "#toggleCombatPower + .mwi-power-help-toggle",
+  );
+  help.click();
+  assert.equal(
+    document.getElementById(help.getAttribute("aria-controls")).hidden,
+    false,
+  );
+  assert.equal(
+    document.querySelector("#inventoryCombatPower").childElementCount,
+    0,
+  );
+  assert.equal(document.querySelector("#inventoryCombatPower").hidden, true);
+  document.querySelector("#toggleCombatPower").click();
+  assert.equal(document.querySelector("#inventoryCombatPower").hidden, false);
+  assert.ok(document.querySelector("#inventoryCombatPower .mwi-power-status"));
+  assert.doesNotMatch(
+    document.querySelector("#inventoryCombatPower").textContent,
+    /战斗神龛|战斗着装评分/,
+  );
   assert.equal(
     document.querySelector("#toggleScores").getAttribute("aria-expanded"),
     "true",
@@ -526,8 +565,35 @@ test("inventory asset summaries rerender without restoring the removed header UI
     assert.match(englishAssets.textContent, new RegExp(label));
   }
   assert.match(
+    document.querySelector("#toggleScores").textContent,
+    /Combat Gear Score:\s*6\.0/,
+  );
+  assert.match(
+    document.querySelector("#toggleCombatPower").textContent,
+    /Combat score/,
+  );
+  const englishHelp = document.querySelector(
+    "#toggleCombatPower + .mwi-power-help-toggle",
+  );
+  assert.equal(englishHelp.getAttribute("aria-expanded"), "true");
+  assert.match(
+    document.getElementById(englishHelp.getAttribute("aria-controls"))
+      .textContent,
+    /60 seconds/,
+  );
+  englishHelp.click();
+  assert.equal(document.querySelector("#inventoryCombatPower").hidden, false);
+  assert.match(
     document.querySelector("#buildScores").textContent,
     /Combat shrine:\s*—/,
+  );
+  assert.doesNotMatch(
+    document.querySelector("#inventoryCombatPower").textContent,
+    /Combat shrine|Combat Gear Score/,
+  );
+  assert.match(
+    document.querySelector("#inventoryCombatPower").textContent,
+    /[a-z]/i,
   );
   assert.match(
     document.querySelector("#skillingScores").textContent,
@@ -541,6 +607,11 @@ test("inventory asset summaries rerender without restoring the removed header UI
   await runtime.api.calculateNetworth();
   await Promise.resolve();
   assert.equal(document.querySelector("#buildScores").hidden, false);
+  assert.equal(document.querySelector("#inventoryCombatPower").hidden, false);
+  assert.equal(
+    document.querySelector("#toggleCombatPower").getAttribute("aria-expanded"),
+    "true",
+  );
   assert.equal(
     document.querySelector("#toggleScores").getAttribute("aria-expanded"),
     "true",
@@ -695,6 +766,7 @@ test("inventory summary returns when the game reuses a processed inventory node"
 
   const restoredSummary = document.querySelector("#script_inventory_summary");
   assert.ok(restoredSummary);
+  assert.match(restoredSummary.textContent, /战斗分/);
   assert.match(restoredSummary.textContent, /战斗着装评分/);
   assert.match(restoredSummary.textContent, /总资产/);
 });
@@ -998,6 +1070,94 @@ test("market value sorting ranks every stack descending inside its category", as
   runtime.api.fetchMarketJSON = originalFetchMarketJSON;
 });
 
+test("sorting prices only its selected side and indexes the first matching stack for each level", async (t) => {
+  const host = document.createElement("section");
+  document.body.append(host);
+  const originalItems = runtime.state.initData_characterItems;
+  const originalNames = runtime.state.itemEnNameToHridMap;
+  const originalMarks = runtime.state.characterItemMarks;
+  const sort = runtime.settings.settingsMap.invSort;
+  const previous = sort.isTrue;
+  t.after(() => {
+    host.remove();
+    runtime.state.initData_characterItems = originalItems;
+    runtime.state.itemEnNameToHridMap = originalNames;
+    runtime.state.characterItemMarks = originalMarks;
+    sort.isTrue = previous;
+  });
+  sort.isTrue = true;
+  const itemHrid = "/items/test_blade";
+  const stack = {
+    itemHrid,
+    itemLocationHrid: "/item_locations/inventory",
+    count: 3,
+  };
+  runtime.state.initData_characterItems = [
+    { ...stack, itemLocationHrid: "/item_locations/main_hand", count: 500 },
+    stack,
+    { ...stack, count: 400 },
+    { ...stack, enhancementLevel: "5", count: 2 },
+  ];
+  runtime.state.itemEnNameToHridMap = { Blade: itemHrid };
+  runtime.state.characterItemMarks = [
+    { itemHrid, kind: "lock", minEnhancementLevel: 5, maxEnhancementLevel: 8 },
+  ];
+  host.innerHTML = `<div class="Inventory_items__test"><div class="Inventory_itemGrid__test">
+    <span class="Inventory_categoryButton__test">Equipment</span>
+    ${[0, 5, 8].map((level) => `<div class="Item_itemContainer__test"><svg aria-label="Blade"></svg><span class="Item_enhancementLevel__test">+${level}</span><span class="Item_count__test">2</span></div>`).join("")}
+    </div></div>`;
+  t.mock.method(runtime.api, "fetchMarketJSON", async () => ({
+    marketData: {},
+  }));
+  const fair = t.mock.method(runtime.api, "getAssetValue", (_id, level) =>
+    level === 0 ? 20 : 30,
+  );
+  const ask = t.mock.method(runtime.api, "getAskPrice", () => 9);
+  const bid = t.mock.method(runtime.api, "getBidPrice", () => 8);
+  await runtime.api.addInvSortButton(host.firstElementChild);
+  const controls = host.querySelector("#script_inv_sort_controls");
+  const nodes = [...host.querySelectorAll(".Item_itemContainer__test")];
+  const prices = () =>
+    nodes.map((n) => n.querySelector("#script_stack_price").textContent);
+  const calls = () => [fair, ask, bid].map((fn) => fn.mock.callCount());
+  controls.mwitoolsSortItemsBy("fair");
+  assert.deepEqual(prices(), ["60", "60", "60"]);
+  assert.deepEqual(
+    nodes.map((n) => n.style.order),
+    ["0", "1", "2"],
+  );
+  assert.deepEqual(calls(), [3, 0, 0]);
+  stack.count = 4;
+  controls.mwitoolsSortItemsBy("ask");
+  assert.deepEqual(prices(), ["36", "18", "18"]);
+  assert.deepEqual(calls(), [3, 3, 0]);
+  runtime.state.characterItemMarks.push({
+    itemHrid,
+    kind: "favorite",
+    minEnhancementLevel: 8,
+    maxEnhancementLevel: 8,
+  });
+  controls.mwitoolsSortItemsBy("bid");
+  assert.deepEqual(
+    nodes.map((n) => n.style.order),
+    ["1", "2", "0"],
+  );
+  assert.deepEqual(prices(), ["32", "16", "16"]);
+  assert.deepEqual(calls(), [3, 3, 3]);
+  runtime.state.characterItemMarks[0].minEnhancementLevel = 8;
+  controls.mwitoolsSortItemsBy("none");
+  assert.deepEqual(prices(), ["", "", ""]);
+  assert.deepEqual(
+    nodes.map((n) => n.dataset.mwitoolsLocked),
+    ["false", "false", "true"],
+  );
+  assert.deepEqual(
+    nodes.map((n) => n.style.order),
+    ["0", "0", "0"],
+  );
+  assert.deepEqual(calls(), [3, 3, 3]);
+});
+
 test("equipment sorting uses enhancement, stack size, and derived badge values", async () => {
   document.body.innerHTML = `<section><div class="Inventory_items__gear">
     <div><div class="Inventory_itemGrid__gear">
@@ -1087,6 +1247,7 @@ test("all nine game languages leave inventory summary visibility to the native p
     let summary = document.querySelector("#script_inventory_summary");
     assert.ok(summary, locale);
     assert.notEqual(summary.style.display, "none", locale);
+    assert.match(summary.textContent, /战斗分/, locale);
     assert.match(summary.textContent, /战斗着装评分/, locale);
     assert.match(summary.textContent, /生活着装评分/, locale);
     assert.match(summary.textContent, /总资产/, locale);

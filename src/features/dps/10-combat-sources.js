@@ -503,6 +503,7 @@ const ClassSystem = (() => {
     bus,
     definitions,
     identify,
+    weaponHridFromPlayer,
     registerPlayers,
     learnBattleUnit,
     learnProfile,

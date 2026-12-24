@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWITools
 // @namespace    http://tampermonkey.net/
-// @version      26.4.25
+// @version      26.4.26
 // @updateURL    https://update.greasyfork.org/scripts/494467/MWITools.meta.js
 // @downloadURL  https://update.greasyfork.org/scripts/494467/MWITools.user.js
 // @description  Tools for MilkyWayIdle. Includes a feedback center, action projections, market insights, asset history, DPS/HPS statistics, inventory tools, tasks, and guild utilities.
@@ -20,6 +20,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM_xmlhttpRequest
 // @grant        GM_notification
+// @grant        GM_getResourceText
 // @grant        GM_getValue
 // @grant        GM_getValues
 // @grant        GM_listValues
@@ -41,6 +42,7 @@
 // @require      https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.3.3/chart.umd.min.js#sha256-AaB6aVBgu9b1y80d/HEgMq4AnFJ7K/Y+9tzK1/MrvF4=
 // @require      https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-zoom/2.0.1/chartjs-plugin-zoom.min.js#sha256-UDxwmAK+KFxnav4Dab9fcgZtCwwjkpGIwxWPNcAyepw=
 // @require      https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js#sha256-eVNjHw5UeU0jUqPPpZHAkU1z4U+QFBBY488WvueTm88=
+// @resource     mwiCombat https://raw.githubusercontent.com/YangLeda/Userscripts-For-MilkyWayIdle/60e0b844c41ce6a03a589d00d62bfbf00db55ab7/src/features/combat-power/snapshot.json#sha256-14kjHtP8tWfZVR3crWYVHoWFyBVL5cTLAWGkkFEJYyY=
 // ==/UserScript==
 
 // 特别感谢：ColaCola、Zhulimoon、400badrequest、Q7

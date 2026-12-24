@@ -471,14 +471,44 @@ test("profile scores include tools and show unavailable values when hidden", asy
   assert.match(document.body.textContent, /工具：\s*49\.0/);
   assert.match(document.body.textContent, /战斗神龛：\s*4\.0/);
   assert.match(document.body.textContent, /生活神龛：\s*5\.0/);
+  const radar = document.querySelector("#toggleCombatPower_profile");
+  const chart = document.querySelector("#combatPower_profile");
+  assert.match(radar.textContent, /五维战力/);
+  const help = radar.parentElement.querySelector(".mwi-power-help-toggle");
+  help.click();
+  assert.match(
+    document.getElementById(help.getAttribute("aria-controls")).textContent,
+    /60 秒/,
+  );
+  help.click();
+  assert.equal(radar.getAttribute("aria-expanded"), "false");
+  assert.equal(chart.childElementCount, 0);
+  radar.click();
+  assert.equal(chart.style.display, "block");
+  assert.equal(radar.getAttribute("aria-expanded"), "true");
+  assert.ok(chart.querySelector(".mwi-power-status"));
   const battleToggle = document.querySelector("#toggleScores_profile");
   const battleDetails = document.querySelector("#buildScores_profile");
+  const rows = (id) =>
+    [...document.querySelectorAll(`#${id} > p`)].map((p) =>
+      [...p.children].map((span) => span.textContent.trim()),
+    );
+  assert.deepEqual(rows("buildScores_profile"), [
+    ["房屋：", "7.0"],
+    ["技能：", "0.0"],
+    ["装备：", "40.0"],
+    ["战斗神龛：", "4.0"],
+  ]);
   const battleIcon = battleToggle.querySelector(".mwi-profile-toggle-icon");
   const battleText = battleToggle.textContent;
   assert.equal(battleIcon.textContent.trim(), "+");
   battleToggle.click();
   assert.equal(battleDetails.style.display, "block");
   assert.equal(battleIcon.textContent, "↓");
+  assert.equal(chart.style.display, "block");
+  radar.click();
+  assert.equal(battleDetails.style.display, "block");
+  assert.equal(radar.getAttribute("aria-expanded"), "false");
   assert.equal(battleToggle.textContent.replace("↓", "+"), battleText);
   battleToggle.click();
   assert.equal(battleDetails.style.display, "none");
@@ -497,6 +527,22 @@ test("profile scores include tools and show unavailable values when hidden", asy
     document.querySelectorAll("#script_profile_gear_scores").length,
     1,
   );
+  document.querySelector("#toggleCombatPower_profile").click();
+  const hiddenRadar = document.querySelector("#combatPower_profile");
+  assert.match(hiddenRadar.textContent, /装备已隐藏，无法模拟/);
+  assert.equal(hiddenRadar.querySelector("svg"), null);
+  assert.deepEqual(rows("buildScores_profile"), [
+    ["房屋：", "7.0"],
+    ["技能：", "-"],
+    ["装备：", "-"],
+    ["战斗神龛：", "4.0"],
+  ]);
+  assert.deepEqual(rows("skillingScores_profile"), [
+    ["房屋：", "10.0"],
+    ["工具：", "-"],
+    ["装备：", "-"],
+    ["生活神龛：", "5.0"],
+  ]);
   assert.match(document.body.textContent, /战斗着装评分：\s*11\.0（装备隐藏）/);
   assert.match(document.body.textContent, /生活着装评分：\s*-（装备隐藏）/);
   assert.match(
@@ -517,12 +563,85 @@ test("profile scores include tools and show unavailable values when hidden", asy
 
   runtime.config.isZH = false;
   await runtime.api.showBuildScoreOnProfile(publicProfile);
+  assert.deepEqual(rows("skillingScores_profile"), [
+    ["House:", "10.0"],
+    ["Tools:", "49.0"],
+    ["Equipment:", "50.0"],
+    ["Skilling shrine:", "5.0"],
+  ]);
+  assert.match(document.body.textContent, /Combat radar/);
   assert.match(document.body.textContent, /Combat Gear Score:\s*51\.0/);
   assert.match(document.body.textContent, /Skilling Gear Score:\s*114/);
   assert.match(document.body.textContent, /House:\s*7\.0/);
   assert.match(document.body.textContent, /Abilities:\s*0\.0/);
   assert.match(document.body.textContent, /Combat shrine:\s*4\.0/);
   assert.match(document.body.textContent, /Skilling shrine:\s*5\.0/);
+});
+
+test("book valuation preserves each source, book XP, rounding and malformed-profile behavior", async (t) => {
+  const state = runtime.state;
+  const saved = {
+    initData_combatAbilities: state.initData_combatAbilities,
+    initData_characterAbilities: state.initData_characterAbilities,
+    initData_levelExperienceTable: state.initData_levelExperienceTable,
+  };
+  t.after(() => Object.assign(state, saved));
+  const book = (name, level = 1) => ({
+    abilityHrid: `/abilities/${name}`,
+    level,
+  });
+  const profile = (equippedAbilities) =>
+    runtime.api.calculateSkill({ profile: { equippedAbilities } });
+  const ready = t.mock.method(
+    runtime.api,
+    "ensureMarketValueSource",
+    async () => true,
+  );
+  t.mock.method(runtime.api, "getFairValue", (hrid) =>
+    hrid === "/items/smoke_burst"
+      ? 2_000_000
+      : hrid === "/items/free"
+        ? -1
+        : 1_000_000,
+  );
+  state.initData_levelExperienceTable = [0, 124, null, "124"];
+  const basic = [
+    "poke",
+    "scratch",
+    "smack",
+    "quick_shot",
+    "water_strike",
+    "fireball",
+    "entangle",
+    "minor_heal",
+  ].map((name) => book(name));
+  const ordinary = book("smoke_burst");
+  state.initData_combatAbilities = [null, basic[0], ordinary, book("free")];
+  state.initData_characterAbilities = [...basic, ordinary];
+  // 124 XP rounds to 3.5 basic books or 1.2 regular books before pricing.
+  assert.equal(await runtime.api.calculateAbilityScore(), 5.9);
+  assert.equal(await runtime.api.calculateAbilityScore(true), 30.4);
+  assert.equal(await profile(basic), 28);
+  assert.equal(await profile([ordinary]), 2.4);
+  assert.equal(await profile([book("strong_fireball")]), 3.5);
+  state.initData_combatAbilities = [
+    null,
+    {},
+    book("poke", 2),
+    book("poke", 3),
+    book("poke", 100),
+  ];
+  assert.equal(await runtime.api.calculateAbilityScore(), 0);
+  assert.equal(await profile([book("poke", 2)]), 1);
+  assert.equal(await profile([book("poke", 3)]), 3.5);
+  assert.ok(Number.isNaN(await profile([book("poke", 100)])));
+  await assert.rejects(profile([ordinary, null]), TypeError);
+  await assert.rejects(profile([{}]), TypeError);
+  state.initData_levelExperienceTable = null;
+  assert.equal(await runtime.api.calculateAbilityScore(true), 0);
+  await assert.rejects(profile([ordinary]), TypeError);
+  ready.mock.mockImplementation(async () => false);
+  assert.equal(await profile([ordinary]), 0);
 });
 
 test("score formatting keeps one decimal through 100 and groups larger integers", () => {

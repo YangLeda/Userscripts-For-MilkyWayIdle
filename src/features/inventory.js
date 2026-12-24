@@ -1,4 +1,12 @@
 import { runtime } from "../core/runtime.js";
+import { getCombatPower } from "./combat-power/service.js";
+import { gearScoreRows } from "./gear-score-rows.js";
+import {
+  attachCombatPowerHelp,
+  combatPowerIcon,
+  clearCombatPower,
+  mountCombatPower,
+} from "./combat-power/view.js";
 import {
   getLocalizedEntityName,
   resolveEntityFromElement,
@@ -15,6 +23,7 @@ const frozenInventoryDisplays = new Map();
 const frozenInventoryDisplayPromises = new Map();
 const INVENTORY_SUMMARY_STYLE_ID = "mwitools-inventory-summary-style";
 const INVENTORY_SUMMARY_SETTINGS = [
+  ["power", "showInventoryCombatPower"],
   ["combat", "showInventoryCombatScore"],
   ["skilling", "showInventorySkillingScore"],
   ["assets", "showInventoryTotalAssets"],
@@ -79,6 +88,16 @@ function addInventorySummaryStyles() {
       border-radius: 0;
       background: transparent;
     }
+    .mwi-summary-card--power { --mwi-summary-accent: 105, 234, 214; }
+    .mwi-summary-card--power .mwi-summary-label {
+      flex: 0 1 auto;
+      min-width: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .mwi-summary-card--power .mwi-summary-heading { align-items: center; }
+    .mwi-summary-card--combat .mwi-summary-heading { flex-wrap: wrap; }
+    #inventoryCombatPower { margin-inline: .5rem; }
     .mwi-summary-card--combat { --mwi-summary-accent: 238, 115, 103; }
     .mwi-summary-card--skilling { --mwi-summary-accent: 90, 200, 149; }
     .mwi-summary-card--assets { --mwi-summary-accent: 230, 181, 79; }
@@ -324,6 +343,31 @@ function addInventorySummaryStyles() {
 
 function numberHtml(value) {
   return `<span class="mwi-number" title="${runtime.api.formatExactNumber(value, 0)}">${runtime.api.numberFormatter(value)}</span>`;
+}
+
+function inventoryScoreRow(label, value) {
+  return `<div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${label}</span><span class="mwi-summary-stat-value">${value}</span></div>`;
+}
+
+function inventoryScoreCard(scores, kind, title) {
+  const combat = kind === "battle";
+  const card = combat ? "combat" : "skilling";
+  const toggleId = combat ? "toggleScores" : "toggleSkillingScores";
+  const detailsId = combat ? "buildScores" : "skillingScores";
+  return `<section class="mwi-summary-card mwi-summary-card--${card}">
+            <button type="button" class="mwi-summary-toggle" id="${toggleId}" aria-expanded="false" aria-controls="${detailsId}">
+              <span class="mwi-summary-chevron" aria-hidden="true"></span>
+              <span class="mwi-summary-heading">
+                <span class="mwi-summary-label">${title}</span>
+                <span class="mwi-summary-value">${runtime.api.formatScore(scores[kind].total)}</span>
+              </span>
+            </button>
+            <div class="mwi-summary-details" id="${detailsId}" style="display: none;" hidden>
+              <div class="mwi-summary-stats">
+                ${gearScoreRows(scores, kind, inventoryScoreRow)}
+              </div>
+            </div>
+          </section>`;
 }
 
 function inventoryTodayProfitHtml(values) {
@@ -574,6 +618,32 @@ function inventoryNeedsCompleteSnapshot() {
   );
 }
 
+function showInventoryCombatPower(panel, refresh = false) {
+  if (
+    panel.closest("[hidden]") ||
+    !runtime.settings.settingsMap.invWorth.isTrue ||
+    runtime.settings.get?.("showInventoryCombatPower") === false
+  ) {
+    if (refresh) clearCombatPower(panel);
+    return;
+  }
+  return mountCombatPower(panel, null, {
+    load: getCombatPower,
+    isZH: runtime.config.isZH,
+    key: inventoryDisplayKey(),
+    refresh,
+  });
+}
+
+// Combat follows the current equipment, independently of the frozen asset snapshot.
+function refreshCombatPower() {
+  for (const panel of document.querySelectorAll(
+    "#script_inventory_summary #inventoryCombatPower",
+  )) {
+    showInventoryCombatPower(panel, true);
+  }
+}
+
 async function getFrozenInventoryDisplay(force = false) {
   const key = inventoryDisplayKey();
   if (!key) return null;
@@ -622,6 +692,14 @@ async function calculateNetworth(options = {}) {
     const previousSummary = invElem.parentElement?.querySelector(
       "#script_inventory_summary",
     );
+    const previousPower = previousSummary?.querySelector(
+      "#inventoryCombatPower",
+    );
+    const wasPowerOpen = previousPower?.style.display === "block";
+    const wasHelpOpen =
+      previousSummary
+        ?.querySelector(".mwi-power-help-toggle")
+        ?.getAttribute("aria-expanded") === "true";
     const wasCombatScoreOpen =
       previousSummary?.querySelector("#buildScores")?.style.display === "block";
     const wasSkillingScoreOpen =
@@ -637,41 +715,19 @@ async function calculateNetworth(options = {}) {
     );
     const summaryHTML = `<div id="script_inventory_summary">
         <div class="mwi-inventory-summary-grid">
-          <section class="mwi-summary-card mwi-summary-card--combat">
-            <button type="button" class="mwi-summary-toggle" id="toggleScores" aria-expanded="false" aria-controls="buildScores">
+          <section class="mwi-summary-card mwi-summary-card--power">
+            <button type="button" class="mwi-summary-toggle" id="toggleCombatPower" aria-expanded="false" aria-controls="inventoryCombatPower">
               <span class="mwi-summary-chevron" aria-hidden="true"></span>
               <span class="mwi-summary-heading">
-                <span class="mwi-summary-label">${runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: "}</span>
-                <span class="mwi-summary-value">${runtime.api.formatScore(scores.battle.total)}</span>
+                <span class="mwi-summary-label">${runtime.config.isZH ? "战斗分" : "Combat score"}</span>
+                <span class="mwi-summary-value">${combatPowerIcon}</span>
               </span>
             </button>
-            <div class="mwi-summary-details" id="buildScores" style="display: none;" hidden>
-              <div class="mwi-summary-stats">
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "房屋：" : "House: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.house)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "技能：" : "Abilities: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.abilities)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "装备：" : "Equipment: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.equipment)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "战斗神龛：" : "Combat shrine: "}</span><span class="mwi-summary-stat-value">${Number.isFinite(scores.battle.shrine) ? runtime.api.formatScore(scores.battle.shrine) : "—"}</span></div>
-              </div>
-            </div>
+            <div class="mwi-summary-details" id="inventoryCombatPower" style="display: none;" aria-live="polite" hidden></div>
           </section>
 
-          <section class="mwi-summary-card mwi-summary-card--skilling">
-            <button type="button" class="mwi-summary-toggle" id="toggleSkillingScores" aria-expanded="false" aria-controls="skillingScores">
-              <span class="mwi-summary-chevron" aria-hidden="true"></span>
-              <span class="mwi-summary-heading">
-                <span class="mwi-summary-label">${runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: "}</span>
-                <span class="mwi-summary-value">${runtime.api.formatScore(scores.skilling.total)}</span>
-              </span>
-            </button>
-            <div class="mwi-summary-details" id="skillingScores" style="display: none;" hidden>
-              <div class="mwi-summary-stats">
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "房屋：" : "House: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.house)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "工具：" : "Tools: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.tools)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "装备：" : "Equipment: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.equipment)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "生活神龛：" : "Skilling shrine: "}</span><span class="mwi-summary-stat-value">${Number.isFinite(scores.skilling.shrine) ? runtime.api.formatScore(scores.skilling.shrine) : "—"}</span></div>
-              </div>
-            </div>
-          </section>
+          ${inventoryScoreCard(scores, "battle", runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: ")}
+          ${inventoryScoreCard(scores, "skilling", runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: ")}
 
           <section class="mwi-summary-card mwi-summary-card--assets">
             <button type="button" class="mwi-summary-toggle" id="toggleNetWorth" aria-expanded="false" aria-controls="netWorthDetails">
@@ -726,7 +782,15 @@ async function calculateNetworth(options = {}) {
       ),
     );
     const toggleScores = summary.querySelector("#toggleScores");
-    const ScoreDetails = summary.querySelector("#buildScores");
+    const combatDetails = summary.querySelector("#buildScores");
+    const togglePower = summary.querySelector("#toggleCombatPower");
+    attachCombatPowerHelp(togglePower, runtime.config.isZH, wasHelpOpen);
+    let powerDetails = summary.querySelector("#inventoryCombatPower");
+    // Asset history may rebuild the whole summary independently of combat changes.
+    if (wasPowerOpen && !powerDetails.closest(".mwi-summary-card").hidden) {
+      powerDetails.replaceWith(previousPower);
+      powerDetails = previousPower;
+    }
     const toggleSkillingScores = summary.querySelector("#toggleSkillingScores");
     const skillingScoreDetails = summary.querySelector("#skillingScores");
     const toggleButton = summary.querySelector("#toggleNetWorth");
@@ -750,15 +814,24 @@ async function calculateNetworth(options = {}) {
       setExpanded(toggleNonCurrentAssets, nonCurrentAssets, true);
     }
     if (wasCombatScoreOpen) {
-      setExpanded(toggleScores, ScoreDetails, true);
+      setExpanded(toggleScores, combatDetails, true);
+    }
+    if (wasPowerOpen) {
+      setExpanded(togglePower, powerDetails, true);
+      showInventoryCombatPower(powerDetails);
     }
     if (wasSkillingScoreOpen) {
       setExpanded(toggleSkillingScores, skillingScoreDetails, true);
     }
 
     toggleScores.addEventListener("click", () => {
-      const isCollapsed = ScoreDetails.style.display === "none";
-      setExpanded(toggleScores, ScoreDetails, isCollapsed);
+      const isCollapsed = combatDetails.hidden;
+      setExpanded(toggleScores, combatDetails, isCollapsed);
+    });
+    togglePower.addEventListener("click", () => {
+      const isCollapsed = powerDetails.hidden;
+      setExpanded(togglePower, powerDetails, isCollapsed);
+      if (isCollapsed) showInventoryCombatPower(powerDetails);
     });
 
     toggleSkillingScores.addEventListener("click", () => {
@@ -847,23 +920,18 @@ function getInventorySortUnitValue(
   order = "fair",
 ) {
   if (runtime.api.shouldExcludeItemFromAssets?.(itemHrid)) return 0;
-  const derivedValue =
+  const quote =
+    order === "ask"
+      ? runtime.api.getAskPrice?.(itemHrid, enhancementLevel)
+      : order === "bid"
+        ? runtime.api.getBidPrice?.(itemHrid, enhancementLevel)
+        : 0;
+  return (
+    Number(quote) ||
     Number(runtime.api.getAssetValue?.(itemHrid, enhancementLevel)) ||
     Number(runtime.api.getFairValue?.(itemHrid, enhancementLevel)) ||
-    0;
-  if (order === "ask") {
-    return (
-      Number(runtime.api.getAskPrice?.(itemHrid, enhancementLevel)) ||
-      derivedValue
-    );
-  }
-  if (order === "bid") {
-    return (
-      Number(runtime.api.getBidPrice?.(itemHrid, enhancementLevel)) ||
-      derivedValue
-    );
-  }
-  return derivedValue;
+    0
+  );
 }
 
 function getInventoryItemEnhancementLevel(itemElem) {
@@ -986,6 +1054,16 @@ async function addInvSortButton(invElem) {
       "#script_inv_sort_controls",
     );
     if (controls) controls.dataset.sortOrder = order;
+    // Rebuild for each sort so trades and changes in stack size are visible.
+    // Keep the first matching inventory stack, just as Array.find did.
+    const ownedByStack = new Map();
+    if (order !== "none") {
+      for (const item of runtime.state.initData_characterItems ?? []) {
+        if (item?.itemLocationHrid !== "/item_locations/inventory") continue;
+        const key = `${item.itemHrid}:${Number(item.enhancementLevel || 0)}`;
+        if (!ownedByStack.has(key)) ownedByStack.set(key, item);
+      }
+    }
     for (const typeDiv of inventoryGrids(invElem)) {
       const categoryButton = typeDiv.querySelector(
         '[class*="Inventory_categoryButton"]',
@@ -1005,37 +1083,14 @@ async function addInvSortButton(invElem) {
       const label = typeDiv.querySelector('[class*="Inventory_label"]');
       if (label) label.style.order = Number.MIN_SAFE_INTEGER;
 
-      const itemElems = [
-        ...typeDiv.querySelectorAll('[class*="Item_itemContainer"]'),
-      ];
-      const sortableItems = itemElems.map((itemElem, originalIndex) => {
+      const sortableItems = [];
+      for (const itemElem of typeDiv.querySelectorAll(
+        '[class*="Item_itemContainer"]',
+      )) {
         const itemHrid = resolveEntityFromElement("item", itemElem);
         const enhancementLevel = getInventoryItemEnhancementLevel(itemElem);
-        const countText =
-          itemElem.querySelector('[class*="Item_count"]')?.textContent ?? "1";
-        const parsedCount =
-          runtime.api.parseCompactNumber?.(countText) ?? Number(countText);
-        const owned = (runtime.state.initData_characterItems ?? []).find(
-          (item) =>
-            item.itemHrid === itemHrid &&
-            Number(item.enhancementLevel || 0) === enhancementLevel &&
-            item.itemLocationHrid === "/item_locations/inventory",
-        );
-        const itemCount = owned ? Number(owned.count) : Number(parsedCount);
-        const values = {
-          ask:
-            getInventorySortUnitValue(itemHrid, enhancementLevel, "ask") *
-            itemCount,
-          bid:
-            getInventorySortUnitValue(itemHrid, enhancementLevel, "bid") *
-            itemCount,
-          fair:
-            getInventorySortUnitValue(itemHrid, enhancementLevel, "fair") *
-            itemCount,
-        };
-
-        // 价格角标
-        if (!itemElem.querySelector("#script_stack_price")) {
+        let priceElem = itemElem.querySelector("#script_stack_price");
+        if (!priceElem) {
           itemElem.style.position = "relative";
           const priceElemHTML = `<div
                         id="script_stack_price"
@@ -1046,44 +1101,54 @@ async function addInvSortButton(invElem) {
               '[class*="Item_item"][class*="Item_clickable"]',
             ) ?? itemElem;
           priceHost.insertAdjacentHTML("beforeend", priceElemHTML);
+          priceElem = priceHost.lastElementChild;
         }
-        const priceElem = itemElem.querySelector("#script_stack_price");
-        itemElem.dataset.mwitoolsLocked = String(
+        const locked = String(
           hasInventoryMark(itemHrid, enhancementLevel, "lock"),
         );
-        return {
-          itemElem,
-          originalIndex,
-          priceElem,
-          values,
-          favorite: hasInventoryMark(itemHrid, enhancementLevel, "favorite"),
-        };
-      });
-
-      if (order === "none") {
-        for (const { itemElem, priceElem } of sortableItems) {
-          itemElem.style.order = 0;
-          priceElem.textContent = "";
+        if (itemElem.dataset.mwitoolsLocked !== locked)
+          itemElem.dataset.mwitoolsLocked = locked;
+        if (order === "none") {
+          if (itemElem.style.order !== "0") itemElem.style.order = "0";
+          if (priceElem.textContent) priceElem.textContent = "";
+          continue;
         }
-        continue;
+        const owned = ownedByStack.get(`${itemHrid}:${enhancementLevel}`);
+        let count = owned?.count;
+        if (!owned) {
+          const text =
+            itemElem.querySelector('[class*="Item_count"]')?.textContent ?? "1";
+          count = runtime.api.parseCompactNumber?.(text) ?? text;
+        }
+        sortableItems.push({
+          itemElem,
+          originalIndex: sortableItems.length,
+          priceElem,
+          value:
+            getInventorySortUnitValue(itemHrid, enhancementLevel, order) *
+            Number(count),
+          favorite: hasInventoryMark(itemHrid, enhancementLevel, "favorite"),
+        });
       }
 
       sortableItems.sort(
         (left, right) =>
           Number(right.favorite) - Number(left.favorite) ||
-          right.values[order] - left.values[order] ||
+          right.value - left.value ||
           left.originalIndex - right.originalIndex,
       );
       for (const [
         rank,
-        { itemElem, priceElem, values },
+        { itemElem, priceElem, value },
       ] of sortableItems.entries()) {
         // CSS order only accepts integers. Assigning -stackValue broke sorting
         // whenever a market value contained decimals or exceeded CSS limits.
-        itemElem.style.order = rank;
-        priceElem.textContent = Number.isFinite(values[order])
-          ? runtime.api.numberFormatter(values[order])
+        const position = String(rank);
+        if (itemElem.style.order !== position) itemElem.style.order = position;
+        const text = Number.isFinite(value)
+          ? runtime.api.numberFormatter(value)
           : "—";
+        if (priceElem.textContent !== text) priceElem.textContent = text;
       }
     }
   };
@@ -1438,6 +1503,7 @@ async function addGuildCreditConversionsSortButton() {
 
 Object.assign(runtime.api, {
   calculateNetworth,
+  refreshCombatPower,
   calculateInventoryCategoryValues,
   scheduleNetworthRefresh,
   inventoryNeedsCompleteSnapshot,

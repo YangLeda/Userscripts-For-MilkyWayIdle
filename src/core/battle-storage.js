@@ -54,10 +54,31 @@ function upgradeLegacyHistory(entries) {
 export const isBattleDataKey = (key) =>
   key === "new_battle" ||
   /^kikimeter:(history|active|player-cache|class-debug|class-probe):/.test(key);
+// The GM key, quotes and braces are part of the shared UTF-8 budget.
+const serialize = (value) => JSON.stringify({ [BATTLE_STORAGE_KEY]: value });
+const byteLength = (text) => new globalThis.TextEncoder().encode(text).length;
 export function battleStorageBytes(value) {
-  return new globalThis.TextEncoder().encode(
-    JSON.stringify({ [BATTLE_STORAGE_KEY]: value }),
-  ).length;
+  return byteLength(serialize(value));
+}
+
+// Active-session updates only replace data keys and top-level metadata. Keep
+// the history read-only until the candidate has been serialized and detached.
+// Never let a rejected write mutate a GM object or the in-memory fallback.
+function dataDraft(value) {
+  const record = (v) =>
+    v && typeof v === "object" && !Array.isArray(v) && !v.toJSON;
+  if (
+    !record(value) ||
+    !record(value.environments) ||
+    !Number.isSafeInteger(value.revision ?? 0)
+  )
+    return clone(value);
+  const environments = { ...value.environments };
+  for (const [name, state] of Object.entries(environments)) {
+    if (!record(state) || !record(state.data)) return clone(value);
+    environments[name] = { ...state, data: { ...state.data } };
+  }
+  return { ...value, environments };
 }
 
 // One script-profile GM value owns both servers. No local or compatibility copy
@@ -77,14 +98,15 @@ export function createBattleStorage(host = globalThis) {
     environments: {},
     checkedOrigins: [],
   });
-  const read = () => {
+  const source = () => {
     const value = available()
       ? host.GM_getValue(BATTLE_STORAGE_KEY, null)
       : memory;
     if (value && (value.version !== 1 || !value.environments))
       throw new TypeError("Invalid battle storage snapshot");
-    return value ? clone(value) : empty();
+    return value || empty();
   };
+  const read = () => clone(source());
   const part = (value, env) =>
     (value.environments[env] ??= { head: null, data: {} });
   const report = (removed) => {
@@ -101,7 +123,7 @@ export function createBattleStorage(host = globalThis) {
         }),
       );
   };
-  function bound(value, checkHistory = true) {
+  function bound(value, checkHistory, draft) {
     const removed = { history: 0, favorites: 0 };
     const candidates = [];
     for (const state of Object.values(value.environments)) {
@@ -121,17 +143,23 @@ export function createBattleStorage(host = globalThis) {
         }
       }
     }
-    if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) return removed;
+    let encoded = serialize(value);
+    // Complete the JSON copy here rather than encoding the previous snapshot
+    // separately. Eviction, if needed, must operate on a private snapshot.
+    if (draft) value = JSON.parse(encoded)[BATTLE_STORAGE_KEY];
+    if (byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)
+      return { value, encoded, removed };
     // Derived caches and recoverable active sessions yield to saved histories.
     for (const state of Object.values(value.environments)) {
       for (const key of Object.keys(state.data).sort(
         (a, b) => Number(a.includes("active")) - Number(b.includes("active")),
       )) {
-        if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) break;
         delete state.data[key];
+        encoded = serialize(value);
+        if (byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)
+          return { value, encoded, removed };
       }
     }
-    if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) return removed;
     for (const [env, state] of Object.entries(value.environments))
       for (const entry of state.head?.entries ?? [])
         candidates.push({ env, entry });
@@ -141,18 +169,18 @@ export function createBattleStorage(host = globalThis) {
         time(a.entry) - time(b.entry),
     );
     for (const { env, entry } of candidates) {
-      if (battleStorageBytes(value) <= MAX_BATTLE_STORAGE_BYTES) break;
       const head = value.environments[env].head;
       head.entries = head.entries.filter((candidate) => candidate !== entry);
       head.removedThrough = Math.max(head.removedThrough || 0, time(entry));
       removed[entry.favorite ? "favorites" : "history"]++;
+      encoded = serialize(value);
+      if (byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)
+        return { value, encoded, removed };
     }
-    if (battleStorageBytes(value) > MAX_BATTLE_STORAGE_BYTES)
-      throw new RangeError("Battle storage metadata exceeds its budget");
-    return removed;
+    throw new RangeError("Battle storage metadata exceeds its budget");
   }
-  function write(value, { checkHistory = true, before = null } = {}) {
-    const removed = bound(value, checkHistory);
+  function write(candidate, { checkHistory, before, draft }) {
+    const { value, encoded, removed } = bound(candidate, checkHistory, draft);
     if (available()) {
       if (
         before !== null &&
@@ -160,25 +188,25 @@ export function createBattleStorage(host = globalThis) {
       )
         return null;
       host.GM_setValue(BATTLE_STORAGE_KEY, value);
-      if (
-        JSON.stringify(host.GM_getValue(BATTLE_STORAGE_KEY, null)) !==
-        JSON.stringify(value)
-      )
+      if (serialize(host.GM_getValue(BATTLE_STORAGE_KEY, null)) !== encoded)
         return null;
-    } else memory = clone(value);
+    } else memory = draft ? value : JSON.parse(encoded)[BATTLE_STORAGE_KEY];
     report(removed);
     return value;
   }
 
-  function mutate(update, checkHistory = true) {
+  function mutate(update, { checkHistory = true, jsonData = true } = {}) {
+    // History callbacks can mutate arbitrary nested records. Only defer the
+    // deep copy for data operations with an already serialized input.
+    const draft = !checkHistory && jsonData;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const value = read();
+      const value = draft ? dataDraft(source()) : read();
       const before = value.revision ?? 0;
       const result = update(value);
       // Read again immediately before storing to catch cross-tab changes while
       // preparing an update; synchronous GM has no atomic compare-and-swap.
       value.revision = before + 1;
-      const committed = write(value, { before, checkHistory });
+      const committed = write(value, { before, checkHistory, draft });
       if (committed) return { committed, result };
     }
     throw new Error(
@@ -431,15 +459,21 @@ export function createBattleStorage(host = globalThis) {
     },
     setItem(key, raw) {
       const env = environment();
-      mutate((value) => {
-        part(value, env).data[key] = parse(raw);
-        if (key === "new_battle") value.lastBattleEnvironment = env;
-      }, false);
+      mutate(
+        (value) => {
+          part(value, env).data[key] = parse(raw);
+          if (key === "new_battle") value.lastBattleEnvironment = env;
+        },
+        { checkHistory: false, jsonData: typeof raw === "string" },
+      );
     },
     removeItem(key) {
-      mutate((value) => {
-        delete part(value, environment()).data[key];
-      }, false);
+      mutate(
+        (value) => {
+          delete part(value, environment()).data[key];
+        },
+        { checkHistory: false },
+      );
     },
     snapshot: read,
     restore(snapshot) {

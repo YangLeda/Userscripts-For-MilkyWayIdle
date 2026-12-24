@@ -65,6 +65,7 @@ const {
   buildAssetComponentShareMessage,
   buildAssetShareMessage,
   createAssetHistoryUi,
+  findCharacterManagementLoadoutTab,
   pasteAssetShareToChat,
 } = await import("../src/features/asset-history/30-panel.js");
 const { createPlanningUi } = await import("../src/features/planning.js");
@@ -182,6 +183,130 @@ test("P/L mounts beside character tabs in non-English game languages", () => {
 
   ui.destroy();
   scope.cleanup();
+});
+
+test("Loadouts survives both native fifth-tab layouts, four tabs and reordered badges", () => {
+  for (const labels of [
+    ["库存", "装备", "技能", "房屋", "配装"],
+    ["Inventory", "Equipment", "Abilities", "Talismans", "Loadouts"],
+    ["庫存", "裝備", "技能", "符石", "配裝"],
+    ["Inventario", "Equipo", "Habilidades", "Talismanes", "Configuraciones"],
+    ["", "", "", "", ""],
+  ]) {
+    document.body.replaceChildren();
+    const shell = gameShell(labels);
+    const loadout = shell.querySelector("#loadout");
+    const fourth = shell.querySelector("#house");
+    assert.equal(findCharacterManagementLoadoutTab(), loadout);
+    fourth.remove();
+    assert.equal(findCharacterManagementLoadoutTab(), loadout);
+    loadout.setAttribute("aria-label", "Loadouts 12");
+    loadout.innerHTML = '<span class="MuiBadge-root">12</span>';
+    loadout.after(fourth);
+    assert.equal(findCharacterManagementLoadoutTab(), loadout);
+  }
+  document.body.replaceChildren();
+  const shell = gameShell();
+  shell.querySelector("#loadout").remove();
+  assert.equal(findCharacterManagementLoadoutTab(), null);
+  shell.querySelector("#house").textContent = "Talismans";
+  assert.equal(findCharacterManagementLoadoutTab(), null);
+});
+
+test("visible four-tab character bar wins over hidden five-tab bars and remounts P/L and Planning together", async (t) => {
+  document.body.replaceChildren();
+  const desktop = gameShell();
+  const mobile = gameShell([
+    "Inventory",
+    "Equipment",
+    "Abilities",
+    "Talismans",
+    "Loadouts",
+  ]);
+  mobile.querySelector("#house").remove();
+  mobile.querySelector("nav").getBoundingClientRect = () => ({
+    width: 320,
+    height: 24,
+  });
+  const scope = runtime.createCleanupScope();
+  const assets = createAssetHistoryUi({
+    scope,
+    store: new AssetHistoryStore(localStorage),
+    scopeKey: "production:layout",
+  });
+  const planning = createPlanningUi({ scope });
+  t.after(() => {
+    scope.cleanup();
+    planning.destroy();
+    assets.destroy();
+  });
+  function check(shell) {
+    const tabs = [
+      ...document.querySelectorAll("[data-mwitools-character-tab]"),
+    ];
+    assert.deepEqual(
+      tabs.map((tab) => tab.id),
+      ["mwitools-asset-history-tab", "mwitools-planning-tab"],
+    );
+    assert.equal(
+      tabs[0].previousElementSibling,
+      shell.querySelector("#loadout"),
+    );
+    assert.equal(tabs[1].previousElementSibling, tabs[0]);
+    for (const tab of tabs) {
+      const panel = document.getElementById(tab.getAttribute("aria-controls"));
+      assert.equal(panel.parentElement, shell);
+      assert.equal(document.querySelectorAll("#" + panel.id).length, 1);
+    }
+  }
+  check(mobile);
+  mobile.setAttribute("aria-hidden", "true");
+  desktop.querySelector("#house").textContent = "符石";
+  const content = desktop.querySelector("section");
+  content.className = "Talismans_talismans__test";
+  content.replaceChildren();
+  await settleDom();
+  check(desktop);
+  desktop.querySelector("#mwitools-asset-history-tab").click();
+  assert.equal(content.hidden, true);
+  desktop.querySelector("#house").click();
+  assert.equal(content.hidden, false);
+  desktop.hidden = true;
+  mobile.removeAttribute("aria-hidden");
+  await settleDom();
+  check(mobile);
+});
+
+test("Planning alone recovers after a partial tab redraw and changing the visible breakpoint", async (t) => {
+  document.body.replaceChildren();
+  const first = gameShell();
+  const second = gameShell();
+  for (const shell of [first, second]) shell.querySelector("#house").remove();
+  first.querySelector("nav").replaceChildren();
+  second.style.display = "none";
+  const scope = runtime.createCleanupScope();
+  const planning = createPlanningUi({ scope });
+  t.after(() => {
+    scope.cleanup();
+    planning.destroy();
+  });
+  const selector = "#mwitools-planning-tab";
+  assert.equal(document.querySelector(selector), null);
+  first.querySelector("nav").innerHTML = second.querySelector("nav").innerHTML;
+  await settleDom();
+  const tab = document.querySelector(selector);
+  assert.equal(tab?.previousElementSibling, first.querySelector("#loadout"));
+  first.style.display = "none";
+  second.style.display = "";
+  window.dispatchEvent(new window.Event("resize"));
+  await settleDom();
+  assert.equal(tab.isConnected, false);
+  assert.equal(document.querySelectorAll(selector).length, 1);
+  assert.equal(
+    document.querySelector(selector).previousElementSibling,
+    second.querySelector("#loadout"),
+  );
+  assert.equal(document.querySelector("#mwitools-asset-history-tab"), null);
 });
 
 test("规划 mounts beside P/L and keeps icon pickers stable during updates", async () => {

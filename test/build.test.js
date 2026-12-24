@@ -135,7 +135,7 @@ test("market backup compression preserves the normalized JSON", async () => {
   assert.ok(compressed.length < source.length / 2);
 });
 
-test("development metadata only changes the userscript identity", async () => {
+test("development metadata changes identity and embeds the production combat resource", async () => {
   const productionBanner = await getProductionBanner();
   const developmentBanner = await getDevelopmentBanner();
 
@@ -145,13 +145,21 @@ test("development metadata only changes the userscript identity", async () => {
     /^\/\/ @namespace\s+https:\/\/fishingidle\.com\/mwitools-dev$/m,
   );
 
+  assert.match(productionBanner, /^\/\/ @grant\s+GM_getResourceText$/m);
+  assert.match(
+    productionBanner,
+    /^\/\/ @resource\s+mwiCombat https:\/\/raw\.githubusercontent\.com\/YangLeda\/Userscripts-For-MilkyWayIdle\/[0-9a-f]{40}\/src\/features\/combat-power\/snapshot\.json#sha256-\S+$/m,
+  );
+  assert.doesNotMatch(developmentBanner, /mwiCombat|GM_getResourceText/);
   const normalizeIdentity = (banner) =>
     banner
       .replace(/^\/\/ @name\s+.*$/m, "// @name <identity>")
       .replace(/^\/\/ @namespace\s+.*$/m, "// @namespace <identity>");
   assert.equal(
     normalizeIdentity(developmentBanner),
-    normalizeIdentity(productionBanner),
+    normalizeIdentity(productionBanner)
+      .replace(/^\/\/ @resource\s+mwiCombat .*\n/m, "")
+      .replace(/^\/\/ @grant\s+GM_getResourceText\n/m, ""),
   );
 });
 

@@ -1,5 +1,12 @@
 import { runtime } from "../core/runtime.js";
 import { waitForProfilePanel } from "./profile-panel.js";
+import { gearScoreRows } from "./gear-score-rows.js";
+import { getCombatPower } from "./combat-power/service.js";
+import {
+  attachCombatPowerHelp,
+  combatPowerIcon,
+  mountCombatPower,
+} from "./combat-power/view.js";
 
 const SCORE_UNIT = 1000000;
 
@@ -261,50 +268,49 @@ function getWeightedMarketPrice(marketPrices, ratio = 0.5) {
   return weightedPrice;
 }
 
-// 技能价格计算
+const BASIC_BOOK_KEYS = [
+  "poke",
+  "scratch",
+  "smack",
+  "quick_shot",
+  "water_strike",
+  "fireball",
+  "entangle",
+  "minor_heal",
+];
+
+function priceAbilityBooks(abilities, experienceTable, sharedProfile) {
+  let price = 0;
+  abilities.forEach((item) => {
+    // Local slots may be empty. Shared profiles use the original coercion
+    // rules and their caller handles malformed entries for the whole list.
+    if (!sharedProfile && !item?.abilityHrid) return;
+    const { abilityHrid, level } = item;
+    const experiencePerBook = BASIC_BOOK_KEYS.some((key) =>
+      abilityHrid.includes(key),
+    )
+      ? 50
+      : 500;
+    const experience = experienceTable[level];
+    const books =
+      !sharedProfile && !Number.isFinite(experience)
+        ? 0
+        : Number((experience / experiencePerBook + 1).toFixed(1));
+    const itemHrid = abilityHrid.replace("/abilities/", "/items/");
+    const fairValue = runtime.api.getFairValue(itemHrid, 0);
+    if (fairValue > 0) price += books * fairValue;
+  });
+  return price / SCORE_UNIT;
+}
+
 async function calculateAbilityScore(isAll = false) {
   const levelExperienceTable = runtime.state.initData_levelExperienceTable;
   const abilities = isAll
     ? runtime.state.initData_characterAbilities
     : runtime.state.initData_combatAbilities;
   if (!levelExperienceTable || !Array.isArray(abilities)) return 0;
-
   if (!(await runtime.api.ensureMarketValueSource())) return 0;
-  let exp_50_skill = [
-    "poke",
-    "scratch",
-    "smack",
-    "quick_shot",
-    "water_strike",
-    "fireball",
-    "entangle",
-    "minor_heal",
-  ];
-  const getNeedBooksToLevel = (targetLevel, abilityPerBookExp) => {
-    const needExp = levelExperienceTable[targetLevel];
-    if (!Number.isFinite(needExp)) return 0;
-    let needBooks = needExp / abilityPerBookExp;
-    needBooks += 1;
-    return needBooks.toFixed(1);
-  };
-  // 技能净值
-  let price = 0;
-  abilities.forEach((item) => {
-    let numBooks = 0;
-    if (exp_50_skill.some((skill) => item.abilityHrid.includes(skill))) {
-      numBooks = getNeedBooksToLevel(item.level, 50);
-    } else {
-      numBooks = getNeedBooksToLevel(item.level, 500);
-    }
-    const itemHrid = item.abilityHrid.replace("/abilities/", "/items/");
-    const fairValue = runtime.api.getFairValue(itemHrid, 0);
-    if (fairValue > 0) {
-      price += numBooks * fairValue;
-    }
-    // console.log(`技能:${itemHrid},价值${numBooks * (marketPrices[0].b > 0 ? marketPrices[0].b : 0)}`)
-  });
-
-  return (price /= 1000000);
+  return priceAbilityBooks(abilities, levelExperienceTable, false);
 }
 
 /* 查看人物面板显示打造分 */
@@ -312,8 +318,18 @@ async function calculateAbilityScore(isAll = false) {
 const getInfoPanel = waitForProfilePanel;
 let profileScoreRequest = 0;
 
+function profileScoreRow(label, value) {
+  return `<p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
+                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${label}</span>
+                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${value}</span>
+                    </p>`;
+}
+
 async function showBuildScoreOnProfile(profile_shared_obj) {
   const request = ++profileScoreRequest;
+  // Never leave a previous character's chart visible while a new profile loads.
+  document.getElementById("script_profile_gear_scores")?.remove();
+  if (!profile_shared_obj?.profile) return;
   const scores = await getBuildScoreByProfile(profile_shared_obj);
   if (request !== profileScoreRequest) return;
   const hiddenText = scores.equipmentHidden
@@ -321,9 +337,20 @@ async function showBuildScoreOnProfile(profile_shared_obj) {
       ? "（装备隐藏）"
       : " (Equipment hidden)"
     : "";
-  const hiddenValue = scores.equipmentHidden ? "-" : null;
-  const optionalScore = (value) =>
-    Number.isFinite(value) ? runtime.api.formatScore(value) : "—";
+  function scoreSection(kind, toggleId, detailsId, title) {
+    const total =
+      kind === "skilling" && scores.equipmentHidden
+        ? "-"
+        : runtime.api.formatScore(scores[kind].total);
+    return `<p id="${toggleId}" style="display: block !important; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font-weight: 650 !important; text-align: left !important; width: fit-content !important; float: none !important;">
+                    <span class="mwi-profile-toggle-icon" style="display: inline !important; font-weight: bold !important; margin-right: 4px !important; float: none !important;">+</span>
+                    <span style="display: inline !important; float: none !important;">${title}</span>
+                    <span style="display: inline !important; font-weight: 700 !important; color: #ffffff !important; margin-left: 2px !important; float: none !important;">${total}${hiddenText}</span>
+            </p>
+            <section id="${detailsId}" style="display: none; width: fit-content !important; text-align: left !important; margin-left: 18px !important; margin-top: 3px !important; margin-bottom: 6px !important; font-size: 0.75rem !important;">
+                    ${gearScoreRows(scores, kind, profileScoreRow, scores.equipmentHidden)}
+            </section>`;
+  }
 
   const panel = await getInfoPanel();
   if (!panel?.isConnected || request !== profileScoreRequest) return;
@@ -331,69 +358,43 @@ async function showBuildScoreOnProfile(profile_shared_obj) {
   panel.querySelector("#script_profile_gear_scores")?.remove();
   panel.insertAdjacentHTML(
     "beforeend",
-    `<section id="script_profile_gear_scores" style="display: block !important; width: fit-content !important; max-width: 100% !important; text-align: left !important; color: ${runtime.config.SCRIPT_COLOR_MAIN} !important; font-size: 0.8125rem !important; margin-top: 8px !important; border-left: 2px solid ${runtime.config.SCRIPT_COLOR_MAIN} !important; padding-left: 8px !important;">
-            <p id="toggleScores_profile" style="display: block !important; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font-weight: 650 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                    <span class="mwi-profile-toggle-icon" style="display: inline !important; font-weight: bold !important; margin-right: 4px !important; float: none !important;">+</span>
-                    <span style="display: inline !important; float: none !important;">${runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: "}</span>
-                    <span style="display: inline !important; font-weight: 700 !important; color: #ffffff !important; margin-left: 2px !important; float: none !important;">${runtime.api.formatScore(scores.battle.total)}${hiddenText}</span>
-            </p>
-            <section id="buildScores_profile" style="display: none; width: fit-content !important; text-align: left !important; margin-left: 18px !important; margin-top: 3px !important; margin-bottom: 6px !important; font-size: 0.75rem !important;">
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "房屋：" : "House: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${runtime.api.formatScore(scores.battle.house)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "技能：" : "Abilities: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.battle.abilities)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "装备：" : "Equipment: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.battle.equipment)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "战斗神龛：" : "Combat shrine: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${optionalScore(scores.battle.shrine)}</span>
-                    </p>
-            </section>
-            <p id="toggleSkillingScores_profile" style="display: block !important; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font-weight: 650 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                    <span class="mwi-profile-toggle-icon" style="display: inline !important; font-weight: bold !important; margin-right: 4px !important; float: none !important;">+</span>
-                    <span style="display: inline !important; float: none !important;">${runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: "}</span>
-                    <span style="display: inline !important; font-weight: 700 !important; color: #ffffff !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.skilling.total)}${hiddenText}</span>
-            </p>
-            <section id="skillingScores_profile" style="display: none; width: fit-content !important; text-align: left !important; margin-left: 18px !important; margin-top: 3px !important; margin-bottom: 6px !important; font-size: 0.75rem !important;">
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "房屋：" : "House: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${runtime.api.formatScore(scores.skilling.house)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "工具：" : "Tools: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.skilling.tools)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "装备：" : "Equipment: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.skilling.equipment)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "生活神龛：" : "Skilling shrine: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${optionalScore(scores.skilling.shrine)}</span>
-                    </p>
-            </section>
+    `<section id="script_profile_gear_scores" style="display: block !important; box-sizing: border-box !important; min-width: 0 !important; width: fit-content !important; max-width: 100% !important; text-align: left !important; color: ${runtime.config.SCRIPT_COLOR_MAIN} !important; font-size: 0.8125rem !important; margin-top: 8px !important; border-left: 2px solid ${runtime.config.SCRIPT_COLOR_MAIN} !important; padding-left: 8px !important;">
+            <button type="button" id="toggleCombatPower_profile" aria-expanded="false" aria-controls="combatPower_profile" style="display: flex !important; align-items: center; gap: 4px; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font: inherit; font-weight: 650 !important; background: transparent; color: inherit; border: 0; max-width: 100% !important; white-space: normal !important; overflow-wrap: anywhere; text-align: left !important; width: fit-content !important; float: none !important;">
+                    <span class="mwi-profile-toggle-icon" aria-hidden="true" style="font-weight:bold;float:none !important">+</span>
+                    ${runtime.config.isZH ? "五维战力" : "Combat radar"}${hiddenText}
+                    ${combatPowerIcon}
+            </button>
+            <section id="combatPower_profile" aria-live="polite" style="display:none; width:345px !important; max-width:100% !important; box-sizing:border-box; text-align:left !important;"></section>
+            ${scoreSection("battle", "toggleScores_profile", "buildScores_profile", runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: ")}
+            ${scoreSection("skilling", "toggleSkillingScores_profile", "skillingScores_profile", runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: ")}
         </section>`,
   );
 
-  const bindToggle = (toggleId, detailsId) => {
-    const toggle = document.getElementById(toggleId);
-    const details = document.getElementById(detailsId);
+  const bindToggle = (toggleId, detailsId, onOpen) => {
+    const toggle = panel.querySelector(`#${toggleId}`);
+    const details = panel.querySelector(`#${detailsId}`);
     if (!toggle || !details) return;
     const icon = toggle.querySelector(".mwi-profile-toggle-icon");
     toggle.addEventListener("click", () => {
       const isCollapsed = details.style.display === "none";
       details.style.display = isCollapsed ? "block" : "none";
+      toggle.setAttribute("aria-expanded", String(isCollapsed));
+      if (isCollapsed) onOpen?.(details);
       if (icon) {
         icon.textContent = isCollapsed ? "↓" : "+";
       }
     });
   };
+  attachCombatPowerHelp(
+    panel.querySelector("#toggleCombatPower_profile"),
+    runtime.config.isZH,
+  );
+  bindToggle("toggleCombatPower_profile", "combatPower_profile", (details) =>
+    mountCombatPower(details, profile_shared_obj.profile, {
+      load: getCombatPower,
+      isZH: runtime.config.isZH,
+    }),
+  );
   bindToggle("toggleScores_profile", "buildScores_profile");
   bindToggle("toggleSkillingScores_profile", "skillingScores_profile");
 }
@@ -454,44 +455,13 @@ async function getBuildScoreByProfile(profile_shared_obj) {
   });
 }
 
-// 技能价格计算
 async function calculateSkill(profile_shared_obj) {
   if (!(await runtime.api.ensureMarketValueSource())) return 0;
-  let obj = profile_shared_obj.profile;
-  let exp_50_skill = [
-    "poke",
-    "scratch",
-    "smack",
-    "quick_shot",
-    "water_strike",
-    "fireball",
-    "entangle",
-    "minor_heal",
-  ];
-  const getNeedBooksToLevel = (targetLevel, abilityPerBookExp) => {
-    const needExp = runtime.state.initData_levelExperienceTable[targetLevel];
-    let needBooks = needExp / abilityPerBookExp;
-    needBooks += 1;
-    return needBooks.toFixed(1);
-  };
-  // 技能净值
-  let price = 0;
-  obj.equippedAbilities.forEach((item) => {
-    let numBooks = 0;
-    if (exp_50_skill.some((skill) => item.abilityHrid.includes(skill))) {
-      numBooks = getNeedBooksToLevel(item.level, 50);
-    } else {
-      numBooks = getNeedBooksToLevel(item.level, 500);
-    }
-    const itemHrid = item.abilityHrid.replace("/abilities/", "/items/");
-    const fairValue = runtime.api.getFairValue(itemHrid, 0);
-    if (fairValue > 0) {
-      price += numBooks * fairValue;
-    }
-    // console.log(`技能:${itemHrid},价值${numBooks * (marketPrices[0].b > 0 ? marketPrices[0].b : 0)}`)
-  });
-
-  return (price /= 1000000);
+  return priceAbilityBooks(
+    profile_shared_obj.profile.equippedAbilities,
+    runtime.state.initData_levelExperienceTable,
+    true,
+  );
 }
 
 // 装备价格和战斗/生活分类计算

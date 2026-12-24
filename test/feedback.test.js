@@ -429,8 +429,19 @@ test("the shared Ctrl tooltip announcement is red, bold, and underlined", () => 
   scope.cleanup();
 });
 
-test("26.4.25 announces queue and shopping fixes in both languages", () => {
+test("26.4.26 announces the combat radar and estimated damage boosts in both languages", () => {
   const release = ANNOUNCEMENTS[0];
+  assert.equal(release.version, "26.4.26");
+  assert.equal(release.publishedAt, "2026-12-24");
+  assert.equal(release.body.zh.length, release.body.en.length);
+  assert.match(release.body.zh[0], /战斗雷达.*战斗着装评分.*30%.*20%/);
+  assert.match(release.body.en[0], /combat radar.*Combat Gear Score.*30%.*20%/);
+  assert.match(release.body.zh[1], /增伤部分.*估算.*原始伤害/);
+  assert.match(release.body.en[1], /estimated damage boosts.*raw damage/);
+});
+
+test("26.4.25 announces queue and shopping fixes in both languages", () => {
+  const release = ANNOUNCEMENTS.find(({ version }) => version === "26.4.25");
   assert.equal(release.version, "26.4.25");
   assert.equal(release.publishedAt, "2026-12-24");
   assert.equal(release.body.zh.length, release.body.en.length);
@@ -467,8 +478,10 @@ test("26.4.23 announces memory fixes as an important update", () => {
   assert.match(release.body.en.join("\n"), /Background combat.*backlog/);
 });
 
-test("announcement history preserves each release separately through 26.4.25", () => {
-  const [, , ...history] = ANNOUNCEMENTS;
+test("announcement history preserves each release separately through 26.4.26", () => {
+  const history = ANNOUNCEMENTS.slice(
+    ANNOUNCEMENTS.findIndex(({ version }) => version === "26.4.23"),
+  );
   assert.equal(history[1].publishedAt, "2026-10-13");
   assert.equal(history[1].body.zh.length, 3);
   assert.equal(history[1].body.en.length, 3);
@@ -499,6 +512,7 @@ test("announcement history preserves each release separately through 26.4.25", (
   assert.deepEqual(
     ANNOUNCEMENTS.map(({ version }) => version),
     [
+      "26.4.26",
       "26.4.25",
       "26.4.24",
       "26.4.23",

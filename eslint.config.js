@@ -8,6 +8,7 @@ const userscriptGlobals = Object.fromEntries(
     "GM",
     "GM_addStyle",
     "GM_getValue",
+    "GM_getResourceText",
     "GM_notification",
     "GM_setValue",
     "GM_xmlhttpRequest",
