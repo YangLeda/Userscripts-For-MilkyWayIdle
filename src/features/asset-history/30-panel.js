@@ -1,6 +1,10 @@
 import { runtime } from "../../core/runtime.js";
-import { createFrameScheduler } from "../../core/frame-scheduler.js";
-import { subscribeMutationChannel } from "../../core/mutation-channel.js";
+import {
+  findCharacterManagementLoadoutTab,
+  findPanelShell,
+  makeCharacterTab,
+  watchCharacterTabs,
+} from "../character-tabs.js";
 import { ASSET_COMPONENT_KEYS } from "./00-snapshot.js";
 import { getUtc8DayKey } from "./10-store.js";
 import { AssetHistoryChart } from "./20-chart.js";
@@ -8,7 +12,6 @@ import { createAssetCenter } from "./25-center.js";
 
 const TAB_ID = "mwitools-asset-history-tab";
 const PANEL_ID = "mwitools-asset-history-panel";
-const CENTER_ID = "mwitools-asset-center-modal";
 const STYLE_ID = "mwitools-asset-history-style";
 
 export const ASSET_SHARE_TEMPLATE_COUNT = 12;
@@ -513,111 +516,7 @@ function addStyles() {
   (document.head ?? document.documentElement).appendChild(style);
 }
 
-function buttonLabel(button) {
-  return String(
-    runtime.api.getOriTextFromElement?.(button) ?? button?.textContent ?? "",
-  )
-    .trim()
-    .toLowerCase();
-}
-
-const CHARACTER_TAB_PATTERNS = {
-  inventory: /^(库存|inventory)$/i,
-  equipment: /^(装备|equipment)$/i,
-  skills: /^(技能|skills?|abilities)$/i,
-  house: /^(房屋|house)$/i,
-  loadout: /^(配装|loadouts?)(?:\s*\d+)?$/i,
-};
-
-export function findCharacterManagementLoadoutTab() {
-  const groups = new Map();
-  for (const button of document.querySelectorAll('button[role="tab"],button')) {
-    if (
-      button.id === TAB_ID ||
-      button.dataset.mwitoolsCharacterTab === "true"
-    ) {
-      continue;
-    }
-    const parent = button.parentElement;
-    if (!parent) continue;
-    if (!groups.has(parent)) groups.set(parent, []);
-    groups.get(parent).push(button);
-  }
-  const candidates = [];
-  for (const [parent, buttons] of groups) {
-    const inCharacterManagement = Boolean(
-      parent.closest('[class*="CharacterManagement_characterManagement"]'),
-    );
-    const nativeTabs = buttons.filter((button) =>
-      button.matches('[role="tab"]'),
-    );
-    const structuralMatch = inCharacterManagement && nativeTabs.length >= 5;
-    const matched = structuralMatch
-      ? {
-          inventory: nativeTabs[0],
-          equipment: nativeTabs[1],
-          skills: nativeTabs[2],
-          house: nativeTabs[3],
-          loadout: nativeTabs.at(-1),
-        }
-      : Object.fromEntries(
-          Object.entries(CHARACTER_TAB_PATTERNS).map(([key, pattern]) => [
-            key,
-            buttons.find((button) => pattern.test(buttonLabel(button))),
-          ]),
-        );
-    const supportingTabs = [
-      matched.equipment,
-      matched.skills,
-      matched.house,
-    ].filter(Boolean).length;
-    if (!matched.inventory || !matched.loadout || supportingTabs < 2) continue;
-    const rect = parent.getBoundingClientRect?.();
-    const visible = Boolean(rect && rect.width > 0 && rect.height > 0);
-    candidates.push({
-      button: matched.loadout,
-      score:
-        Number(visible) * 4 +
-        Number(inCharacterManagement) * 2 +
-        Number(structuralMatch) * 8,
-    });
-  }
-  candidates.sort((a, b) => b.score - a.score);
-  return candidates[0]?.button ?? null;
-}
-
-function looksLikeContent(node) {
-  if (!(node instanceof Element)) return false;
-  const className = String(node.className ?? "");
-  return Boolean(
-    node.querySelector("input,canvas") ||
-    /(Inventory|Equipment|Ability|Abilities|House|Loadout|Panel)_/i.test(
-      className,
-    ) ||
-    node.querySelector(
-      '[class*="Inventory_"],[class*="Equipment_"],[class*="Ability"],[class*="House_"],[class*="Loadout"]',
-    ),
-  );
-}
-
-export function findPanelShell(tab) {
-  let navigationBranch = tab.parentElement;
-  for (
-    let depth = 0;
-    navigationBranch?.parentElement && depth < 8;
-    depth += 1
-  ) {
-    const shell = navigationBranch.parentElement;
-    const siblings = [...shell.children].filter(
-      (node) => node !== navigationBranch && node.id !== PANEL_ID,
-    );
-    if (siblings.some(looksLikeContent)) {
-      return { shell, navigationBranch };
-    }
-    navigationBranch = shell;
-  }
-  return null;
-}
+export { findCharacterManagementLoadoutTab, findPanelShell };
 
 function isCompactViewport() {
   const view = globalThis.window ?? globalThis;
@@ -1312,28 +1211,7 @@ export function createAssetHistoryUi({ scope, store, scopeKey }) {
   const mountNative = (loadout, found) => {
     mountMode = "native";
     ({ shell, navigationBranch } = found);
-    tab = loadout.cloneNode(true);
-    tab.id = TAB_ID;
-    tab.dataset.mwitoolsCharacterTab = "true";
-    tab.type = "button";
-    const badgeText = tab.querySelector(
-      ".TabsComponent_badge__1Du26, .MuiBadge-root",
-    );
-    if (badgeText) {
-      badgeText.textContent = t("盈亏", "P/L");
-    } else {
-      tab.textContent = t("盈亏", "P/L");
-    }
-    for (const className of [...tab.classList]) {
-      if (/(?:^|[_-])(?:active|selected)(?:[_-]|$)/i.test(className)) {
-        tab.classList.remove(className);
-      }
-    }
-    tab.dataset.active = "false";
-    if (tab.hasAttribute("data-selected")) tab.dataset.selected = "false";
-    if (tab.hasAttribute("data-state")) tab.dataset.state = "inactive";
-    tab.setAttribute("aria-selected", "false");
-    tab.setAttribute("tabindex", "-1");
+    tab = makeCharacterTab(loadout, TAB_ID, PANEL_ID, t("盈亏", "P/L"));
     tab.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1387,61 +1265,7 @@ export function createAssetHistoryUi({ scope, store, scopeKey }) {
 
   addStyles();
   ensureMounted();
-  const mountScheduler = createFrameScheduler(ensureMounted);
-  subscribeMutationChannel(
-    {
-      name: "character-management-mount",
-      target: document.body,
-      options: {
-        attributes: true,
-        attributeFilter: ["aria-selected", "class", "data-active", "hidden"],
-        childList: true,
-        subtree: true,
-      },
-      scope,
-    },
-    (records) => {
-      const relevant = records.some((record) => {
-        const target =
-          record.target?.nodeType === 1
-            ? record.target
-            : record.target?.parentElement;
-        if (target?.closest?.(`#${TAB_ID},#${PANEL_ID},#${CENTER_ID}`)) {
-          return false;
-        }
-        if (record.type === "attributes") {
-          return Boolean(
-            target?.closest?.(
-              '[class*="CharacterManagement_characterManagement"]',
-            ),
-          );
-        }
-        if (
-          target?.closest?.(
-            '[class*="CharacterManagement_characterManagement"]',
-          )
-        ) {
-          return true;
-        }
-        return [...record.addedNodes, ...record.removedNodes].some(
-          (node) =>
-            node?.nodeType === 1 &&
-            !(
-              node.matches?.(`#${TAB_ID},#${PANEL_ID},#${CENTER_ID}`) ||
-              node.closest?.(`#${TAB_ID},#${PANEL_ID},#${CENTER_ID}`)
-            ) &&
-            (node.matches?.(
-              '[class*="CharacterManagement_characterManagement"]',
-            ) ||
-              node.querySelector?.(
-                '[class*="CharacterManagement_characterManagement"]',
-              )),
-        );
-      });
-      if (relevant) mountScheduler.schedule();
-    },
-  );
-  scope.add(() => mountScheduler.cancel());
+  watchCharacterTabs(scope, ensureMounted);
   const handleTabBranchClick = (event) => {
     if (
       !active ||

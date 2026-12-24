@@ -1,12 +1,13 @@
 import { createFrameScheduler } from "../core/frame-scheduler.js";
-import { subscribeMutationChannel } from "../core/mutation-channel.js";
 import { itemName } from "../core/localization.js";
 import { getLocalizedEntityName } from "../core/game-localization.js";
 import { runtime } from "../core/runtime.js";
 import {
   findCharacterManagementLoadoutTab,
   findPanelShell,
-} from "./asset-history/30-panel.js";
+  makeCharacterTab,
+  watchCharacterTabs,
+} from "./character-tabs.js";
 
 const TAB_ID = "mwitools-planning-tab";
 const PANEL_ID = "mwitools-planning-panel";
@@ -1209,38 +1210,6 @@ function isCompactViewport() {
   );
 }
 
-function isRelevantPlanningMountAttribute(target, navigationBranch) {
-  const management = target?.closest?.(
-    '[class*="CharacterManagement_characterManagement"]',
-  );
-  if (!management) return false;
-  if (
-    target === management ||
-    target === navigationBranch ||
-    target?.parentElement === navigationBranch ||
-    (navigationBranch && target?.contains?.(navigationBranch))
-  ) {
-    return true;
-  }
-  return target?.querySelectorAll?.('button[role="tab"]')?.length >= 5;
-}
-
-function isRelevantPlanningMountNode(node) {
-  if (node?.nodeType !== 1) return false;
-  if (
-    node.matches?.(`#${TAB_ID},#${PANEL_ID}`) ||
-    node.closest?.(`#${TAB_ID},#${PANEL_ID}`)
-  ) {
-    return false;
-  }
-  return Boolean(
-    node.matches?.(`#${ASSET_TAB_ID}`) ||
-    node.querySelector?.(`#${ASSET_TAB_ID}`) ||
-    node.matches?.('[class*="CharacterManagement_characterManagement"]') ||
-    node.querySelector?.('[class*="CharacterManagement_characterManagement"]'),
-  );
-}
-
 export function createPlanningUi({ scope }) {
   let active = false;
   let tab = null;
@@ -1387,25 +1356,7 @@ export function createPlanningUi({ scope }) {
   };
   const mount = (anchor, found) => {
     ({ shell, navigationBranch } = found);
-    tab = anchor.cloneNode(true);
-    tab.id = TAB_ID;
-    tab.dataset.mwitoolsCharacterTab = "true";
-    tab.type = "button";
-    const badge = tab.querySelector(
-      ".TabsComponent_badge__1Du26,.MuiBadge-root",
-    );
-    if (badge) badge.textContent = t("规划", "Planning");
-    else tab.textContent = t("规划", "Planning");
-    for (const className of [...tab.classList]) {
-      if (/(?:^|[_-])(?:active|selected)(?:[_-]|$)/i.test(className)) {
-        tab.classList.remove(className);
-      }
-    }
-    tab.dataset.active = "false";
-    tab.setAttribute("aria-selected", "false");
-    tab.setAttribute("tabindex", "-1");
-    if (tab.hasAttribute("data-selected")) tab.dataset.selected = "false";
-    if (tab.hasAttribute("data-state")) tab.dataset.state = "inactive";
+    tab = makeCharacterTab(anchor, TAB_ID, PANEL_ID, t("规划", "Planning"));
     tab.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1451,36 +1402,7 @@ export function createPlanningUi({ scope }) {
 
   addStyles();
   ensureMounted();
-  const mountScheduler = createFrameScheduler(ensureMounted);
-  subscribeMutationChannel(
-    {
-      name: "character-management-mount",
-      target: document.body,
-      options: {
-        attributes: true,
-        attributeFilter: ["aria-selected", "class", "data-active", "hidden"],
-        childList: true,
-        subtree: true,
-      },
-      scope,
-    },
-    (records) => {
-      const relevant = records.some((record) => {
-        const target =
-          record.target?.nodeType === 1
-            ? record.target
-            : record.target?.parentElement;
-        if (target?.closest?.(`#${TAB_ID},#${PANEL_ID}`)) return false;
-        if (record.type === "attributes") {
-          return isRelevantPlanningMountAttribute(target, navigationBranch);
-        }
-        return [...record.addedNodes, ...record.removedNodes].some(
-          isRelevantPlanningMountNode,
-        );
-      });
-      if (relevant) mountScheduler.schedule();
-    },
-  );
+  watchCharacterTabs(scope, ensureMounted);
   const closeFromOtherTab = (event) => {
     if (
       active &&
@@ -1515,7 +1437,6 @@ export function createPlanningUi({ scope }) {
   scope.add(
     runtime.onMessage("init_character_data", () => panel?.refreshCatalog()),
   );
-  scope.add(() => mountScheduler.cancel());
   return {
     update() {
       panel?.scheduleUpdate();

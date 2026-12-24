@@ -1253,6 +1253,67 @@ test("house materials use DOM requirements and add only net shortages", async ()
   modal.remove();
 });
 
+test("house cost cells still use the upgrade dialog without a House tab", async (t) => {
+  const { procurement } = runtime.api;
+  const action = document.createElement("div");
+  action.className = "SkillActionDetail_regularComponent__fixture";
+  document.body.append(action);
+  t.mock.method(runtime.api, "resolveActiveProductionPanelContext", () => ({
+    panel: action,
+    input: document.createElement("input"),
+    actionHrid: "/actions/crafting/board",
+    count: 1,
+  }));
+  const modal = document.createElement("div");
+  modal.className = "HousePanel_modalContent__fixture";
+  modal.getClientRects = () => [{}];
+  const row = (hrid, owned, required) => `
+    <span class="HousePanel_itemRequirementCell__test HousePanel_inventoryCount__test">${owned}</span>
+    <span class="HousePanel_itemRequirementCell__test HousePanel_inputCount__test">&nbsp;/ ${required}&nbsp;</span>
+    <div class="HousePanel_itemRequirementCell__test"><div class="Item_itemContainer__fixture"><svg><use href="/static/items.svg#${hrid}"></use></svg></div></div>`;
+  modal.innerHTML = `
+    <div class="HousePanel_costs__test"><div class="HousePanel_itemRequirements__fixture">
+      ${row("coin", "2M", "500")}${row("board", "10", "1.2K")}
+    </div></div>
+    <div class="HousePanel_buttonContainer__fixture"><button>Upgrade</button></div>
+    <div class="footer"></div>`;
+  document.body.append(modal);
+  t.after(() => {
+    modal.remove();
+    action.remove();
+    procurement.removeFromCart("/items/board");
+  });
+  runtime.state.initData_characterItems = [
+    {
+      itemHrid: "/items/board",
+      enhancementLevel: 0,
+      count: 10,
+      itemLocationHrid: "/item_locations/inventory",
+    },
+  ];
+  procurement.loadCharacterData("ui-character");
+  procurement.removeFromCart("/items/board");
+  runtime.api.renderProductionProcurement();
+  const summary = modal.querySelector("#mwitools-procurement-production");
+  assert.ok(summary);
+  assert.equal(
+    summary.nextElementSibling,
+    modal.querySelector('[class*="HousePanel_buttonContainer"]'),
+  );
+  summary.querySelector("button").click();
+  await Promise.resolve();
+  assert.equal(procurement.getCartItem("/items/board").quantity, 1190);
+  assert.equal(procurement.getCartItem("/items/coin"), null);
+  assert.equal(
+    modal.querySelectorAll("#mwitools-procurement-production").length,
+    1,
+  );
+  assert.equal(
+    modal.querySelector("#mwitools-procurement-production button").disabled,
+    true,
+  );
+});
+
 test("repeated house dialog DOM updates share the outstanding procurement retries", async (t) => {
   await runtime.features.handleCharacterData({ characterID: "ui-character" });
   await runtime.features.restart("procurementAssistant");
