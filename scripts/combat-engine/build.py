@@ -83,10 +83,11 @@ def import_sources(upstream):
     s=insert(s,'                let healed = self.process_heal_scaled(source, &repeated, target, 1.0)?;','\n                if self.bench.healing && source==0 && (1..5).contains(&target) { self.bench.h[4]+=healed; }')
     write(SRC/'sim.rs',s.encode())
     s=(personal/'sim/personal.rs').read_text()
-    s=added(s,'phase:usize, n:usize)','phase:usize, n:usize, limit:f64)')
+    s=added(s,'phase:usize, n:usize)','phase:usize, n:usize, limit:f64, stop:&mut Option<&\'static str>)')
     s=added(s,'if self.enemies.is_some() {dt+=x.time-self.time;}','''if self.enemies.is_some() { dt+=x.time.min(limit*X)-self.time; }
-            if x.time>limit*X || self.events_processed>800000 {break;}''')
-    s=added(s,'if self.units[0].d.hp<=0. {return Err("player died".into());}','if self.units[0].d.hp<=0. {break;}')
+            if x.time>limit*X { *stop=Some("time"); break; }
+            if self.events_processed>800000 { *stop=Some("events"); break; }''')
+    s=added(s,'if self.units[0].d.hp<=0. {return Err("player died".into());}','if self.units[0].d.hp<=0. { *stop=Some("hp"); break; }')
     s=added(s,'            if self.time>36000.*X {return Err(format!("attack timeout at {} / {}, phase {} roster {}",self.res.encounters,n,phase,roster));}','')
     s=added(s,'        assert_eq!(total,b.direct+b.dot+b.reflect);','        if !(total>=0. && dt>0.) {return Err("invalid attack result".into());}')
     s=added(s,'        assert!(dt>0. && total>0. && (self.time-dt-((n-1)as f64)*ENEMY_RESPAWN).abs()<1.);','')

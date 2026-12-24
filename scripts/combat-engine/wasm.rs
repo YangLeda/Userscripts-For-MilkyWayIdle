@@ -157,7 +157,7 @@ impl Work {
             if modes[0] {
                 let mut p=player.clone();p["abilities"][0]=Value::Null;
                 let mut sc=frame(&self.frames,m,vec![p])?;
-                let mut dt=0.;let mut dmg=0.;let mut timeouts=0;
+                let mut dt=0.;let mut dmg=0.;let mut incomplete=Vec::new();
                 let limit=match v.get("attackLimit"){
                     None=>36000.,
                     Some(t)=>if t.is_array(){t[m].as_f64()}else{t.as_f64()}.ok_or("attackLimit seconds required")?,
@@ -167,10 +167,16 @@ impl Work {
                     let code=(b*16+m)as u32;
                     sc["seed"]=json!(mix(code^0x792a13be));
                     let mut sim=Sim::new(&self.gd,&sc,false)?.for_ranking();
-                    let r=sim.attack_block(mix(code^0x19fcd05a),if m==4{0}else{(b*4+m*3)%10},encounters,limit)?;
-                    dmg+=r[0];dt+=r[1];if r[8]<encounters as f64{timeouts+=1;}
+                    let mut stop=None;
+                    let r=sim.attack_block(mix(code^0x19fcd05a),if m==4{0}else{(b*4+m*3)%10},encounters,limit,&mut stop)?;
+                    dmg+=r[0];dt+=r[1];
+                    if r[8]<encounters as f64 {
+                        incomplete.push(json!({"batch":b, "completed":r[8],"planned":encounters,
+                                               "seconds":r[1],"reason":stop.ok_or("unexpected attack exit")?}));
+                    }
                 }
-                attack[m]=json!({"damage":dmg,"seconds":dt,"timeouts":timeouts});
+                attack[m]=json!({"damage":dmg,"seconds":dt,"timeouts":incomplete.len()});
+                if !incomplete.is_empty() {attack[m]["incomplete"]=json!(incomplete);}
             }
             if modes[2] {
                 let mut sc=frame(&self.frames,m,vec![player.clone()])?;
