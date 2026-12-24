@@ -87,6 +87,124 @@ test("details refresh preserves scroll while viewing the fifth player", async (t
   assert.equal(container.lastElementChild.dataset.player, "Player 5");
 });
 
+test("bow credit only affects current combat DPS rows and can return to raw damage", async (t) => {
+  const dom = new JSDOM("<!doctype html><body></body>", {
+    url: "https://www.milkywayidle.com/",
+  });
+  installBrowserGlobals(dom);
+  t.mock.method(globalThis, "fetch", async () => ({
+    ok: true,
+    json: async () => ({ files: {} }),
+  }));
+  const bundled = await build({
+    bundle: true,
+    format: "esm",
+    loader: { ".png": "dataurl" },
+    platform: "node",
+    write: false,
+    stdin: {
+      resolveDir: import.meta.dirname,
+      contents: `export {KikiMeter} from "../src/features/dps/60-main-panel.js";
+        export {Settings} from "../src/features/dps/00-bootstrap.js";
+        export {ViewData} from "../src/features/dps/30-history.js";`,
+    },
+    plugins: [
+      {
+        name: "bow-fixture",
+        setup(builder) {
+          builder.onLoad({ filter: /bow-credit\.js$/ }, () => ({
+            contents: "export const getBowView = (view) => view.bowFixture()",
+          }));
+        },
+      },
+    ],
+  });
+  const { KikiMeter, Settings, ViewData } = await import(
+    "data:text/javascript;base64," +
+      Buffer.from(bundled.outputFiles[0].text).toString("base64")
+  );
+  const players = [
+    { name: "Bow", damage: 80, dps: 8, healing: 10, hps: 1, breakdown: [] },
+    { name: "Mage", damage: 120, dps: 12, healing: 30, hps: 3, breakdown: [] },
+  ];
+  const adjusted = [
+    {
+      ...players[0],
+      damage: 120,
+      dps: 12,
+      rawDamage: 80,
+      bowAdded: 40,
+      bowLines: [{ name: "Mage", amount: 40 }],
+    },
+    { ...players[1], damage: 80, dps: 8, rawDamage: 120, bowGiven: 40 },
+  ];
+  const ready = { status: "ready", template: true, players: adjusted };
+  const view = {
+    current: true,
+    type: "combat",
+    teamDamage: 200,
+    players,
+    bowFixture: () => ready,
+  };
+  ViewData.get = () => view;
+  Settings.setLanguage("zh");
+  KikiMeter.init({});
+  t.after(() => {
+    KikiMeter.destroy();
+    dom.window.close();
+  });
+  const control = () => document.querySelector("[data-bow-credit]");
+  const first = () => document.querySelector("#kikimeter-panel [data-player]");
+  const segment = () => document.querySelector("[data-bow-added]");
+  const hover = (name) =>
+    document
+      .querySelector(`[data-player="${name}"]`)
+      .dispatchEvent(new dom.window.MouseEvent("mouseenter"));
+  KikiMeter.renderView(view);
+  assert.equal(first().dataset.player, "Bow");
+  assert.match(first().textContent, /120.*12\.0 DPS.*60\.0%/);
+  assert.equal(segment().style.width, "33.33%");
+  assert.match(control().parentNode.textContent, /弓增伤.*估算.*含职业模板/);
+  assert.match(control().parentNode.title, /2 小时.*诅咒.*队伍总伤害不变/);
+  hover("Bow");
+  assert.match(
+    document.body.textContent,
+    /原始伤害 80.*弓增伤 \+40.*来自 Mage.*\+40/,
+  );
+  hover("Mage");
+  assert.match(document.body.textContent, /原始伤害 120.*归给弓 −40/);
+  control().click();
+  assert.equal(control().textContent, "原始伤害");
+  assert.equal(segment(), null);
+  assert.equal(first().dataset.player, "Mage");
+  assert.doesNotMatch(document.body.textContent, /归给弓 −40/);
+  Settings.setLanguage("en");
+  control().click();
+  assert.match(control().parentNode.textContent, /Bow credit.*Class templates/);
+  hover("Bow");
+  assert.match(document.body.textContent, /Raw damage 80.*From Mage/);
+  for (const status of ["pending", "failed", "missing"]) {
+    KikiMeter.renderView({ ...view, bowFixture: () => ({ status }) });
+    assert.equal(control().disabled, true);
+    assert.equal(control().textContent, "Raw damage");
+    assert.equal(first().dataset.player, "Mage");
+    assert.equal(segment(), null);
+  }
+  KikiMeter.renderView({ ...view, bowFixture: () => null });
+  assert.equal(control(), null);
+  view.bowFixture = () =>
+    assert.fail("history, trials and HPS must not request bow credit");
+  KikiMeter.renderView({ ...view, current: false });
+  KikiMeter.renderView({ ...view, type: "trial" });
+  KikiMeter.togglePrimaryMode();
+  assert.equal(control(), null);
+  assert.match(first().textContent, /30.*3\.0 HPS/);
+  assert.deepEqual(
+    players.map((p) => p.damage),
+    [80, 120],
+  );
+});
+
 test("DPS feature reuses settings and cleans repeated enable-disable cycles", async (t) => {
   const dom = new JSDOM(
     '<!doctype html><html><head></head><body><div class="Header_communityBuffs__test"></div><svg><use href="/static/media/abilities_sprite.test.svg#steady_shot"></use></svg><svg><use href="/static/media/combat_monsters_sprite.test.svg#training_rat"></use></svg></body></html>',

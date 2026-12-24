@@ -8,6 +8,7 @@ export async function openSimulator(
   config,
   ref,
   assets = {},
+  party,
 ) {
   async function inflate(base64) {
     const bytes = Uint8Array.from(globalThis.atob(base64), (c) =>
@@ -53,6 +54,30 @@ export async function openSimulator(
     }
   }
   const { gameData, frames, allies } = data;
+  if (party) {
+    const { hrid, difficultyTier, combatZoneInfo } = party.zone;
+    const preset = Object.values(frames).find(
+      (frame) => frame.zone.hrid === hrid,
+    );
+    const zone = {
+      hrid,
+      difficultyTier,
+      combatZoneInfo: combatZoneInfo ?? preset?.zone.combatZoneInfo,
+    };
+    const players = party.members.map(({ role, build, curse }, i) => {
+      const source = build ? compile(build, role, data) : allies[role];
+      // Never infer a debuff from the chosen class template.
+      return {
+        ...source,
+        hrid: "player" + (i + 1),
+        equipStats: { ...source.equipStats, curse },
+      };
+    });
+    return call("sim_party", {
+      gameData,
+      frame: { ...frames.golem_cave, zone, players },
+    });
+  }
   const player = compile(config, roleIndex, data);
   call("init", { gameData, frames, allies, player });
   const run = (request) => call("run", request);

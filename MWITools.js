@@ -9723,7 +9723,7 @@
 		});
 
 	// src/features/combat-power/simulation.js
-	async function openSimulator(compressed, scenarios, compile, roleIndex, config, ref, assets = {}) {
+	async function openSimulator(compressed, scenarios, compile, roleIndex, config, ref, assets = {}, party) {
 		async function inflate2(base64) {
 			let bytes = Uint8Array.from(globalThis.atob(base64), (c) => c.charCodeAt(0));
 			return new globalThis.Response(new Blob([bytes]).stream().pipeThrough(new globalThis.DecompressionStream("gzip"))).arrayBuffer();
@@ -9748,8 +9748,29 @@
 				(wasm.free(ptr), result && wasm.free(result));
 			}
 		}
-		let { gameData, frames, allies } = data,
-			player = compile(config, roleIndex, data);
+		let { gameData, frames, allies } = data;
+		if (party) {
+			let { hrid, difficultyTier, combatZoneInfo } = party.zone,
+				preset = Object.values(frames).find((frame) => frame.zone.hrid === hrid),
+				zone = {
+					hrid,
+					difficultyTier,
+					combatZoneInfo: combatZoneInfo ?? preset?.zone.combatZoneInfo,
+				},
+				players = party.members.map(({ role, build, curse }, i) => {
+					let source = build ? compile(build, role, data) : allies[role];
+					return {
+						...source,
+						hrid: "player" + (i + 1),
+						equipStats: { ...source.equipStats, curse },
+					};
+				});
+			return call("sim_party", {
+				gameData,
+				frame: { ...frames.golem_cave, zone, players },
+			});
+		}
+		let player = compile(config, roleIndex, data);
 		call("init", { gameData, frames, allies, player });
 		let run = (request2) => call("run", request2),
 			anchor = data.anchors[roleIndex];
@@ -9876,7 +9897,9 @@
  self.onmessage = async ({data})=>{
   const {id} = data;
   try{
-    const stats=await simulate(data,percent=>self.postMessage({id,percent}),compile,open);
+    const stats=data.party
+      ? await openEngine(data.engine,data.scenarios,compile,null,null,null,assets,data.party)
+      : await simulate(data,percent=>self.postMessage({id,percent}),compile,open);
     self.postMessage({id,stats});
   }catch(e){
     const error=["missing","unsupported"].includes(e?.message)?e.message:"failed";
@@ -9920,6 +9943,10 @@
 				fail();
 			}
 		});
+	}
+	function simulateParty(party) {
+		let job = queue2.then(() => runWorker({ party }, () => {})).catch(() => ({ error: "failed" }));
+		return ((queue2 = job), job);
 	}
 	async function getCombatPower(profile = null, onProgress) {
 		try {
@@ -11054,8 +11081,8 @@
 		if (!data || typeof data != "object") return {};
 		if (roleName && data[roleName]) return data[roleName];
 		if (characterId && data[characterId]) return data[characterId];
-		let roles2 = Object.keys(data);
-		return roles2.length === 1 ? data[roles2[0]] : {};
+		let roles3 = Object.keys(data);
+		return roles3.length === 1 ? data[roles3[0]] : {};
 	}
 	function legacyValues(total, breakdown = {}) {
 		return normalizeAssetValues(
@@ -11884,15 +11911,15 @@
 
 	// src/core/frame-scheduler.js
 	function createFrameScheduler(callback) {
-		let active2 = !0,
+		let active3 = !0,
 			pending2 = !1,
 			cancelPending = null,
 			run = () => {
-				((pending2 = !1), (cancelPending = null), active2 && callback());
+				((pending2 = !1), (cancelPending = null), active3 && callback());
 			};
 		return {
 			schedule() {
-				if (!active2 || pending2) return !1;
+				if (!active3 || pending2) return !1;
 				if (((pending2 = !0), typeof globalThis.requestAnimationFrame == "function")) {
 					let id2 = globalThis.requestAnimationFrame(run);
 					cancelPending = () => globalThis.cancelAnimationFrame?.(id2);
@@ -11903,7 +11930,7 @@
 				return !0;
 			},
 			cancel() {
-				active2 && ((active2 = !1), cancelPending?.(), (cancelPending = null), (pending2 = !1));
+				active3 && ((active3 = !1), cancelPending?.(), (cancelPending = null), (pending2 = !1));
 			},
 		};
 	}
@@ -11946,9 +11973,9 @@
 			((channel = { name, observer, signature, subscribers, target }), observer.observe(target, options), channels.set(name, channel));
 		}
 		channel.subscribers.add(callback);
-		let active2 = !0,
+		let active3 = !0,
 			unsubscribe = () => {
-				active2 && ((active2 = !1), channel.subscribers.delete(callback), !channel.subscribers.size && (channel.observer.disconnect(), channels.get(name) === channel && channels.delete(name)));
+				active3 && ((active3 = !1), channel.subscribers.delete(callback), !channel.subscribers.size && (channel.observer.disconnect(), channels.get(name) === channel && channels.delete(name)));
 			};
 		return (scope?.add?.(unsubscribe), unsubscribe);
 	}
@@ -12135,10 +12162,10 @@
 						let crosshairPlugin = {
 								id: "mwitoolsAssetCrosshair",
 								afterDraw(chart) {
-									let active2 = chart.tooltip?.getActiveElements?.()?.[0];
-									if (!active2) return;
+									let active3 = chart.tooltip?.getActiveElements?.()?.[0];
+									if (!active3) return;
 									let { ctx, chartArea } = chart;
-									(ctx.save(), ctx.beginPath(), ctx.moveTo(active2.element.x, chartArea.top), ctx.lineTo(active2.element.x, chartArea.bottom), (ctx.lineWidth = 1), (ctx.strokeStyle = "rgba(255,255,255,.22)"), ctx.stroke(), ctx.restore());
+									(ctx.save(), ctx.beginPath(), ctx.moveTo(active3.element.x, chartArea.top), ctx.lineTo(active3.element.x, chartArea.bottom), (ctx.lineWidth = 1), (ctx.strokeStyle = "rgba(255,255,255,.22)"), ctx.stroke(), ctx.restore());
 								},
 							},
 							tagPlugin = {
@@ -13243,7 +13270,7 @@ ${values.map((item) => item.date).join(`
 		((link.href = url), (link.download = `MWITools-asset-history-${/* @__PURE__ */ new Date().toISOString().slice(0, 10)}.json`), document.body.appendChild(link), link.click(), link.remove(), URL.revokeObjectURL(url));
 	}
 	function createAssetHistoryUi({ scope, store, scopeKey }) {
-		let active2 = !1,
+		let active3 = !1,
 			mountMode = null,
 			tab = null,
 			host = null,
@@ -13275,7 +13302,7 @@ ${values.map((item) => item.date).join(`
 			},
 			syncHostViewport = () => {
 				if (!host) return;
-				if (!isCompactViewport() || !active2) {
+				if (!isCompactViewport() || !active3) {
 					(host.style.removeProperty("height"), host.style.removeProperty("max-height"));
 					return;
 				}
@@ -13297,26 +13324,26 @@ ${values.map((item) => item.date).join(`
 			},
 			setActive = (next) => {
 				let nextActive = !!next;
-				if (nextActive === active2) {
-					active2 && (syncNativeVisibility(), syncHostViewport());
+				if (nextActive === active3) {
+					active3 && (syncNativeVisibility(), syncHostViewport());
 					return;
 				}
 				if (
-					(mountMode === "native" && nextActive && !active2 && captureIdleTabStyle(),
-					(active2 = nextActive),
+					(mountMode === "native" && nextActive && !active3 && captureIdleTabStyle(),
+					(active3 = nextActive),
 					tab &&
-						((tab.dataset.active = String(active2)),
-						tab.setAttribute("aria-selected", String(active2)),
-						tab.classList.toggle("Mui-selected", active2),
-						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active2)),
-						tab.hasAttribute("data-state") && (tab.dataset.state = active2 ? "active" : "inactive"),
-						active2 || tab.blur()),
-					navigationBranch && active2)
+						((tab.dataset.active = String(active3)),
+						tab.setAttribute("aria-selected", String(active3)),
+						tab.classList.toggle("Mui-selected", active3),
+						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active3)),
+						tab.hasAttribute("data-state") && (tab.dataset.state = active3 ? "active" : "inactive"),
+						active3 || tab.blur()),
+					navigationBranch && active3)
 				) {
 					let currentSelected = navigationBranch.querySelector(`button[aria-selected="true"]:not(#${TAB_ID}), button.Mui-selected:not(#${TAB_ID}), [role="tab"][aria-selected="true"]:not(#${TAB_ID})`);
 					currentSelected && (lastActiveNativeTab = currentSelected);
 				}
-				if ((host && (host.hidden = !active2), panel?.setVisible(active2), !active2)) {
+				if ((host && (host.hidden = !active3), panel?.setVisible(active3), !active3)) {
 					(restoreNative(), clearNativeTabOverride(), syncHostViewport());
 					return;
 				}
@@ -13336,7 +13363,7 @@ ${values.map((item) => item.date).join(`
 					tab.setAttribute("aria-selected", "false"),
 					tab.setAttribute("tabindex", "-1"),
 					tab.addEventListener("click", (event) => {
-						(event.preventDefault(), event.stopPropagation(), setActive(!active2));
+						(event.preventDefault(), event.stopPropagation(), setActive(!active3));
 					}),
 					loadout.insertAdjacentElement("afterend", tab),
 					(host = document.createElement("section")),
@@ -13354,10 +13381,10 @@ ${values.map((item) => item.date).join(`
 					if (mountMode === "native" && tab?.isConnected && host?.isConnected && mountedOnCurrentTabs) {
 						let otherSelected = navigationBranch?.querySelector(`button[aria-selected="true"]:not(#${TAB_ID}), button.Mui-selected:not(#${TAB_ID}), [role="tab"][aria-selected="true"]:not(#${TAB_ID})`);
 						if ((otherSelected && otherSelected !== lastActiveNativeTab) || tab.getAttribute("aria-selected") !== "true") {
-							active2 && setActive(!1);
+							active3 && setActive(!1);
 							return;
 						}
-						active2 && (syncNativeVisibility(), syncHostViewport());
+						active3 && (syncNativeVisibility(), syncHostViewport());
 						return;
 					}
 					(teardownMount(), mountNative(loadout, found));
@@ -13399,13 +13426,13 @@ ${values.map((item) => item.date).join(`
 		),
 			scope.add(() => mountScheduler.cancel()));
 		let handleTabBranchClick = (event) => {
-			!active2 || event.target.closest(`#${TAB_ID}`) || event.target.closest(`#${PANEL_ID}`) || (navigationBranch?.contains(event.target) && setActive(!1));
+			!active3 || event.target.closest(`#${TAB_ID}`) || event.target.closest(`#${PANEL_ID}`) || (navigationBranch?.contains(event.target) && setActive(!1));
 		};
 		return (
 			scope.event(document, "pointerdown", handleTabBranchClick, !0),
 			scope.event(document, "click", handleTabBranchClick, !0),
 			scope.event(document, "keydown", (event) => {
-				active2 && isCompactViewport() && event.key === "Escape" && setActive(!1);
+				active3 && isCompactViewport() && event.key === "Escape" && setActive(!1);
 			}),
 			scope.event(window, "resize", syncHostViewport),
 			{
@@ -14077,8 +14104,8 @@ ${preview}`,
 		let current = value,
 			sync = () => {
 				for (let button of control.querySelectorAll("button")) {
-					let active2 = button.dataset.policy === current;
-					((button.dataset.active = String(active2)), button.setAttribute("aria-pressed", String(active2)));
+					let active3 = button.dataset.policy === current;
+					((button.dataset.active = String(active3)), button.setAttribute("aria-pressed", String(active3)));
 				}
 			};
 		for (let [policy, zh, en] of POLICY_OPTIONS) {
@@ -14574,7 +14601,7 @@ ${preview}`,
 				);
 	}
 	function createPlanningUi({ scope }) {
-		let active2 = !1,
+		let active3 = !1,
 			tab = null,
 			host = null,
 			panel = null,
@@ -14606,7 +14633,7 @@ ${preview}`,
 			ensurePanel = () => (panel || !host?.isConnected ? !1 : ((panel = new PlanningPanel(host)), !0)),
 			syncViewport = () => {
 				if (!host) return;
-				if (!isCompactViewport2() || !active2) {
+				if (!isCompactViewport2() || !active3) {
 					(host.style.removeProperty("height"), host.style.removeProperty("max-height"));
 					return;
 				}
@@ -14615,23 +14642,23 @@ ${preview}`,
 			},
 			setActive = (next) => {
 				let nextActive = !!next,
-					activating = nextActive && !active2;
+					activating = nextActive && !active3;
 				if (
-					(nextActive && !active2 && captureIdleStyle(),
-					(active2 = nextActive),
+					(nextActive && !active3 && captureIdleStyle(),
+					(active3 = nextActive),
 					tab &&
-						((tab.dataset.active = String(active2)),
-						tab.setAttribute("aria-selected", String(active2)),
-						tab.classList.toggle("Mui-selected", active2),
-						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active2)),
-						tab.hasAttribute("data-state") && (tab.dataset.state = active2 ? "active" : "inactive"),
-						active2 || tab.blur()),
-					navigationBranch && active2)
+						((tab.dataset.active = String(active3)),
+						tab.setAttribute("aria-selected", String(active3)),
+						tab.classList.toggle("Mui-selected", active3),
+						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active3)),
+						tab.hasAttribute("data-state") && (tab.dataset.state = active3 ? "active" : "inactive"),
+						active3 || tab.blur()),
+					navigationBranch && active3)
 				) {
 					let selected = navigationBranch.querySelector(`button[aria-selected="true"]:not(#${TAB_ID2}):not(#${ASSET_TAB_ID}),button.Mui-selected:not(#${TAB_ID2}):not(#${ASSET_TAB_ID})`);
 					selected && (lastActiveNativeTab = selected);
 				}
-				if ((host && (host.hidden = !active2), !active2)) {
+				if ((host && (host.hidden = !active3), !active3)) {
 					(restoreNative(), clearTabOverride(), syncViewport());
 					return;
 				}
@@ -14664,7 +14691,7 @@ ${preview}`,
 					tab.hasAttribute("data-selected") && (tab.dataset.selected = "false"),
 					tab.hasAttribute("data-state") && (tab.dataset.state = "inactive"),
 					tab.addEventListener("click", (event) => {
-						(event.preventDefault(), event.stopPropagation(), setActive(!active2));
+						(event.preventDefault(), event.stopPropagation(), setActive(!active3));
 					}),
 					anchor.insertAdjacentElement("afterend", tab),
 					(host = document.createElement("section")),
@@ -14684,7 +14711,7 @@ ${preview}`,
 				let correctlyMounted = tab?.previousElementSibling === anchor && tab?.parentElement === anchor.parentElement && host?.parentElement === found.shell;
 				if (tab?.isConnected && host?.isConnected && correctlyMounted) {
 					let otherSelected = navigationBranch?.querySelector(`button[aria-selected="true"]:not(#${TAB_ID2}):not(#${ASSET_TAB_ID}),button.Mui-selected:not(#${TAB_ID2}):not(#${ASSET_TAB_ID})`);
-					(otherSelected && otherSelected !== lastActiveNativeTab) || tab.getAttribute("aria-selected") !== "true" ? active2 && setActive(!1) : active2 && syncViewport();
+					(otherSelected && otherSelected !== lastActiveNativeTab) || tab.getAttribute("aria-selected") !== "true" ? active3 && setActive(!1) : active3 && syncViewport();
 					return;
 				}
 				(teardown(), mount(anchor, found));
@@ -14715,13 +14742,13 @@ ${preview}`,
 			},
 		);
 		let closeFromOtherTab = (event) => {
-			active2 && !event.target.closest(`#${TAB_ID2}`) && !event.target.closest(`#${PANEL_ID2}`) && navigationBranch?.contains(event.target) && setActive(!1);
+			active3 && !event.target.closest(`#${TAB_ID2}`) && !event.target.closest(`#${PANEL_ID2}`) && navigationBranch?.contains(event.target) && setActive(!1);
 		};
 		(scope.event(document, "pointerdown", closeFromOtherTab, !0),
 			scope.event(document, "click", closeFromOtherTab, !0),
 			scope.event(window, "resize", syncViewport),
 			scope.event(document, "keydown", (event) => {
-				active2 && isCompactViewport2() && event.key === "Escape" && setActive(!1);
+				active3 && isCompactViewport2() && event.key === "Escape" && setActive(!1);
 			}));
 		for (let messageType of ["community_buffs_updated", "consumable_buffs_updated", "action_type_consumable_slots_updated", "equipment_buffs_updated", "personal_buffs_updated", "guild_buffs_updated"])
 			scope.add(runtime.onMessage(messageType, () => panel?.scheduleUpdate()));
@@ -15586,7 +15613,7 @@ ${preview}`,
 			}),
 			categories = loadCachedCategories(),
 			currentLeaderboard = null,
-			active2 = !0,
+			active3 = !0,
 			activeRequests = /* @__PURE__ */ new Set();
 		controller.setRankings(categories);
 		let applyCurrentLeaderboard = () => {
@@ -15605,7 +15632,7 @@ ${preview}`,
 						}).then((response) => [leaderboardType, response]),
 					),
 				);
-				if ((activeRequests.clear(), !active2)) return;
+				if ((activeRequests.clear(), !active3)) return;
 				let successful = responses.filter(([, response]) => response);
 				successful.length &&
 					((categories = {
@@ -15648,7 +15675,7 @@ ${preview}`,
 			{
 				controller,
 				stop() {
-					((active2 = !1), clearInterval(interval), stopMessages());
+					((active3 = !1), clearInterval(interval), stopMessages());
 					for (let request2 of activeRequests) request2?.abort?.();
 					(activeRequests.clear(), controller.destroy());
 				},
@@ -16340,14 +16367,14 @@ ${preview}`,
 		}
 		function tickCountdowns() {
 			let units = getBattleUnits(),
-				active2 = !1;
+				active3 = !1;
 			for (let unitEl of [...units.players, ...units.monsters]) {
 				if (!UNIT_STATE.has(unitEl)) continue;
 				renderUnit(unitEl);
 				let state = UNIT_STATE.get(unitEl);
-				(state?.effects?.size || state?.displayMode !== "buffs") && (active2 = !0);
+				(state?.effects?.size || state?.displayMode !== "buffs") && (active3 = !0);
 			}
-			return active2;
+			return active3;
 		}
 		function hasActiveEffects() {
 			let now = Date.now(),
@@ -19668,8 +19695,8 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			!Number.isFinite(durationPerAction) || durationPerAction <= 0)
 		)
 			return {};
-		let active2 = bar.querySelector('[class*="ProgressBar_active"]'),
-			transform = active2 ? (active2.ownerDocument?.defaultView?.getComputedStyle(active2).transform ?? active2.style?.transform) : null,
+		let active3 = bar.querySelector('[class*="ProgressBar_active"]'),
+			transform = active3 ? (active3.ownerDocument?.defaultView?.getComputedStyle(active3).transform ?? active3.style?.transform) : null,
 			match = String(transform ?? "").match(/^matrix(?:3d)?\(\s*(-?[\d.]+)/),
 			progress = match ? Number(match[1]) : null,
 			currentCycleRemainingSeconds = Number.isFinite(progress) ? durationPerAction * (1 - Math.min(1, Math.max(0, progress))) : durationPerAction;
@@ -22062,8 +22089,8 @@ ${locks}`
 		if (!marketSessionActive || event.repeat || event.isComposing || marketFeaturesSuppressed()) return;
 		let shortcut = procurement3.getSettings().nextItemShortcut;
 		if (!shortcut || !shortcutMatches(event, shortcut)) return;
-		let active2 = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
-		if (active2?.matches?.("input,textarea,select") || active2?.isContentEditable) return;
+		let active3 = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
+		if (active3?.matches?.("input,textarea,select") || active3?.isContentEditable) return;
 		let panel = findMarketPanel();
 		if (!panel) return;
 		let next = nextMarketItem(currentMarketTarget || detectMarketItem(panel));
@@ -27581,18 +27608,18 @@ ${locks}`
 				!0);
 	}
 	function scheduleActionQueueRefresh() {
-		let active2 = activeQueue;
-		if (!active2) return;
-		let { menu } = active2;
-		(active2.frameId !== null && (globalThis.cancelAnimationFrame ?? clearTimeout)(active2.frameId), clearTimeout(active2.retryId));
+		let active3 = activeQueue;
+		if (!active3) return;
+		let { menu } = active3;
+		(active3.frameId !== null && (globalThis.cancelAnimationFrame ?? clearTimeout)(active3.frameId), clearTimeout(active3.retryId));
 		let requestFrame = globalThis.requestAnimationFrame ?? ((callback) => setTimeout(callback, 0));
-		active2.frameId = requestFrame(() => {
-			if (activeQueue === active2) {
-				if (((active2.frameId = null), !runtime.settings.get("actionQueue") || !menu.isConnected)) {
+		active3.frameId = requestFrame(() => {
+			if (activeQueue === active3) {
+				if (((active3.frameId = null), !runtime.settings.get("actionQueue") || !menu.isConnected)) {
 					disconnectActionQueueObserver(menu);
 					return;
 				}
-				handleActionQueueMenueCalculateTime(menu) ? (active2.retryCount = 0) : active2.retryCount < 4 && (active2.retryId = setTimeout(scheduleActionQueueRefresh, [50, 100, 200, 350][active2.retryCount++]));
+				handleActionQueueMenueCalculateTime(menu) ? (active3.retryCount = 0) : active3.retryCount < 4 && (active3.retryId = setTimeout(scheduleActionQueueRefresh, [50, 100, 200, 350][active3.retryCount++]));
 			}
 		});
 	}
@@ -31567,6 +31594,7 @@ ${locks}`
 						bus,
 						definitions,
 						identify,
+						weaponHridFromPlayer,
 						registerPlayers,
 						learnBattleUnit,
 						learnProfile,
@@ -31710,7 +31738,7 @@ ${locks}`
 							bus = new EventTarget(),
 							abilityCatalog = {},
 							ticker = null,
-							active2 = !1,
+							active3 = !1,
 							captureChars = 0,
 							clickHandler = null,
 							domObserver = null,
@@ -31786,7 +31814,7 @@ ${locks}`
 							}
 							let entryChars = text.length + type.length + 80;
 							return state.fullMessages.length >= 1e3 || !reserveCapture(entryChars)
-								? (active2 && stop("已达到采集容量上限 / Capture size limit reached"), !1)
+								? (active3 && stop("已达到采集容量上限 / Capture size limit reached"), !1)
 								: (state.fullMessages.push({
 										offsetMs: state.startedAt ? Math.max(0, Date.now() - new Date(state.startedAt).getTime()) : 0,
 										type,
@@ -31798,7 +31826,7 @@ ${locks}`
 							return captureChars + chars > 1e6 ? (stop("已达到采集容量上限 / Capture size limit reached"), !1) : ((captureChars += chars), !0);
 						}
 						function recordUnparsed(payload) {
-							if (!active2) return;
+							if (!active3) return;
 							let value =
 									typeof payload == "string"
 										? payload
@@ -31841,7 +31869,7 @@ ${locks}`
 							}
 						}
 						function captureDom(reason) {
-							if (!active2 || state.domSnapshots.length >= 36 || !document.querySelectorAll) return;
+							if (!active3 || state.domSnapshots.length >= 36 || !document.querySelectorAll) return;
 							let selectors = ['[role="dialog"]', '[class*="BattleUnit"]', '[class*="CombatUnitStatsText"]', '[class*="Modal_modal"]', '[class*="modalContent"]'],
 								elements = [];
 							if (
@@ -31874,7 +31902,7 @@ ${locks}`
 							reserveCapture(JSON.stringify(snapshot).length) && state.domSnapshots.push(snapshot);
 						}
 						function scheduleDomCapture(reason) {
-							active2 &&
+							active3 &&
 								(domTimer !== null && clearTimeout(domTimer),
 								(domTimer = setTimeout(() => {
 									((domTimer = null), captureDom(reason));
@@ -31883,7 +31911,7 @@ ${locks}`
 						function attachInteractionObservers() {
 							document.addEventListener &&
 								((clickHandler = (event) => {
-									if (!active2) return;
+									if (!active3) return;
 									let target = event.target,
 										unit = target && target.closest ? target.closest('[class*="CombatUnit"],[class*="MiniUnit"]') : null;
 									if (state.clicks.length >= 50) {
@@ -32052,7 +32080,7 @@ ${locks}`
 						function record(type, payload) {
 							if (
 								(type === "init_client_data" && cacheClientData(payload),
-								!!active2 &&
+								!!active3 &&
 									((state.messageCounts[type] = (state.messageCounts[type] || 0) + 1),
 									state.messageShapes[type] || (state.messageShapes[type] = []),
 									Object.keys(payload || {}).forEach((key) => addUnique(state.messageShapes[type], key, 80)),
@@ -32073,10 +32101,10 @@ ${locks}`
 						}
 						function start3() {
 							return (
-								active2 ||
+								active3 ||
 									((state = emptyState()),
 									(state.startedAt = /* @__PURE__ */ new Date().toISOString()),
-									(active2 = !0),
+									(active3 = !0),
 									(captureChars = 0),
 									seedRoster(),
 									attachInteractionObservers(),
@@ -32089,8 +32117,8 @@ ${locks}`
 						}
 						function stop(reason = "手动停止") {
 							return (
-								active2 &&
-									((active2 = !1),
+								active3 &&
+									((active3 = !1),
 									ticker !== null && clearInterval(ticker),
 									(ticker = null),
 									detachInteractionObservers(),
@@ -32104,12 +32132,12 @@ ${locks}`
 							);
 						}
 						function clear() {
-							(active2 && stop("清空前停止"), (state = emptyState()), (captureChars = 0), save(), bus.dispatchEvent(new Event("change")));
+							(active3 && stop("清空前停止"), (state = emptyState()), (captureChars = 0), save(), bus.dispatchEvent(new Event("change")));
 						}
 						function status() {
-							let elapsed = active2 && state.startedAt ? Date.now() - new Date(state.startedAt).getTime() : state.durationMs || 0;
+							let elapsed = active3 && state.startedAt ? Date.now() - new Date(state.startedAt).getTime() : state.durationMs || 0;
 							return {
-								active: active2,
+								active: active3,
 								elapsedMs: elapsed,
 								startedAt: state.startedAt,
 								endedAt: state.endedAt,
@@ -32133,7 +32161,7 @@ ${locks}`
 										`=== MWI DPS Tracker | Manual Full Incoming-Message Probe | ${VERSION} ===`,
 										`Generated at: ${/* @__PURE__ */ new Date().toLocaleString()}`,
 										`Capture started: ${state.startedAt || "Not started"}`,
-										`Capture ended: ${state.endedAt || (active2 ? "In progress" : "None")}`,
+										`Capture ended: ${state.endedAt || (active3 ? "In progress" : "None")}`,
 										`Effective capture: ${(status().elapsedMs / 1e3).toFixed(1)} seconds`,
 										"Network policy: this probe does not call fetch, XHR, or WebSocket.send. It only reads data the game already received.",
 										"Scope: all incoming game WebSocket messages, user-selected targets, and character-panel DOM between start and stop. Chat bodies and credential fields are redacted.",
@@ -32151,7 +32179,7 @@ ${locks}`
 								`=== MWI DPS Tracker｜手动全量入站消息探针｜${VERSION} ===`,
 								"生成时间：" + /* @__PURE__ */ new Date().toLocaleString(),
 								"采样开始：" + (state.startedAt || "未开始"),
-								"采样结束：" + (state.endedAt || (active2 ? "进行中" : "无")),
+								"采样结束：" + (state.endedAt || (active3 ? "进行中" : "无")),
 								"有效采样：" + (status().elapsedMs / 1e3).toFixed(1) + " 秒｜" + (state.stopReason || "尚未完成"),
 								"网络原则：本探针没有调用 fetch、XHR 或 WebSocket.send，只被动读取游戏原本收到的数据。",
 								"采集范围：从点击开始到点击结束期间的全部游戏 WebSocket 入站消息、用户点击目标、人物面板 DOM；聊天正文及凭证类字段已脱敏。",
@@ -32251,7 +32279,7 @@ ${locks}`
 						}
 						function download() {
 							if (!state.startedAt) return (console.warn("[MWI DPS Tracker] 尚未开始全量消息采集，已取消空报告下载。"), null);
-							if (active2) return (console.warn("[MWI DPS Tracker] 请先点击“结束采集”，再下载全量 MSG。"), null);
+							if (active3) return (console.warn("[MWI DPS Tracker] 请先点击“结束采集”，再下载全量 MSG。"), null);
 							let stamp = /* @__PURE__ */ new Date().toISOString().replace(/[:.]/g, "-"),
 								blob = new Blob(["\uFEFF" + report()], {
 									type: "text/plain;charset=utf-8",
@@ -32484,6 +32512,150 @@ ${locks}`
 						}
 						return { encode, decode, label, icon };
 					})()));
+			},
+		});
+
+	// src/features/dps/bow-credit.js
+	function zoneFor(battle, party) {
+		let current = runtime.state.currentActionsHridList?.[0],
+			sources = [battle, battle.partyInfo?.party, party, current],
+			hrid = sources.find((x) => x?.actionHrid?.startsWith("/actions/combat/"))?.actionHrid,
+			difficultyTier = battle.difficultyTier ?? sources.find((x) => x?.actionHrid === hrid && x?.difficultyTier != null)?.difficultyTier,
+			action = runtime.state.initData_actionDetailMap?.[hrid],
+			combatZoneInfo = action?.combatZoneInfo;
+		return !hrid || !Number.isInteger(difficultyTier) || difficultyTier < 0 || difficultyTier > (action?.maxDifficulty ?? (combatZoneInfo?.isDungeon ? 2 : 5)) ? null : { hrid, difficultyTier, combatZoneInfo };
+	}
+	function member(unit, name, cls, weaponOf) {
+		let self = name === runtime.state.currentCharacterName,
+			{ role, config } = readCombatCharacter(self ? null : unit),
+			weapon = weaponOf(unit) || config?.equipment.weapon.itemHrid,
+			build = weapon === config?.equipment.weapon.itemHrid ? config : void 0,
+			stats = unit.combatDetails?.combatStats ?? unit.combatStats,
+			item = runtime.state.initData_itemDetailMap?.[weapon]?.equipmentDetail,
+			curse =
+				weapon === "/items/cursed_bow" || weapon === "/items/cursed_bow_refined"
+					? (item?.combatStats?.curse ?? (weapon.endsWith("_refined") ? 0.022 : 0.02))
+					: !weapon && Number(stats?.curse) > 0 && Number(stats.curse) <= 1
+						? Number(stats.curse)
+						: 0,
+			slasher = cls === "sword" && item?.type === "/equipment_types/two_hand",
+			id2 = curse ? "bow" : build ? role : slasher ? "slasher" : cls;
+		return {
+			role: roles2.indexOf(id2),
+			build: role === id2 ? build : void 0,
+			curse,
+		};
+	}
+	function bowRates({ seconds, damage, transfers }, members) {
+		let n = members.length;
+		if (seconds !== 7200 || damage?.length !== n || transfers?.length !== n) throw Error();
+		return transfers.map((row, i) => {
+			let d = damage[i];
+			if (!Number.isFinite(d) || d <= 0 || row.length !== n || row.reduce((s, x) => s + x, 0) > d) throw Error();
+			return row.map((v, j) => {
+				if (!Number.isFinite(v) || v < 0 || (v && (i === j || !members[j].curse))) throw Error();
+				return v / d;
+			});
+		});
+	}
+	function allocateBow(view, names, rates, zh) {
+		let players = view.players.map((p) => ({
+				...p,
+				rawDamage: p.damage,
+				bowGiven: 0,
+				bowAdded: 0,
+				bowLines: [],
+			})),
+			rows2 = names.map((name) => players.find((p) => !p.synthetic && p.name === name));
+		if (rows2.some((p) => !p)) return null;
+		rows2.forEach((from, i) => {
+			let sum = 0;
+			rates[i].forEach((rate, j) => {
+				if (!rate) return;
+				sum += from.rawDamage * rate;
+				let amount = Math.min(from.rawDamage, Math.round(sum)) - from.bowGiven;
+				amount <= 0 || ((from.bowGiven += amount), (rows2[j].bowAdded += amount), rows2[j].bowLines.push({ name: from.name, amount }));
+			});
+		});
+		for (let p of rows2) {
+			if (!p.bowAdded && !p.bowGiven) continue;
+			let own = p.rawDamage - p.bowGiven;
+			((p.damage = own + p.bowAdded), (p.dps = view.elapsed >= 1 ? p.damage / view.elapsed : 0));
+			let parts = (p.breakdown || []).map((b) => ({
+				...b,
+				value: p.rawDamage ? (b.value * own) / p.rawDamage : 0,
+			}));
+			(p.bowAdded &&
+				parts.push({
+					source: "bow-curse",
+					label: zh ? "弓诅咒增伤（估算）" : "Bow curse (est.)",
+					value: p.bowAdded,
+				}),
+				(p.breakdown = parts
+					.map((b) => ({
+						...b,
+						ps: view.elapsed >= 1 ? b.value / view.elapsed : 0,
+						pct: p.damage ? (100 * b.value) / p.damage : 0,
+					}))
+					.sort((a, b) => b.value - a.value)));
+		}
+		return players;
+	}
+	function resetBow() {
+		active2 = null;
+	}
+	async function startBow(id2, battle, classes, party, weaponOf, run = simulateParty) {
+		if (id2)
+			try {
+				let units = battle.players ?? [],
+					names = units.map((u) => u.character?.name || u.name),
+					zone = zoneFor(battle, party),
+					members = units.map((u, i) => member(u, names[i], classes[names[i]], weaponOf)),
+					key = JSON.stringify([names, zone?.hrid, zone?.difficultyTier, members]);
+				if (active2?.id === id2) {
+					if (active2.key === key || active2.blocked) return;
+					active2 = {
+						id: id2,
+						blocked: !0,
+						status: active2.status || members.some((m) => m.curse) ? "missing" : null,
+					};
+					return;
+				}
+				let task = (active2 = {
+					id: id2,
+					key,
+					names,
+					template: members.some((m) => !m.build),
+				});
+				if (units.length < 2 || !members.some((m) => m.curse)) return;
+				if (!zone || units.length > 5 || names.some((n) => !n) || new Set(names).size !== names.length || members.some((m) => m.role < 0)) {
+					task.status = "missing";
+					return;
+				}
+				task.status = "pending";
+				let result = await run({ members, zone });
+				if (active2 !== task) return;
+				((task.rates = bowRates(result.stats, members)), (task.status = "ready"));
+			} catch {
+				active2?.id === id2 && (active2 = { id: id2, status: "failed", blocked: !0 });
+			}
+	}
+	function getBowView(view, zh = runtime.config.isZH) {
+		if (!view.current || view.type !== "combat" || !active2?.status || active2.id !== view.combatId) return null;
+		let { status, template, names, rates } = active2;
+		if (status !== "ready") return { status, template };
+		let players = allocateBow(view, names, rates, zh);
+		return { status: players ? "ready" : "missing", players, template };
+	}
+	var roles2,
+		active2,
+		init_bow_credit = __esm({
+			"src/features/dps/bow-credit.js"() {
+				init_runtime();
+				init_character();
+				init_reference();
+				init_service();
+				roles2 = Object.keys(references);
 			},
 		});
 
@@ -33088,34 +33260,34 @@ ${locks}`
 						};
 					})()),
 					(Capture = /* @__PURE__ */ (() => {
-						let active2 = !1,
+						let active3 = !1,
 							log = [],
 							counts = {},
 							chars = 0;
 						return {
 							start() {
-								((active2 = !0), (log = []), (counts = {}), (chars = 0), console.info("[MWI DPS Tracker] 已开始抓取战斗消息。"));
+								((active3 = !0), (log = []), (counts = {}), (chars = 0), console.info("[MWI DPS Tracker] 已开始抓取战斗消息。"));
 							},
 							stop() {
-								((active2 = !1), console.info("[MWI DPS Tracker] 已停止抓取，共 " + log.length + " 条消息。"));
+								((active3 = !1), console.info("[MWI DPS Tracker] 已停止抓取，共 " + log.length + " 条消息。"));
 							},
 							record(type, payload) {
-								if (!active2) return;
+								if (!active3) return;
 								let encoded;
 								try {
 									encoded = JSON.stringify({ t: Date.now(), payload });
 								} catch {
-									active2 = !1;
+									active3 = !1;
 									return;
 								}
 								if (log.length >= 1e3 || chars + encoded.length > 1e6) {
-									((active2 = !1), console.warn("[MWI DPS Tracker] 战斗消息抓取已达到容量上限，已自动停止。 / Combat capture reached its size limit and stopped."));
+									((active3 = !1), console.warn("[MWI DPS Tracker] 战斗消息抓取已达到容量上限，已自动停止。 / Combat capture reached its size limit and stopped."));
 									return;
 								}
 								((counts[type] = (counts[type] || 0) + 1), log.push(encoded), (chars += encoded.length));
 							},
 							clear() {
-								((active2 = !1), (log = []), (counts = {}), (chars = 0));
+								((active3 = !1), (log = []), (counts = {}), (chars = 0));
 							},
 							download(fn) {
 								let blob = new Blob(
@@ -33229,6 +33401,7 @@ ${locks}`
 			"src/features/dps/40-socket-parser.js"() {
 				init_bootstrap();
 				init_combat_sources();
+				init_bow_credit();
 				init_session();
 				COMBAT_STYLES = /* @__PURE__ */ new Set(["stab", "slash", "smash", "ranged", "magic"]);
 				SocketHook = (() => {
@@ -33695,8 +33868,8 @@ ${locks}`
 							rule = abilityDamageRules.get(hrid);
 						if (!rule || !(rule.dotDuration > 0)) return;
 						ensureSet(dotContainer, key).add(hrid);
-						let active2 = activeContainer[key] || (activeContainer[key] = /* @__PURE__ */ new Map());
-						(active2.set(hrid, Math.max(active2.get(hrid) || 0, ts + rule.dotDuration)), timeline && scheduleDotCast(timeline, key, hrid, ts));
+						let active3 = activeContainer[key] || (activeContainer[key] = /* @__PURE__ */ new Map());
+						(active3.set(hrid, Math.max(active3.get(hrid) || 0, ts + rule.dotDuration)), timeline && scheduleDotCast(timeline, key, hrid, ts));
 					}
 					function pruneDotCasts(timeline, ts) {
 						for (let index = timeline.length - 1; index >= 0; index -= 1) timeline[index].expiresAt + DOT_CAST_RETENTION_MS < ts && timeline.splice(index, 1);
@@ -33821,8 +33994,8 @@ ${locks}`
 					}
 					function dotAbilitiesFor(dotContainer, activeContainer, key, ts) {
 						let known = [...(dotContainer[key] || [])],
-							active2 = [...(activeContainer[key] || /* @__PURE__ */ new Map()).entries()].filter(([, until]) => until > ts).map(([hrid]) => hrid);
-						return known.length === 1 ? known : active2.length === 1 || active2.length ? active2 : known;
+							active3 = [...(activeContainer[key] || /* @__PURE__ */ new Map()).entries()].filter(([, until]) => until > ts).map(([hrid]) => hrid);
+						return known.length === 1 ? known : active3.length === 1 || active3.length ? active3 : known;
 					}
 					function dotSourceFor(dotContainer, activeContainer, key, ts) {
 						let abilities = dotAbilitiesFor(dotContainer, activeContainer, key, ts);
@@ -34462,6 +34635,7 @@ ${locks}`
 							(guildTrialEnded = !1),
 							(lastGuildSnapshotSignature = ""));
 					}
+					let partyZone;
 					function processNewBattle(p) {
 						let parallelGuildBattle = isGuildBattle,
 							incomingCombatKey = p.combatStartTime || p.battleId || p.combatId;
@@ -34530,7 +34704,7 @@ ${locks}`
 							(haveBattle = !0));
 						let NORMAL_ENRAGE_NS = 18e10,
 							isBoss = (p.monsters || []).some((m) => (m.enrageTimerDuration || 0) > NORMAL_ENRAGE_NS);
-						bus.dispatchEvent(
+						(bus.dispatchEvent(
 							new CustomEvent("newBattle", {
 								detail: {
 									names,
@@ -34542,7 +34716,8 @@ ${locks}`
 									accuracyProfiles: buildTheoreticalAccuracyProfiles(p.players || [], p.monsters || []),
 								},
 							}),
-						);
+						),
+							!parallelGuildBattle && !isInLabyrinth && startBow(Session.getMeta().id, p, classes, partyZone, ClassSystem.weaponHridFromPlayer));
 					}
 					function processBattleUpdated(p) {
 						if (!haveBattle || isGuildBattle) return;
@@ -34831,6 +35006,14 @@ ${locks}`
 										detail: { characterId: nextCharacterId, previousCharacterId },
 									}),
 								));
+						}
+						if (obj.type === "init_character_data" || obj.type === "party_updated") {
+							obj.type === "init_character_data" && resetBow();
+							let party = messageData.partyInfo?.party ?? messageData.party;
+							partyZone = party && {
+								actionHrid: party.actionHrid,
+								difficultyTier: party.difficultyTier,
+							};
 						}
 						let guildSnapshot = obj.type === "init_character_data" || obj.type === "new_guild_battle" || obj.type === "guild_battle_updated" ? guildCombatSnapshotFromMessage(obj) : null;
 						if ((guildSnapshot && processGuildCombatSnapshot(guildSnapshot), obj.type === "battle_unit_fetched" || obj.type === "profile_shared")) {
@@ -35650,6 +35833,7 @@ ${locks}`
 							key: "current",
 							label: langText("当前战斗", "Current combat"),
 							current: !0,
+							combatId: Session.getMeta().id,
 							type: Session.getMeta().type || "combat",
 							elapsed,
 							teamDamage,
@@ -36087,15 +36271,25 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					});
 				line.dataset.player = r.name;
 				let bar = el("div", {
+					position: "absolute",
+					left: "0",
+					top: "0",
+					bottom: "0",
+					width: ((100 * r.value) / max).toFixed(2) + "%",
+					background: `linear-gradient(90deg,${cls.color}d9,${cls.color}70)`,
+					boxShadow: `inset 0 0 5px ${cls.color}`,
+				});
+				if (r.bow?.bowAdded > 0 && r.value > 0) {
+					let segment = el("div", {
 						position: "absolute",
-						left: "0",
-						top: "0",
-						bottom: "0",
-						width: ((100 * r.value) / max).toFixed(2) + "%",
-						background: `linear-gradient(90deg,${cls.color}d9,${cls.color}70)`,
-						boxShadow: `inset 0 0 5px ${cls.color}`,
-					}),
-					content = el("div", {
+						inset: "0 0 0 auto",
+						width: Math.min(100, (100 * r.bow.bowAdded) / r.value).toFixed(2) + "%",
+						background: "linear-gradient(90deg,#8d47d6,#c482ff)",
+						boxShadow: "inset 1px 0 #e9cbff",
+					});
+					((segment.dataset.bowAdded = String(r.bow.bowAdded)), bar.appendChild(segment));
+				}
+				let content = el("div", {
 						position: "absolute",
 						inset: "0",
 						display: "flex",
@@ -36140,7 +36334,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					textAlign: "right",
 				});
 				((stats.textContent = langText2(`${formatDamage(r.value)}（${formatRate(r.ps)} ${r.rateLabel || "DPS"}，${r.pct.toFixed(1)}%）`, `${formatDamage(r.value)} (${formatRate(r.ps)} ${r.rateLabel || "DPS"}, ${r.pct.toFixed(1)}%)`)),
-					Array.isArray(r.breakdown) &&
+					(Array.isArray(r.breakdown) || r.bow) &&
 						((line.title = r.breakdownHover || (Settings.getLanguage() === "en" ? "Hover to view damage breakdown" : "悬停查看伤害构成")),
 						line.addEventListener("mouseenter", () => DamageBreakdownTooltip.show(line, r, container)),
 						line.addEventListener("mouseleave", DamageBreakdownTooltip.scheduleClose)),
@@ -36229,7 +36423,25 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							textOverflow: "ellipsis",
 							whiteSpace: "nowrap",
 						});
-						((headerText.textContent = row.name + " · " + (row.breakdownTitle || langText4("伤害构成", "Damage Breakdown"))), header.append(classIcon, headerText), popup.appendChild(header));
+						if (((headerText.textContent = row.name + " · " + (row.breakdownTitle || langText4("伤害构成", "Damage Breakdown"))), header.append(classIcon, headerText), popup.appendChild(header), row.bow)) {
+							let { rawDamage, bowAdded, bowGiven, bowLines } = row.bow,
+								amount = (v) => Number(v.toFixed(2)).toLocaleString(),
+								summary = el("div", {
+									padding: "5px 8px",
+									background: "rgba(139,71,204,.15)",
+									color: "#e8d6ff",
+									fontVariantNumeric: "tabular-nums",
+									lineHeight: "1.5",
+									overflowWrap: "anywhere",
+								}),
+								parts = [langText4("原始伤害 ", "Raw damage ") + amount(rawDamage)];
+							(bowAdded > 0 && parts.push(langText4("弓增伤 +", "Bow credit +") + amount(bowAdded)), bowGiven > 0 && parts.push(langText4("归给弓 −", "To bow −") + amount(bowGiven)), (summary.textContent = parts.join(" · ")));
+							for (let source of bowLines || []) {
+								let item = el("div", { color: "#c6aedf" });
+								((item.textContent = langText4("来自 ", "From ") + source.name + "  +" + amount(source.amount)), summary.appendChild(item));
+							}
+							popup.appendChild(summary);
+						}
 						let items = Array.isArray(row.breakdown) ? row.breakdown : [],
 							max = items.length ? Math.max(...items.map((item) => Number(item.value) || 0), 1) : 1;
 						if (
@@ -36332,7 +36544,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					function update(rows2) {
 						if (!popup) return !1;
 						let row = (rows2 || []).find((item) => item.name === playerName);
-						return (row && Array.isArray(row.breakdown) ? render(row) : close(), !!popup);
+						return (row && (Array.isArray(row.breakdown) || row.bow) ? render(row) : close(), !!popup);
 					}
 					function isOpenFor(owner) {
 						return !!popup && container === owner;
@@ -36513,6 +36725,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 			"src/features/dps/60-main-panel.js"() {
 				init_bootstrap();
 				init_game_localization();
+				init_bow_credit();
 				init_combat_sources();
 				init_history();
 				init_graph_components();
@@ -36579,7 +36792,10 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						trialClassNotice,
 						mainGraphObj = null,
 						mainGraphWrap = null,
-						mainMode = Settings.getMainMode();
+						mainMode = Settings.getMainMode(),
+						useBowCredit = !0,
+						displayingBowCredit = !1,
+						bowControls;
 					mainMode === "debug" && !Settings.getDebugMode() && (mainMode = "dps");
 					let callbacks = {},
 						isMobileViewport = () => !!(window.matchMedia && window.matchMedia("(max-width:700px), (pointer:coarse)").matches),
@@ -36618,22 +36834,22 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								[debugTab, "debug"],
 							].forEach(([button, mode]) => {
 								if (!button) return;
-								let active2 = mainMode === mode;
+								let active3 = mainMode === mode;
 								Object.assign(button.style, {
-									color: active2 ? ACCENT : "rgba(255,255,255,.52)",
-									background: active2 ? "rgba(212,175,55,.12)" : "transparent",
-									borderColor: active2 ? "rgba(212,175,55,.38)" : "transparent",
+									color: active3 ? ACCENT : "rgba(255,255,255,.52)",
+									background: active3 ? "rgba(212,175,55,.12)" : "transparent",
+									borderColor: active3 ? "rgba(212,175,55,.38)" : "transparent",
 								});
 							}),
 							graphTab)
 						) {
-							let active2 = Settings.getShowGraph();
+							let active3 = Settings.getShowGraph();
 							(Object.assign(graphTab.style, {
-								color: active2 ? ACCENT : "rgba(255,255,255,.52)",
-								background: active2 ? "rgba(212,175,55,.12)" : "transparent",
-								borderColor: active2 ? "rgba(212,175,55,.38)" : "transparent",
+								color: active3 ? ACCENT : "rgba(255,255,255,.52)",
+								background: active3 ? "rgba(212,175,55,.12)" : "transparent",
+								borderColor: active3 ? "rgba(212,175,55,.38)" : "transparent",
 							}),
-								graphTab.setAttribute("aria-pressed", active2 ? "true" : "false"));
+								graphTab.setAttribute("aria-pressed", active3 ? "true" : "false"));
 						}
 						debugTab && (debugTab.style.display = Settings.getDebugMode() ? "" : "none");
 					}
@@ -37432,7 +37648,76 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							.sort((a, b) => b.value - a.value);
 						renderDetailsRows(playersListEl, rows2, () => renderPlayers(names, getDps, getDmg, getHps, getKills, getSharePct, getColor));
 					}
+					function bowRanking(view) {
+						let bow = mainMode === "dps" && view.current && view.type === "combat" ? getBowView(view, Settings.getLanguage() !== "en") : null,
+							ready2 = bow?.status === "ready",
+							adjusted = ready2 && useBowCredit;
+						if (
+							(displayingBowCredit !== adjusted && DamageBreakdownTooltip.close(),
+							(displayingBowCredit = adjusted),
+							!!bow != !!bowControls?.isConnected && (playersListEl.style.marginBottom = playersListEl.style.paddingBottom = bow ? "0" : "8px"),
+							!bow)
+						)
+							return (bowControls?.remove(), null);
+						if (!bowControls) {
+							bowControls = el("div", {
+								display: "flex",
+								alignItems: "center",
+								gap: "6px",
+								marginBottom: "3px",
+								fontSize: "10px",
+								lineHeight: "1.2",
+								flexShrink: "0",
+							});
+							let button2 = el("button", {
+								font: "inherit",
+								fontWeight: "600",
+								lineHeight: "16px",
+								padding: "0 5px",
+								borderRadius: "5px",
+								border: "1px solid",
+								whiteSpace: "nowrap",
+								background: "rgba(152,91,218,.12)",
+							});
+							((button2.type = "button"),
+								(button2.dataset.bowCredit = "true"),
+								button2.addEventListener("click", () => {
+									((useBowCredit = !useBowCredit), renderView(ViewData.get()));
+								}),
+								bowControls.append(button2, el("span", { minWidth: "0", color: "#ccc6dc" })));
+						}
+						bowControls.isConnected || playersListEl.before(bowControls);
+						let [button, note] = bowControls.children,
+							raw = langText4("原始伤害", "Raw damage"),
+							estimate = langText4("弓增伤 · 估算", "Bow credit · Est.");
+						((button.disabled = !ready2),
+							button.setAttribute("aria-pressed", String(adjusted)),
+							(button.style.color = adjusted ? "#e0bfff" : "#c6c9d0"),
+							(button.style.cursor = ready2 ? "pointer" : "default"),
+							(button.textContent = adjusted ? estimate : raw));
+						let status = ready2
+							? adjusted
+								? langText4("紫色为弓增伤", "Purple = bow credit")
+								: langText4("点击查看估算", "Click for estimate")
+							: bow.status === "pending"
+								? langText4("正在估算弓增伤…", "Estimating bow credit…")
+								: bow.status === "missing"
+									? langText4("缺少弓增伤数据", "Bow data unavailable")
+									: langText4("弓增伤估算失败", "Bow estimate failed");
+						return (
+							(note.textContent = bow.template && ready2 ? langText4("含职业模板 · ", "Class templates · ") + status : status),
+							(bowControls.title = ready2
+								? langText4(
+										`点击切换到${adjusted ? raw : estimate}。同图同难度模拟 2 小时，按每人受诅咒影响的增伤比例折算。紫色是从队友归给弓的增量，队伍总伤害不变。`,
+										`Switch to ${adjusted ? raw : estimate}. A 2-hour simulation on the same map and tier estimates each ally’s damage gain from Curse. Purple shows damage credited to the bow. Team damage stays unchanged.`,
+									)
+								: status),
+							button.setAttribute("aria-description", bowControls.title),
+							adjusted ? bow.players : null
+						);
+					}
 					function renderView(view) {
+						let credited = bowRanking(view);
 						if (
 							(refreshSegmentSelect(segmentSelect),
 							refreshModeTabs(),
@@ -37586,10 +37871,11 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							return;
 						}
 						let total = mainMode === "hps" ? (view.players || []).reduce((sum, p) => sum + (Number(p.healing) || 0), 0) : mainMode === "taken" ? (view.players || []).reduce((sum, p) => sum + (Number(p.taken) || 0), 0) : view.teamDamage,
-							rows2 = (view.players || [])
+							rows2 = (credited || view.players || [])
 								.map((p) => ({
 									name: p.name,
 									synthetic: p.synthetic,
+									bow: credited && (p.bowAdded > 0 || p.bowGiven > 0) ? p : null,
 									value: mainMode === "hps" ? Number(p.healing) || 0 : mainMode === "taken" ? Number(p.taken) || 0 : Number(p.damage) || 0,
 									ps: mainMode === "hps" ? Number(p.hps) || 0 : mainMode === "taken" ? Number(p.takenPs) || 0 : Number(p.dps) || 0,
 									pct: total > 0 ? ((mainMode === "hps" ? Number(p.healing) || 0 : mainMode === "taken" ? Number(p.taken) || 0 : Number(p.damage) || 0) * 100) / total : 0,
@@ -37648,7 +37934,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						(TYPES.forEach((t20) => {
 							let btn = document.createElement("button");
 							btn.textContent = t20.label;
-							let active2 = historyFilter === t20.id;
+							let active3 = historyFilter === t20.id;
 							(Object.assign(btn.style, {
 								flex: "1",
 								cursor: "pointer",
@@ -37656,9 +37942,9 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								padding: "4px 0",
 								borderRadius: "4px",
 								border: "none",
-								fontWeight: active2 ? "700" : "400",
-								background: active2 ? ACCENT : "rgba(255,255,255,.08)",
-								color: active2 ? "#fff" : "rgba(255,255,255,.65)",
+								fontWeight: active3 ? "700" : "400",
+								background: active3 ? ACCENT : "rgba(255,255,255,.08)",
+								color: active3 ? "#fff" : "rgba(255,255,255,.65)",
 								transition: "background .12s",
 							}),
 								btn.addEventListener("click", () => {
@@ -38323,20 +38609,20 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 		if (characterObj?.partyInfo?.partySlotMap) {
 			isParty = !0;
 			let i = 1;
-			for (let member of Object.values(characterObj.partyInfo.partySlotMap)) {
-				if (member.characterID)
-					if (member.characterID === characterObj.character.id)
+			for (let member2 of Object.values(characterObj.partyInfo.partySlotMap)) {
+				if (member2.characterID)
+					if (member2.characterID === characterObj.character.id)
 						((exportObj[i] = JSON.stringify(constructSelfPlayerExportObjFromInitCharacterData(characterObj, clientObj))), (playerIDs[i - 1] = characterObj.character.name), (importedPlayerPositions[i - 1] = !0));
 					else {
-						let profileList = storedProfileList.filter((item) => item.characterID === member.characterID);
+						let profileList = storedProfileList.filter((item) => item.characterID === member2.characterID);
 						if (profileList.length !== 1) {
-							(console.log(runtime.config.isZH ? `[MWITools] 找不到角色 ${member.characterID} 的已保存资料。` : `[MWITools] Cannot find a saved profile for character ${member.characterID}.`),
+							(console.log(runtime.config.isZH ? `[MWITools] 找不到角色 ${member2.characterID} 的已保存资料。` : `[MWITools] Cannot find a saved profile for character ${member2.characterID}.`),
 								(playerIDs[i - 1] = runtime.config.isZH ? "需要点开资料" : "Open profile in game"),
 								i++);
 							continue;
 						}
 						let profile = profileList[0],
-							battlePlayer = (Array.isArray(battleObj?.players) ? battleObj.players : []).find((item) => item.character?.id === member.characterID) ?? null;
+							battlePlayer = (Array.isArray(battleObj?.players) ? battleObj.players : []).find((item) => item.character?.id === member2.characterID) ?? null;
 						((exportObj[i] = JSON.stringify(constructPlayerExportObjFromStoredProfile(profile, clientObj, battlePlayer))), (playerIDs[i - 1] = profile.characterName), (importedPlayerPositions[i - 1] = !0));
 					}
 				i++;

@@ -16,7 +16,9 @@ export function combatWorkerSource() {
  self.onmessage = async ({data})=>{
   const {id} = data;
   try{
-    const stats=await simulate(data,percent=>self.postMessage({id,percent}),compile,open);
+    const stats=data.party
+      ? await openEngine(data.engine,data.scenarios,compile,null,null,null,assets,data.party)
+      : await simulate(data,percent=>self.postMessage({id,percent}),compile,open);
     self.postMessage({id,stats});
   }catch(e){
     const error=["missing","unsupported"].includes(e?.message)?e.message:"failed";
@@ -89,6 +91,15 @@ async function runWorker(input, onProgress) {
 const cache = new Map();
 const pending = new Map();
 let queue = Promise.resolve();
+// Serialize party attribution with radar jobs. They share read-only assets only.
+export function simulateParty(party) {
+  const job = queue
+    .then(() => runWorker({ party }, () => {}))
+    .catch(() => ({ error: "failed" }));
+  queue = job;
+  return job;
+}
+
 export async function getCombatPower(profile = null, onProgress) {
   try {
     const character = readCombatCharacter(profile);

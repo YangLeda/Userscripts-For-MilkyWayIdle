@@ -15,6 +15,7 @@ import {
   isSelectedTrialTabBar,
 } from "./00-bootstrap.js";
 import { getGameTranslation } from "../../core/game-localization.js";
+import { getBowView } from "./bow-credit.js";
 import { ClassDebug, ClassProbe, ClassSystem } from "./10-combat-sources.js";
 import {
   HistoryStore,
@@ -102,6 +103,9 @@ const KikiMeter = (() => {
   let mainGraphObj = null,
     mainGraphWrap = null;
   let mainMode = Settings.getMainMode();
+  let useBowCredit = true,
+    displayingBowCredit = false,
+    bowControls;
   if (mainMode === "debug" && !Settings.getDebugMode()) mainMode = "dps";
   let callbacks = {};
 
@@ -1300,7 +1304,90 @@ const KikiMeter = (() => {
     );
   }
 
+  function bowRanking(view) {
+    const bow =
+      mainMode === "dps" && view.current && view.type === "combat"
+        ? getBowView(view, Settings.getLanguage() !== "en")
+        : null;
+    const ready = bow?.status === "ready";
+    const adjusted = ready && useBowCredit;
+    if (displayingBowCredit !== adjusted) DamageBreakdownTooltip.close();
+    displayingBowCredit = adjusted;
+    // Use the list's spare bottom gap so the fifth row still fits at default height.
+    if (Boolean(bow) !== Boolean(bowControls?.isConnected)) {
+      playersListEl.style.marginBottom = playersListEl.style.paddingBottom = bow
+        ? "0"
+        : "8px";
+    }
+    if (!bow) {
+      bowControls?.remove();
+      return null;
+    }
+    if (!bowControls) {
+      bowControls = el("div", {
+        display: "flex",
+        alignItems: "center",
+        gap: "6px",
+        marginBottom: "3px",
+        fontSize: "10px",
+        lineHeight: "1.2",
+        flexShrink: "0",
+      });
+      const button = el("button", {
+        font: "inherit",
+        fontWeight: "600",
+        lineHeight: "16px",
+        padding: "0 5px",
+        borderRadius: "5px",
+        border: "1px solid",
+        whiteSpace: "nowrap",
+        background: "rgba(152,91,218,.12)",
+      });
+      button.type = "button";
+      button.dataset.bowCredit = "true";
+      button.addEventListener("click", () => {
+        useBowCredit = !useBowCredit;
+        renderView(ViewData.get());
+      });
+      bowControls.append(
+        button,
+        el("span", { minWidth: "0", color: "#ccc6dc" }),
+      );
+    }
+    if (!bowControls.isConnected) playersListEl.before(bowControls);
+    const [button, note] = bowControls.children;
+    const raw = langText("原始伤害", "Raw damage");
+    const estimate = langText("弓增伤 · 估算", "Bow credit · Est.");
+    button.disabled = !ready;
+    button.setAttribute("aria-pressed", String(adjusted));
+    button.style.color = adjusted ? "#e0bfff" : "#c6c9d0";
+    button.style.cursor = ready ? "pointer" : "default";
+    button.textContent = adjusted ? estimate : raw;
+    const status = ready
+      ? adjusted
+        ? langText("紫色为弓增伤", "Purple = bow credit")
+        : langText("点击查看估算", "Click for estimate")
+      : bow.status === "pending"
+        ? langText("正在估算弓增伤…", "Estimating bow credit…")
+        : bow.status === "missing"
+          ? langText("缺少弓增伤数据", "Bow data unavailable")
+          : langText("弓增伤估算失败", "Bow estimate failed");
+    note.textContent =
+      bow.template && ready
+        ? langText("含职业模板 · ", "Class templates · ") + status
+        : status;
+    bowControls.title = ready
+      ? langText(
+          `点击切换到${adjusted ? raw : estimate}。同图同难度模拟 2 小时，按每人受诅咒影响的增伤比例折算。紫色是从队友归给弓的增量，队伍总伤害不变。`,
+          `Switch to ${adjusted ? raw : estimate}. A 2-hour simulation on the same map and tier estimates each ally’s damage gain from Curse. Purple shows damage credited to the bow. Team damage stays unchanged.`,
+        )
+      : status;
+    button.setAttribute("aria-description", bowControls.title);
+    return adjusted ? bow.players : null;
+  }
+
   function renderView(view) {
+    const credited = bowRanking(view);
     refreshSegmentSelect(segmentSelect);
     refreshModeTabs();
     refreshToolbarLanguage();
@@ -1506,10 +1593,11 @@ const KikiMeter = (() => {
               0,
             )
           : view.teamDamage;
-    const rows = (view.players || [])
+    const rows = (credited || view.players || [])
       .map((p) => ({
         name: p.name,
         synthetic: p.synthetic,
+        bow: credited && (p.bowAdded > 0 || p.bowGiven > 0) ? p : null,
         value:
           mainMode === "hps"
             ? Number(p.healing) || 0

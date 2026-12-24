@@ -545,6 +545,34 @@ const DamageBreakdownTooltip = (() => {
       (row.breakdownTitle || langText("伤害构成", "Damage Breakdown"));
     header.append(classIcon, headerText);
     popup.appendChild(header);
+    if (row.bow) {
+      const { rawDamage, bowAdded, bowGiven, bowLines } = row.bow;
+      const amount = (v) => Number(v.toFixed(2)).toLocaleString();
+      const summary = el("div", {
+        padding: "5px 8px",
+        background: "rgba(139,71,204,.15)",
+        color: "#e8d6ff",
+        fontVariantNumeric: "tabular-nums",
+        lineHeight: "1.5",
+        overflowWrap: "anywhere",
+      });
+      const parts = [langText("原始伤害 ", "Raw damage ") + amount(rawDamage)];
+      if (bowAdded > 0)
+        parts.push(langText("弓增伤 +", "Bow credit +") + amount(bowAdded));
+      if (bowGiven > 0)
+        parts.push(langText("归给弓 −", "To bow −") + amount(bowGiven));
+      summary.textContent = parts.join(" · ");
+      for (const source of bowLines || []) {
+        const item = el("div", { color: "#c6aedf" });
+        item.textContent =
+          langText("来自 ", "From ") +
+          source.name +
+          "  +" +
+          amount(source.amount);
+        summary.appendChild(item);
+      }
+      popup.appendChild(summary);
+    }
     const items = Array.isArray(row.breakdown) ? row.breakdown : [];
     const max = items.length
       ? Math.max(...items.map((item) => Number(item.value) || 0), 1)
@@ -664,7 +692,7 @@ const DamageBreakdownTooltip = (() => {
   function update(rows) {
     if (!popup) return false;
     const row = (rows || []).find((item) => item.name === playerName);
-    if (row && Array.isArray(row.breakdown)) render(row);
+    if (row && (Array.isArray(row.breakdown) || row.bow)) render(row);
     else close();
     return !!popup;
   }
@@ -1086,6 +1114,17 @@ function renderDetailsRows(container, rows, rerender) {
       background: `linear-gradient(90deg,${cls.color}d9,${cls.color}70)`,
       boxShadow: `inset 0 0 5px ${cls.color}`,
     });
+    if (r.bow?.bowAdded > 0 && r.value > 0) {
+      const segment = el("div", {
+        position: "absolute",
+        inset: "0 0 0 auto",
+        width: Math.min(100, (100 * r.bow.bowAdded) / r.value).toFixed(2) + "%",
+        background: "linear-gradient(90deg,#8d47d6,#c482ff)",
+        boxShadow: "inset 1px 0 #e9cbff",
+      });
+      segment.dataset.bowAdded = String(r.bow.bowAdded);
+      bar.appendChild(segment);
+    }
     const content = el("div", {
       position: "absolute",
       inset: "0",
@@ -1137,7 +1176,7 @@ function renderDetailsRows(container, rows, rerender) {
       `${formatDamage(r.value)}（${formatRate(r.ps)} ${r.rateLabel || "DPS"}，${r.pct.toFixed(1)}%）`,
       `${formatDamage(r.value)} (${formatRate(r.ps)} ${r.rateLabel || "DPS"}, ${r.pct.toFixed(1)}%)`,
     );
-    if (Array.isArray(r.breakdown)) {
+    if (Array.isArray(r.breakdown) || r.bow) {
       line.title =
         r.breakdownHover ||
         (Settings.getLanguage() === "en"

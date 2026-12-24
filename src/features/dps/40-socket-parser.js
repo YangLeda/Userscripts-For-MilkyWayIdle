@@ -6,6 +6,7 @@ import {
   DamageSources,
   TakenSources,
 } from "./10-combat-sources.js";
+import { resetBow, startBow } from "./bow-credit.js";
 import { Capture, Diagnostics, Session } from "./20-session.js";
 
 const COMBAT_STYLES = new Set(["stab", "slash", "smash", "ranged", "magic"]);
@@ -2182,6 +2183,7 @@ const SocketHook = (() => {
     lastGuildSnapshotSignature = "";
   }
 
+  let partyZone;
   function processNewBattle(p) {
     // 公会试炼与普通战斗可以同时进行。试炼模式已经确认后收到的 new_battle
     // 属于并行普通战斗，不能改写试炼标识、清空试炼怪物基线或重置 Session。
@@ -2331,6 +2333,14 @@ const SocketHook = (() => {
         },
       }),
     );
+    if (!parallelGuildBattle && !isInLabyrinth)
+      startBow(
+        Session.getMeta().id,
+        p,
+        classes,
+        partyZone,
+        ClassSystem.weaponHridFromPlayer,
+      );
   }
 
   function processBattleUpdated(p) {
@@ -2837,6 +2847,14 @@ const SocketHook = (() => {
           detail: { characterId: nextCharacterId, previousCharacterId },
         }),
       );
+    }
+    if (obj.type === "init_character_data" || obj.type === "party_updated") {
+      if (obj.type === "init_character_data") resetBow();
+      const party = messageData.partyInfo?.party ?? messageData.party;
+      partyZone = party && {
+        actionHrid: party.actionHrid,
+        difficultyTier: party.difficultyTier,
+      };
     }
     const guildSnapshot =
       obj.type === "init_character_data" ||
