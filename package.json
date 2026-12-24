@@ -1,6 +1,6 @@
 {
   "name": "mwitools-userscript",
-  "version": "26.4.27",
+  "version": "26.4.28",
   "private": true,
   "type": "module",
   "scripts": {

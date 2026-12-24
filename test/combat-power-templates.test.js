@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { gunzipSync } from "node:zlib";
 
-import { templateBuilds } from "../scripts/generate-combat-templates.mjs";
+import { templateBuild } from "../scripts/generate-combat-templates.mjs";
 import { references } from "../src/features/combat-power/reference.js";
 import { combatTemplates } from "../src/features/combat-power/templates.js";
 
@@ -13,10 +11,6 @@ const folder = "../src/features/combat-power/";
 const bytes = await readFile(
   new URL(folder + "snapshot.json", import.meta.url),
 );
-const { anchors } = JSON.parse(
-  gunzipSync(Buffer.from(JSON.parse(bytes).scenarios, "base64")),
-);
-
 test("ten comparison rows use the installed combat snapshot and are independent of the scoring references", async () => {
   const content = await readFile(
     new URL(folder + "templates.js", import.meta.url),
@@ -31,7 +25,14 @@ test("ten comparison rows use the installed combat snapshot and are independent 
   }
 });
 
-test("comparison builds preserve the top tier, empty all rune slots and use the three correct level 100 rotations", () => {
+test("one top-tier loadout keeps original skills in order, including the aura, at level 100", () => {
+  const skills = [
+    "fierce_aura",
+    "frenzy",
+    "berserk",
+    "precision",
+    "fracturing_impact",
+  ];
   const original = {
     levels: { melee: 170 },
     equipment: { weapon: { enhancementLevel: 15 }, belt: {} },
@@ -40,38 +41,89 @@ test("comparison builds preserve the top tier, empty all rune slots and use the 
     guildBuffs: { force: 5 },
     characterTalismans: [{}],
     talismanCombatStats: { attackSpeed: 0.1 },
+    abilities: skills.map((name, i) => ({
+      abilityHrid: "/abilities/" + name,
+      level: 70 + i,
+    })),
   };
   const saved = globalThis.structuredClone(original);
-  for (const [index, role] of Object.keys(references).entries()) {
-    const ref = references[role],
-      anchor = anchors[index];
-    const builds = templateBuilds(original, ref, anchor);
-    for (const build of Object.values(builds)) {
-      for (const field of [
-        "levels",
-        "houseRooms",
-        "achievements",
-        "guildBuffs",
-      ])
-        assert.deepEqual(build[field], original[field]);
-      assert.deepEqual(build.equipment.weapon, original.equipment.weapon);
-      assert.deepEqual(build.equipment.belt, {
-        itemHrid: "/items/orions_belt_refined",
-        enhancementLevel: 14,
-      });
-      assert.deepEqual(build.characterTalismans, []);
-      assert.equal(build.talismanCombatStats, undefined);
-      assert.ok(build.abilities.every((a) => a === null || a.level === 100));
-    }
-    const skills = (build) =>
-      build.abilities.map((a) => a?.abilityHrid ?? null);
-    assert.deepEqual(skills(builds.attack), [null, ...ref.skills]);
-    assert.deepEqual(skills(builds.defense), anchor.defense);
-    assert.deepEqual(skills(builds.healing), anchor.healing);
-    if (role === "shield")
-      assert.ok(
-        skills(builds.defense).includes("/abilities/fracturing_impact"),
-      );
-  }
+  const build = templateBuild(original);
+  for (const field of ["levels", "houseRooms", "achievements", "guildBuffs"])
+    assert.deepEqual(build[field], original[field]);
+  assert.deepEqual(build.equipment.weapon, original.equipment.weapon);
+  assert.deepEqual(build.equipment.belt, {
+    itemHrid: "/items/orions_belt_refined",
+    enhancementLevel: 14,
+  });
+  assert.deepEqual(build.characterTalismans, []);
+  assert.equal(build.talismanCombatStats, undefined);
+  assert.deepEqual(
+    build.abilities,
+    original.abilities.map((a) => ({ ...a, level: 100 })),
+  );
   assert.deepEqual(original, saved);
+  const swapped = globalThis.structuredClone(original);
+  [swapped.abilities[1], swapped.abilities[3]] = [
+    swapped.abilities[3],
+    swapped.abilities[1],
+  ];
+  assert.deepEqual(
+    templateBuild(swapped).abilities,
+    swapped.abilities.map((a) => ({ ...a, level: 100 })),
+  );
+});
+
+test("missing and duplicate comparison skills fail instead of substituting a scoring rotation", () => {
+  const abilities = references.mace.skills.map((abilityHrid) => ({
+    abilityHrid,
+  }));
+  assert.throws(() => templateBuild({ abilities }), /four ordinary slots/);
+  assert.throws(
+    () => templateBuild({ abilities: [null, ...abilities] }),
+    /Missing top-tier skill/,
+  );
+  assert.throws(
+    () => templateBuild({ abilities: [abilities[0], ...abilities] }),
+    /Duplicate top-tier skill/,
+  );
+});
+
+test("a pure damage mace has zero comparison healing but its maximum healing reference is retained", () => {
+  assert.equal(combatTemplates.mace[2], 0);
+  assert.equal(references.mace.healing, 55.29228515625);
+  assert.ok(combatTemplates.nature[2] > 0);
+  assert.ok(combatTemplates.sword[2] > 0);
+});
+
+test("fire uses a single offensive comparison loadout and retains its healing reference", () => {
+  const original = {
+    name: "fire",
+    abilities: [
+      "mystic_aura",
+      "quick_aid",
+      "firestorm",
+      "flame_blast",
+      "fireball",
+    ].map((id) => ({
+      abilityHrid: "/abilities/" + id,
+      level: 70,
+    })),
+  };
+  const saved = globalThis.structuredClone(original);
+  assert.deepEqual(
+    templateBuild(original).abilities,
+    [
+      "mystic_aura",
+      "elemental_affinity",
+      "flame_blast",
+      "firestorm",
+      "fireball",
+    ].map((id) => ({
+      abilityHrid: "/abilities/" + id,
+      level: 100,
+    })),
+  );
+  assert.deepEqual(original, saved);
+  assert.equal(combatTemplates.fire[2], 0);
+  assert.ok(references.fire.healing > 0);
 });

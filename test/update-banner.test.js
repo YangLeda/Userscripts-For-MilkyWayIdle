@@ -106,38 +106,44 @@ test("latest version alone does not trigger an important update", () => {
   );
 });
 
-test("the latest version retains the 26.4.23 important update threshold", () => {
+test("the 26.4.28 important update prompts earlier versions only", () => {
   const releaseManifest = JSON.parse(
     readFileSync(new URL("../release-manifest.json", import.meta.url), "utf8"),
   );
   const { version } = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   );
+  localStorage.clear();
   assert.equal(releaseManifest.latestVersion, version);
-  assert.equal(releaseManifest.importantVersion, "26.4.23");
-  assert.match(releaseManifest.title.zh, /26\.4\.23 重要更新/);
-  assert.match(releaseManifest.title.en, /Important MWITools 26\.4\.23 update/);
-  assert.match(releaseManifest.message.zh, /后台挂机战斗.*内存.*刷新/);
+  assert.equal(releaseManifest.importantVersion, "26.4.28");
+  assert.match(releaseManifest.title.zh, /26\.4\.28 重要更新/);
+  assert.match(releaseManifest.title.en, /Important MWITools 26\.4\.28 update/);
+  assert.match(releaseManifest.message.zh, /头部参考.*实战技能.*治疗.*刷新/);
   assert.match(
     releaseManifest.message.en,
-    /background combat.*memory.*refresh/is,
+    /one combat loadout.*healing.*refresh/i,
   );
-  for (const version of ["26.4.5", "26.4.18", "26.4.21", "26.4.22"]) {
-    assert.equal(
-      runtime.api.shouldShowImportantUpdate(releaseManifest, version),
-      true,
-    );
-  }
   for (const installed of [
+    "26.4.5",
+    "26.4.18",
+    "26.4.21",
+    "26.4.22",
     "26.4.23",
     "26.4.24",
     "26.4.25",
     "26.4.26",
-    version,
+    "26.4.27",
   ]) {
+    assert.equal(
+      runtime.api.shouldShowImportantUpdate(releaseManifest, installed),
+      true,
+    );
+  }
+  for (const installed of ["26.4.28", "26.4.29", version]) {
     assert.equal(
       runtime.api.shouldShowImportantUpdate(releaseManifest, installed),
       false,
     );
   }
+  assert.equal(runtime.api.shouldShowImportantUpdate(releaseManifest), false);
 });

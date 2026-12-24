@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "latestVersion": "26.4.27",
-  "importantVersion": "26.4.23",
+  "latestVersion": "26.4.28",
+  "importantVersion": "26.4.28",
   "title": {
-    "zh": "MWITools 26.4.23 重要更新",
-    "en": "Important MWITools 26.4.23 update"
+    "zh": "MWITools 26.4.28 重要更新",
+    "en": "Important MWITools 26.4.28 update"
   },
   "message": {
-    "zh": "修复后台挂机战斗消息堆积及多处内存持续增长，限制 DPS 历史、玩家缓存和采集数据，清理旧存储。建议更新到 26.4.23，并刷新所有已打开的游戏标签页。",
-    "en": "Fixes background combat message backlogs and several causes of growing memory use. Bounds DPS history, player caches and captures, and cleans up legacy storage. Update to 26.4.23 and refresh all open game tabs."
+    "zh": "战斗分的五项头部参考现已统一采用同一套实战技能，修正了锤、火法等职业的治疗参考值。请更新到 26.4.28 并刷新游戏页面。",
+    "en": "All five combat scores now use one combat loadout per class for the top reference. This corrects healing comparisons for mace, fire mage and other classes. Update to 26.4.28 and refresh the game page."
   }
 }

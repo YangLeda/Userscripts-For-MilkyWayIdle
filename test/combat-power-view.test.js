@@ -136,6 +136,10 @@ test("independent radar help has localized formulas and returns focus on Escape"
       method.textContent,
       isZH ? /当前 − 头部参考/ : /current − top reference/i,
     );
+    assert.match(
+      method.textContent,
+      isZH ? /五项共用一套实战技能.*100 级/ : /one combat loadout.*level 100/,
+    );
     assert.doesNotMatch(method.textContent, /模板|top build/i);
 
     assert.equal(help.getAttribute("aria-expanded"), "true");
@@ -299,7 +303,7 @@ test("hover shows all five comparisons and the signed difference without loading
         ),
       );
     visible(false);
-    const delta = ["+7.76", "−4.16", "−36.80", "−2.80", "−3.37"];
+    const delta = ["+7.76", "−4.16", "+10.95", "−2.80", "−3.37"];
     for (const item of items) {
       item.dispatchEvent(new Event("pointerenter"));
       visible(true);
@@ -310,12 +314,30 @@ test("hover shows all five comparisons and the signed difference without loading
           id >= 3 ? (zh ? "个百分点" : "pp") : zh ? "分" : "pts",
         ),
       );
-      for (const number of ["55.44", "42.66", "55.10", "15.40%", "18.37%"])
+      for (const number of ["55.44", "42.66", "7.35", "15.40%", "18.37%"])
         assert.ok(ghosts.some((g) => g.textContent.includes(number)));
       item.dispatchEvent(new Event("pointerleave"));
       visible(false);
     }
     assert.equal(calls, 1);
+  }
+});
+
+test("mace compares actual healing to zero, even if the player equips a heal", () => {
+  const root = panel();
+  for (const h of [0, 19.17]) {
+    const values = [54.52, 40.66, h, 17.43, 0];
+    root.innerHTML = combatPowerHtml({ role: "mace", values, raw: values });
+    const metric = root.querySelector('[data-metric="2"]');
+    assert.equal(
+      metric.querySelector(".mwi-power-ghost").textContent,
+      "头部参考 0",
+    );
+    assert.ok(metric.dataset.delta.endsWith(h ? "+19.17 分" : "0.00 分"));
+    assert.deepEqual(
+      coordinates(root.querySelector("polygon.mwi-power-ghost"))[0],
+      [160, 146],
+    );
   }
 });
 

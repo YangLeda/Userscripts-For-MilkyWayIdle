@@ -341,7 +341,7 @@ function methodHtml(isZH) {
     `<div style="margin-top:5px"><strong style="color:${colors[i]}">${labels[i]}</strong> ${value}</div>`;
   return `${personal}${row(0, attack)}${row(1, defense)}<div style="color:#afc3d8">${hp}</div>${row(2, healing)}
     <div style="margin-top:7px;padding-top:7px;border-top:1px solid #324154">${support}</div>${row(3, offense)}${row(4, guard)}
-    <div style="margin-top:7px;color:#b9cce1">${isZH ? "悬停或聚焦任意分数可对照五项。虚线为同职业头部参考（技能 100 级，精炼猎户腰带 +14，无符石）。差值 = 当前 − 头部参考。点按固定，再次点按或按 Esc 收起。" : "Hover or focus a score to compare all five. Dashes show the top reference for this class (level 100 skills, refined Orion’s Belt +14, no talismans). Difference = current − top reference. Tap to pin, tap again or press Esc to close."}</div>`;
+    <div style="margin-top:7px;color:#b9cce1">${isZH ? "悬停或聚焦任意分数可对照五项。虚线为同职业头部参考。五项共用一套实战技能，光环和普通技能均为 100 级，精炼猎户腰带 +14，无符石。差值 = 当前 − 头部参考。点按固定，再次点按或按 Esc 收起。" : "Hover or focus a score to compare all five. Dashes show the top reference for this class. All five use one combat loadout with a level 100 aura and skills, refined Orion’s Belt +14 and no talismans. Difference = current − top reference. Tap to pin, tap again or press Esc to close."}</div>`;
 }
 
 // Keep the native help button outside the lazy simulation toggle.

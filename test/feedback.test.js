@@ -429,8 +429,29 @@ test("the shared Ctrl tooltip announcement is red, bold, and underlined", () => 
   scope.cleanup();
 });
 
-test("26.4.27 announces class comparisons and how party damage attribution works", () => {
+test("26.4.28 announces the single-loadout comparison as an important update", () => {
   const release = ANNOUNCEMENTS[0];
+  assert.equal(release.version, "26.4.28");
+  assert.equal(release.publishedAt, "2026-12-24");
+  assert.match(release.title.zh, /重要更新/);
+  assert.match(release.title.en, /important update/);
+  assert.equal(release.body.zh.length, release.body.en.length);
+  assert.match(release.body.zh[0], /头部参考.*一套实战技能.*100 级/);
+  assert.match(
+    release.body.en[0],
+    /one combat loadout.*top reference.*level 100/,
+  );
+  assert.match(release.body.zh[1], /锤和火法.*治疗参考值为 0/);
+  assert.match(
+    release.body.en[1],
+    /mace and fire mage.*healing reference is 0/,
+  );
+  assert.match(release.body.zh[2], /个人评分公式.*满分参照保持不变/);
+  assert.match(release.body.en[2], /Personal scoring formulas.*stay the same/);
+});
+
+test("26.4.27 announces class comparisons and how party damage attribution works", () => {
+  const release = ANNOUNCEMENTS.find(({ version }) => version === "26.4.27");
   assert.equal(release.version, "26.4.27");
   assert.equal(release.publishedAt, "2026-12-24");
   assert.equal(release.body.zh.length, release.body.en.length);
@@ -496,7 +517,7 @@ test("26.4.23 announces memory fixes as an important update", () => {
   assert.match(release.body.en.join("\n"), /Background combat.*backlog/);
 });
 
-test("announcement history preserves each release separately through 26.4.27", () => {
+test("announcement history preserves each release separately through 26.4.28", () => {
   const history = ANNOUNCEMENTS.slice(
     ANNOUNCEMENTS.findIndex(({ version }) => version === "26.4.23"),
   );
@@ -530,6 +551,7 @@ test("announcement history preserves each release separately through 26.4.27", (
   assert.deepEqual(
     ANNOUNCEMENTS.map(({ version }) => version),
     [
+      "26.4.28",
       "26.4.27",
       "26.4.26",
       "26.4.25",

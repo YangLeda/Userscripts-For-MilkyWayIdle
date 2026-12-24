@@ -1,5 +1,26 @@
 [
   {
+    "id": "26.4.28",
+    "version": "26.4.28",
+    "publishedAt": "2026-12-24",
+    "title": {
+      "zh": "26.4.28 重要更新",
+      "en": "Version 26.4.28 important update"
+    },
+    "body": {
+      "zh": [
+        "战斗分的五项「头部参考」现在按每个职业的一套实战技能计算，光环和普通技能均为 100 级。",
+        "火法改用元素增幅、熔岩爆裂、火焰风暴和火球。锤和火法的这套配置都没有为队友提供治疗，治疗参考值为 0。",
+        "本次只调整头部参考。个人评分公式和各职业的满分参照保持不变。"
+      ],
+      "en": [
+        "All five combat scores now use one combat loadout per class for the top reference. The aura and all four regular skills are level 100.",
+        "Fire mage now uses Elemental Affinity, Flame Blast, Firestorm and Fireball. The mace and fire mage loadouts heal no teammates, so their healing reference is 0.",
+        "Only the top reference has changed. Personal scoring formulas and full-score benchmarks for each class stay the same."
+      ]
+    }
+  },
+  {
     "id": "26.4.27",
     "version": "26.4.27",
     "publishedAt": "2026-12-24",
