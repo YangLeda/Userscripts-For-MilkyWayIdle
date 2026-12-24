@@ -1,0 +1,165 @@
+--- a/queue.rs
++++ b/queue.rs
+@@ -12,5 +12,5 @@
+     AutoAttack { source: UnitId },
+     ConsumableTick { source: UnitId, drink: bool, slot: usize, total: f64, current: f64 },
+-    Dot { source_ref: UnitId, target: UnitId, damage: f64, total: f64, current: f64, curse_bonus: f64, curse_layers: f64, curse_owners: [f64;11] },
++    Dot { source_ref: UnitId, target: UnitId, damage: f64, total: f64, current: f64, curse_bonus: f64, curse_layers: f64, curse_owners: [f64;11], contribution: Option<Box<crate::sim::attribution::Snapshot>> },
+     CheckBuffExpiration { source: UnitId },
+     RegenTick,
+--- a/sim.rs
++++ b/sim.rs
+@@ -16,4 +16,5 @@
+ pub mod personal;
+ pub mod defense;
++pub mod attribution;
+ pub use research::Research;
+
+@@ -268,4 +269,5 @@
+     aux: Option<Box<assist::Aux>>,
+     pub(crate) exact_limit: bool,
++    pub(crate) ledger: Option<Box<attribution::Ledger>>,
+     bench: personal::Bench,
+     defense: Option<defense::Defense>,
+@@ -387,4 +389,5 @@
+     curse_snapshot_layers: f64,
+     curse_owners: [f64;11],
++    contribution: Option<Box<attribution::Snapshot>>,
+     did_hit: bool,
+     thorn_damage: f64,
+@@ -443,4 +446,5 @@
+             aux: None,
+             exact_limit: false,
++            ledger: None,
+             bench: Default::default(),
+             defense: None,
+@@ -924,6 +928,6 @@
+                 current,
+                 curse_bonus,
+-                curse_layers, curse_owners,
+-            } => self.on_dot(source_ref, target, damage, total, current, curse_bonus, curse_layers, curse_owners)?,
++                curse_layers, curse_owners, contribution,
++            } => self.on_dot(source_ref, target, damage, total, current, curse_bonus, curse_layers, curse_owners, contribution)?,
+             Ev::CheckBuffExpiration { source } => {
+                 self.units[source].remove_expired(self.time);
+@@ -1482,9 +1486,9 @@
+         let may_spend_overkill = may_spend_overkill && kind.spends_overkill();
+         let report = !self.ranking_only;
+-        let credit = report || self.study;
++        let credit = (report || self.study) && self.ledger.is_none();
+         let phase = if report { self.phase_name() } else { String::new() };
+         let boss_wave = phase != "normal";
+         let curse_unique = self.u_curse;
+-        let (target_layers, source_layers, target_owners, source_owners) = if credit {
++        let (target_layers, source_layers, target_owners, source_owners) = if credit || self.ledger.is_some() {
+             (self.live_curse_layers(tgt), self.live_curse_layers(src),
+              self.owners.get(&tgt).copied().unwrap_or_default(),
+@@ -1618,4 +1622,5 @@
+         let mut dmg = 0.0;
+         let mut curse_bonus = 0.0;
++        let mut contribution = None;
+         let mut thorn = 0.0;
+         let mut thorn_crit = false;
+@@ -1627,4 +1632,26 @@
+             let carried = if may_spend_overkill { std::mem::take(&mut e.overkill_store) } else { 0.0 };
+             dmg = js::min(de + carried, t.d.hp);
++            if let Some(ledger) = &mut self.ledger {
++                let damage_type = if dragonbreath { DType::Dragonbreath } else { dtype };
++                let dot = eff.filter(|_| kind != AttackKind::Echo).map_or(0., |x| x.dot_ratio);
++                contribution = ledger.hit(src, e, t, damage_type, target_curse, &target_owners, dmg, dot,
++                    |aura, taken| {
++                        let boost = if dragonbreath { 1. + t.s[DAMAGE_TAKEN] - taken }
++                            else { direct_damage_boost(e, t, kind, t.s[DAMAGE_TAKEN] - taken) };
++                        let (mut low, mut high) = (lo, hi);
++                        if aura > 0. {
++                            low = (c - aura) * (1. + n_flat + j);
++                            high = (c - aura) * (j_ratio * s + n_flat + j);
++                            if kind.is_auto() { low = low.max(e.s[CONSISTENCY] * high); }
++                            if is_crit { high *= 1. + pe; low = high; }
++                            low *= strength;
++                            high *= strength;
++                            let mut unused_pen = base_pen;
++                            kind.apply_last_target(&mut low, &mut high, &mut unused_pen);
++                        }
++                        let roll = random_int(&mut shadow_rng.clone(), low * boost, high * boost);
++                        js::min((w * roll).ceil().max(0.) + carried, t.d.hp)
++                    });
++            }
+         if let Some(d)=&mut self.defense {if tgt==0 {d.record(self.time, dtype as usize, de+carried,dmg);}}
+             // Estimate this hit's marginal damage only. Keep crit, roll, stored
+@@ -1708,4 +1735,14 @@
+             let ge = (w * fe).ceil();
+             thorn = js::min(ge, e.d.hp);
++            if let Some(ledger) = &mut self.ledger {
++                ledger.hit(tgt, t, e, dtype, source_curse, &source_owners, thorn, 0., |aura, taken| {
++                    let base = (1. + amplify - aura) * task_damage_multiplier(t) * smite_multiplier(t, e)
++                        * t.d.defensive_max_damage * (1. + g / 100.) * p;
++                    let max = base * (1. + e.s[DAMAGE_TAKEN] - taken);
++                    let (low, high) = if crit { let d = max * (1. + t.s[CRITICAL_DAMAGE]); (d, d) } else { (1., max) };
++                    let roll = random_int(&mut shadow_rng.clone(), low, high);
++                    js::min((w * roll).ceil(), e.d.hp)
++                });
++            }
+         if let Some(d)=&mut self.defense {if src==0 {d.record(self.time,dtype as usize,ge,thorn);}}
+             if report && t.is_player && !e.is_player && thorn > 0.0 {
+@@ -1755,4 +1792,14 @@
+                 // The retaliation rolls above still occur after lethal thorns, but remove no HP.
+                 ret = js::min(vi, e.d.hp.max(0.0)).max(0.0);
++                if let Some(ledger) = &mut self.ledger {
++                    ledger.hit(tgt, t, e, DType::Physical, source_curse, &source_owners, ret, 0., |aura, taken| {
++                        let base = (1. + t.s[PHYSICAL_AMPLIFY] - aura) * task_damage_multiplier(t)
++                            * smite_multiplier(t, e) * (1. + e.s[DAMAGE_TAKEN] - taken) * t.s[RETALIATION];
++                        let max = base * (t.d.defensive_max_damage + ge);
++                        let (low, high) = if crit { let d = max * (1. + t.s[CRITICAL_DAMAGE]); (d, d) } else { (base * ge, max) };
++                        let roll = random_int(&mut shadow_rng.clone(), low, high);
++                        js::min((ee * roll).ceil(), e.d.hp.max(0.)).max(0.)
++                    });
++                }
+         if let Some(d)=&mut self.defense {if src==0 && e.d.hp>0. {d.record(self.time,0,vi,ret);}}
+                 if report && t.is_player && !e.is_player && ret > 0.0 {
+@@ -1802,4 +1849,5 @@
+             curse_snapshot_layers: target_layers,
+             curse_owners: target_owners,
++            contribution,
+             did_hit: hit,
+             thorn_damage: thorn,
+@@ -2126,8 +2174,11 @@
+     }
+
+-    fn on_dot(&mut self, source_ref: UnitId, target: UnitId, damage: f64, total: f64, current: f64, curse_bonus: f64, curse_layers: f64, curse_owners: [f64;11]) -> Result<(), SimErr> {
++    fn on_dot(&mut self, source_ref: UnitId, target: UnitId, damage: f64, total: f64, current: f64, curse_bonus: f64, curse_layers: f64, curse_owners: [f64;11], contribution: Option<Box<attribution::Snapshot>>) -> Result<(), SimErr> {
+         let phase = if self.ranking_only { String::new() } else { self.phase_name() };
+         let t = calc_tick(damage, total, current);
+         let i = js::min(t, self.units[target].d.hp);
++        if let (Some(ledger), Some(snapshot)) = (&mut self.ledger, &contribution) {
++            ledger.tick(source_ref, snapshot, total, current, i);
++        }
+         if let Some(d)=&mut self.defense {if target==0 {d.record(self.time,5,t,i);}}
+         if !self.ranking_only && self.units[source_ref].is_player && !self.units[target].is_player && i > 0.0 {
+@@ -2170,5 +2221,5 @@
+                     current: current + 1.0,
+                     curse_bonus,
+-                    curse_layers, curse_owners,
++                    curse_layers, curse_owners, contribution,
+                 },
+             );
+@@ -3083,5 +3134,5 @@
+         kind: AttackKind, may_spend_overkill: bool, own_hit_killed: &mut bool,
+     ) -> Result<AttackOut, SimErr> {
+-        let hit = self.process_attack_scaled(source, target, Some(effect), kind, 1.0, may_spend_overkill)?;
++        let mut hit = self.process_attack_scaled(source, target, Some(effect), kind, 1.0, may_spend_overkill)?;
+         let is_echo = matches!(kind, AttackKind::Echo);
+         let is_blaze = matches!(ability.hrid.as_ref(), "blaze" | "/abilities/blaze");
+@@ -3107,4 +3158,5 @@
+                     curse_bonus: hit.curse_bonus * effect.dot_ratio, curse_layers: hit.curse_snapshot_layers,
+                     curse_owners: hit.curse_owners, total: effect.dot_duration / DOT_TICK, current: 1.0,
++                    contribution: hit.contribution.take(),
+                 });
+             }
+@@ -3404,5 +3456,5 @@
+   sim.apply_capped_debuff(target,0.022,true,4);assert_eq!(sim.owners[&target],snapshot);
+   sim.time+=15e9;sim.process(Ev::CurseExp{source:target,amount:0.11}).unwrap();assert_eq!(sim.live_curse_layers(target),0.);
+-  sim.units[target].d.hp=1000.;sim.transfers=[[0.;11];11];sim.on_dot(0,target,100.,1.,1.,10.,5.,snapshot).unwrap();assert!((sim.transfers[0][2]-6.).abs()<1e-10);assert!((sim.transfers[0][4]-4.).abs()<1e-10);
++  sim.units[target].d.hp=1000.;sim.transfers=[[0.;11];11];sim.on_dot(0,target,100.,1.,1.,10.,5.,snapshot,None).unwrap();assert!((sim.transfers[0][2]-6.).abs()<1e-10);assert!((sim.transfers[0][4]-4.).abs()<1e-10);
+  }
+  #[test]fn self_contribution_is_not_transferred(){let mut m=[[0.;11];11];allocate(&mut m,2,10.,[0.,0.,0.066,0.,0.044,0.,0.,0.,0.,0.,0.]);assert_eq!(m[2][2],0.);assert!((m[2][4]-4.).abs()<1e-10);}

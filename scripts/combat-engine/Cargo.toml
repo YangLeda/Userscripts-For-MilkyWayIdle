@@ -14,6 +14,11 @@ smallvec = "1"
 libm = "0.2"
 [features]
 prof = []
+regression = []
+[[bin]]
+name = "party-control"
+path = "src/party-control.rs"
+required-features = ["regression"]
 [profile.release]
 opt-level = 3
 lto = "fat"

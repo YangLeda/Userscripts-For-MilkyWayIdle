@@ -19,8 +19,11 @@ def import_sources(upstream):
     assist=upstream/'assist/engine/src'
     personal=upstream/'personal/src'
     defense=upstream/'defense/engine/src'
-    for name in ('lib.rs','data.rs','js.rs','prof.rs','result.rs','stats.rs','trial.rs','unit.rs','sim/consumable_schedule.rs','sim/observation.rs','sim/research.rs'):
+    for name in ('data.rs','js.rs','prof.rs','result.rs','stats.rs','trial.rs','unit.rs','sim/consumable_schedule.rs','sim/observation.rs','sim/research.rs'):
         write(SRC/name,(assist/name).read_bytes())
+    lib=(assist/'lib.rs').read_text()
+    lib=added(lib,'#[cfg(target_arch = "wasm32")]\nmod wasm;', '#[cfg(any(target_arch = "wasm32",feature="regression"))]\npub mod wasm;')
+    write(SRC/'lib.rs',lib.encode())
     q=(assist/'queue.rs').read_text()
     method=(personal/'queue.rs').read_text().rsplit('impl Queue {',1)[1]
     write(SRC/'queue.rs',(q+'\nimpl Queue {'+method).encode())
@@ -135,16 +138,24 @@ def import_sources(upstream):
 '''
     write(SRC/'sim/assist.rs',s.encode())
 
-def build():
+    # Only patch the imported, throwaway copy. No fuzzy application across upstream revisions.
+    write(SRC/'sim/attribution.rs',(D/'attribution.rs').read_bytes())
+    subprocess.run(['patch','-f','-F','0','-p1','-i',str(D/'attribution.patch')],cwd=SRC,check=True)
+
+def build(regression=False):
     env=dict(os.environ,CARGO_TARGET_DIR=str(P/'target'),CARGO_PROFILE_RELEASE_OPT_LEVEL='3')
     # Rust panic locations should not contain local home directories.
     env['CARGO_ENCODED_RUSTFLAGS']='\x1f'.join((
         f'--remap-path-prefix={Path.home()}=/home/build',
         f'--remap-path-prefix={P}=/power',
     ))
-    subprocess.run(['cargo','build','--locked','--manifest-path',str(P/'Cargo.toml'),'--target','wasm32-unknown-unknown','--lib','--release','-j','3'],check=True,env=env)
+    cmd=['cargo','build','--locked','--manifest-path',str(P/'Cargo.toml'),'--release','-j','3']
+    if regression:
+        cmd.extend(['--features','regression'])
+        subprocess.run(cmd+['--bin','party-control'],check=True,env=env)
+    subprocess.run(cmd+['--target','wasm32-unknown-unknown','--lib'],check=True,env=env)
     wasm=P/'target/wasm32-unknown-unknown/release/mwi_engine.wasm'
-    out=P/'power.wasm'
+    out=P/('regression.wasm' if regression else 'power.wasm')
     data=wasm.read_bytes()
     if os.environ.get('POWER_WASM_OPT') and (opt:=shutil.which('wasm-opt')):
         tmp=P/'target/power-opt.wasm'
@@ -155,9 +166,11 @@ def build():
 if __name__=='__main__':
     ap=argparse.ArgumentParser()
     ap.add_argument('simulator',type=Path,help='Simulator checkout with the 0.4.16 work/five26 snapshots')
+    ap.add_argument('--regression',action='store_true',help='Build separate native and WASM diagnostic binaries with 48-hour support')
     arg=ap.parse_args()
     for name in ('Cargo.toml', 'Cargo.lock'):
         write(P/name, (D/name).read_bytes())
-    write(SRC/'wasm.rs', (D/'wasm.rs').read_bytes())
+    for name in ('wasm.rs','party-control.rs'):
+        write(SRC/name,(D/name).read_bytes())
     import_sources(arg.simulator.resolve()/'work'/'five26')
-    build()
+    build(arg.regression)

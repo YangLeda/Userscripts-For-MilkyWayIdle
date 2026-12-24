@@ -22,12 +22,12 @@ fn keep(mut b:Vec<u8>)->*mut u8 {
         ptr
     })
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn alloc(len:usize)->*mut u8 {
     if len==0 || len>16*1024*1024{return std::ptr::null_mut();}
     keep(vec![0;len])
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn free(ptr:*const u8) {
     BUFFERS.with(|storage|{
         let mut v=storage.borrow_mut();
@@ -49,7 +49,7 @@ fn send(answer:Answer)->*mut u8 {
     b[..4].copy_from_slice(&n.to_le_bytes());
     keep(b)
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn init(ptr:*const u8,len:usize)->*mut u8 {
     send(request(ptr,len).and_then(|v|{
         let gd=GameData::from_json(v.get("gameData").unwrap_or(&v))?;
@@ -57,7 +57,7 @@ pub extern "C" fn init(ptr:*const u8,len:usize)->*mut u8 {
         Ok(json!({"ok":true}))
     }))
 }
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn run(ptr:*const u8,len:usize)->*mut u8 {
     send(request(ptr,len).and_then(|v|INSTANCE.with(|c|{
         let mut store=c.borrow_mut();
@@ -254,13 +254,20 @@ impl Work {
 
 // Ordinary combat. No immortality, ranking shortcut or support dummy. This
 // entry never mutates the five-axis worker's cached catalog, team or player.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn sim_party(ptr: *const u8, len: usize) -> *mut u8 {
     send(request(ptr, len).and_then(party_report))
 }
 
-fn party_report(mut input: Value) -> Answer {
-    const LIMIT: f64 = 7_200_000_000_000.;
+pub fn party_report(mut input: Value) -> Answer {
+    use crate::sim::attribution::Ledger;
+    #[cfg(feature = "regression")]
+    let seconds = natural(&input, "seconds", 7200, 172800)?;
+    #[cfg(not(feature = "regression"))]
+    let seconds = 7200_usize;
+    let limit = seconds as f64 * 1e9;
+    let sources = input.get("creditSources").cloned();
+    let enabled = input.get("attribution").and_then(Value::as_bool).unwrap_or(true);
     let frame = input.get_mut("frame").ok_or("missing frame")?;
     let zone = &frame["zone"];
     let info = &zone["combatZoneInfo"];
@@ -294,7 +301,8 @@ fn party_report(mut input: Value) -> Answer {
         *p = actor(p, i)?;
         casters.push(p["equipStats"]["curse"].as_f64().unwrap_or(0.) > 0.);
     }
-    frame["simulationTimeLimit"] = json!(LIMIT);
+    let confirmed = sources.as_ref().map(|rules| Ledger::prepare(players, rules)).transpose()?;
+    frame["simulationTimeLimit"] = json!(limit);
     frame["enableHpMpVisualization"] = json!(false);
     frame["omitWipeDetails"] = json!(true);
     frame["observeWeapons"] = json!(false);
@@ -302,13 +310,16 @@ fn party_report(mut input: Value) -> Answer {
     let gd = GameData::from_json(input.get("gameData").ok_or("missing game data")?)?;
     let mut sim = Sim::new(&gd, &input["frame"], false)?;
     sim.exact_limit = true;
+    if let Some(confirmed) = confirmed {
+        sim.ledger = Some(Box::new(Ledger::new(&mut sim.it, confirmed, enabled)));
+    }
     // Native control callbacks run every 4096 events. Bound malformed setups.
     let blocks = std::cell::Cell::new(0);
-    sim.simulate_controlled(LIMIT, &|| {
+    sim.simulate_controlled(limit, &|| {
         blocks.set(blocks.get() + 1);
-        blocks.get() <= 1024
+        blocks.get() <= 1024 * seconds.div_ceil(7200)
     })?;
-    if sim.res.simulated_time != LIMIT {
+    if sim.res.simulated_time != limit {
         return Err("incomplete party run".into());
     }
 
@@ -325,6 +336,22 @@ fn party_report(mut input: Value) -> Answer {
         damage[pos - 1] += amount;
     }
 
+    if let Some(ledger) = &sim.ledger {
+        let result = ledger.report(&damage, seconds)?;
+        #[cfg(feature = "regression")]
+        {
+            let mut result = result;
+            result["audit"] = json!({
+                "events": sim.events_processed, "encounters": sim.res.encounters,
+                "nextRoll": sim.next_roll(),
+            });
+            return Ok(result);
+        }
+        #[cfg(not(feature = "regression"))]
+        return Ok(result);
+    }
+
+    // Backward-compatible curse-only report when no whitelist was supplied.
     // Each cell is already included in the dealer's damage. The native
     // allocator excludes self-buffs and divides shared curse by stack owner.
     let mut adjusted = damage.clone();
