@@ -23150,6 +23150,41 @@ ${locks}`
 			},
 		});
 
+	// src/core/task-mutations.js
+	function targetElement({ target }) {
+		return target?.nodeType === 1 ? target : target?.parentElement;
+	}
+	function hasTaskMutation(records, selector = TASK_SELECTOR, ignored = TASK_DECORATIONS) {
+		return records.some((record) => {
+			let target = targetElement(record);
+			if (ignored && target?.closest?.(ignored)) return !1;
+			let changedNodes = [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].filter((node) => node?.nodeType === 1);
+			return ignored && changedNodes.length && changedNodes.every((node) => node.matches?.(ignored) || node.closest?.(ignored))
+				? !1
+				: target?.closest?.(selector)
+					? !0
+					: changedNodes.some((node) => node.matches?.(selector) || node.querySelector?.(selector));
+		});
+	}
+	function lostTaskDecoration(records, selector) {
+		let matches = (node) => node?.nodeType === 1 && node.matches?.(selector);
+		return (
+			records.some((record) => {
+				let target = targetElement(record);
+				return target?.isConnected && target?.closest?.(TASK_SELECTOR) && [...(record.removedNodes ?? [])].some(matches);
+			}) && !records.some((record) => [...(record.addedNodes ?? [])].some(matches))
+		);
+	}
+	var TASK_SELECTOR,
+		TASK_DECORATIONS,
+		init_task_mutations = __esm({
+			"src/core/task-mutations.js"() {
+				((TASK_SELECTOR = 'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])'),
+					(TASK_DECORATIONS =
+						'.mwi-task-insight,.mwi-task-toolbar,.mwi-task-profession-group,.mwi-task-combat-location,.mwi-task-combat-mode,.mwi-task-bg,.mwi-task-merged-note,.mwi-task-merge-toast,.mwi-task-train-planner,.mwi-task-new-badge,[data-mwitools-task-mirror="true"]'));
+			},
+		});
+
 	// src/features/tasks.js
 	function dungeonFilters() {
 		return Object.values(runtime.state.initData_actionDetailMap ?? {})
@@ -24437,32 +24472,7 @@ ${locks}`
 			setTimeout(() => toast.remove(), 3200)?.unref?.());
 	}
 	function shouldRenderTaskMutations(records, now = Date.now()) {
-		if (
-			records.some((record) => {
-				let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement,
-					changedNodes = [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].filter((node) => node?.nodeType === 1);
-				return target?.closest?.(REROLL_OPTIONS_SELECTOR) || changedNodes.some((node) => node.matches?.(REROLL_OPTIONS_SELECTOR) || node.querySelector?.(REROLL_OPTIONS_SELECTOR));
-			})
-		)
-			return !0;
-		if (now < nativeResetChoiceUntil) return !1;
-		let removedBackground = records.some((record) => {
-				let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
-				return target?.isConnected && target?.closest?.(TASK_SELECTOR) && [...(record.removedNodes ?? [])].some((node) => node?.nodeType === 1 && node.matches?.(".mwi-task-bg"));
-			}),
-			addedBackground = records.some((record) => [...(record.addedNodes ?? [])].some((node) => node?.nodeType === 1 && node.matches?.(".mwi-task-bg")));
-		return removedBackground && !addedBackground
-			? !0
-			: records.some((record) => {
-					let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
-					if (target?.closest?.(OWNED_TASK_SELECTOR)) return !1;
-					let changedNodes = [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].filter((node) => node?.nodeType === 1);
-					return changedNodes.length && changedNodes.every((node) => node.matches?.(OWNED_TASK_SELECTOR) || node.closest?.(OWNED_TASK_SELECTOR))
-						? !1
-						: target?.closest?.('[class*="TasksPanel_taskList"]')
-							? !0
-							: changedNodes.some((node) => node.matches?.('[class*="TasksPanel_taskList"]') || node.querySelector?.('[class*="TasksPanel_taskList"]'));
-				});
+		return hasTaskMutation(records, REROLL_OPTIONS_SELECTOR, null) ? !0 : now < nativeResetChoiceUntil ? !1 : lostTaskDecoration(records, ".mwi-task-bg") || hasTaskMutation(records, '[class*="TasksPanel_taskList"]', OWNED_TASK_SELECTOR);
 	}
 	function reactCooldownState(button) {
 		let key = Object.getOwnPropertyNames(button ?? {}).find((name) => name.startsWith("__reactFiber$") || name.startsWith("__reactInternalInstance$")),
@@ -24749,7 +24759,6 @@ ${locks}`
 			resetTaskFilters());
 	}
 	var STYLE_ID11,
-		TASK_SELECTOR,
 		ACTION_COUNT_INPUT_SELECTOR,
 		REROLL_OPTIONS_SELECTOR,
 		RANGED_REROLL_BUTTON_SELECTOR,
@@ -24805,9 +24814,9 @@ ${locks}`
 				init_task_card_resolution();
 				init_frame_scheduler();
 				init_mutation_channel();
+				init_task_mutations();
 				init_game_assets();
 				((STYLE_ID11 = "mwitools-task-style"),
-					(TASK_SELECTOR = 'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])'),
 					(ACTION_COUNT_INPUT_SELECTOR = 'div[class*="SkillActionDetail_maxActionCountInput"] input'),
 					(REROLL_OPTIONS_SELECTOR = '[class*="RandomTask_rerollOptionsContainer"]'),
 					(RANGED_REROLL_BUTTON_SELECTOR = ".RangedWayIdleTaskButton[data-more-expensive]"),
@@ -24815,8 +24824,7 @@ ${locks}`
 					(TASK_FILTER_LOCK_HOLD_MS = 1e3),
 					(TASK_FILTER_LOCK_FEEDBACK_DELAY_MS = 500),
 					(TASK_FILTER_LOCK_MOVE_TOLERANCE = 10),
-					(OWNED_TASK_SELECTOR =
-						'.mwi-task-insight,.mwi-task-toolbar,.mwi-task-profession-group,.mwi-task-combat-location,.mwi-task-combat-mode,.mwi-task-bg,.mwi-task-dungeon-badges,.mwi-task-merged-note,.mwi-task-merge-toast,.mwi-task-train-planner,.mwi-task-new-badge,.mwi-task-reroll-lock,[data-mwitools-task-mirror="true"]'),
+					(OWNED_TASK_SELECTOR = `${TASK_DECORATIONS},.mwi-task-dungeon-badges,.mwi-task-reroll-lock`),
 					(MERGE_HANDLER = /* @__PURE__ */ Symbol("mwitoolsTaskMergeHandler")),
 					(REROLL_LOCK_HANDLER = /* @__PURE__ */ Symbol("mwitoolsTaskRerollLockHandler")),
 					(REROLL_CHOICE_HANDLER = /* @__PURE__ */ Symbol("mwitoolsTaskRerollChoiceHandler")),
@@ -25045,7 +25053,7 @@ ${locks}`
 		let label = document.createElement("span");
 		return ((label.className = CONTROL_CLASS2), (label.dataset.signature = signature), (label.textContent = text), (label.title = title), label);
 	}
-	function renderTaskTrainPlanner(cards = [...document.querySelectorAll(TASK_SELECTOR2)], quests = runtime.state.characterQuests ?? []) {
+	function renderTaskTrainPlanner(cards = [...document.querySelectorAll(TASK_SELECTOR)], quests = runtime.state.characterQuests ?? []) {
 		if (!cards.length) return !0;
 		let { entries } = collectTaskTrainGroups(quests),
 			resolvedCards = resolveTaskCards(cards, quests, {
@@ -25082,28 +25090,10 @@ ${locks}`
 		(document.querySelectorAll(`.${CONTROL_CLASS2}`).forEach((node) => node.remove()), document.getElementById(STYLE_ID12)?.remove());
 	}
 	function shouldRenderTaskTrainMutations(records) {
-		let removedControl = records.some((record) => {
-				let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
-				return target?.isConnected && target?.closest?.(TASK_SELECTOR2) && [...(record.removedNodes ?? [])].some((node) => node?.nodeType === 1 && node.matches?.(`.${CONTROL_CLASS2}`));
-			}),
-			addedControl = records.some((record) => [...(record.addedNodes ?? [])].some((node) => node?.nodeType === 1 && node.matches?.(`.${CONTROL_CLASS2}`)));
-		return removedControl && !addedControl
-			? !0
-			: records.some((record) => {
-					let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
-					if (target?.closest?.(OWNED_TASK_SELECTOR2)) return !1;
-					let changedNodes = [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].filter((node) => node?.nodeType === 1);
-					return changedNodes.length && changedNodes.every((node) => node.matches?.(OWNED_TASK_SELECTOR2) || node.closest?.(OWNED_TASK_SELECTOR2))
-						? !1
-						: target?.closest?.(TASK_SELECTOR2)
-							? !0
-							: changedNodes.some((node) => node.matches?.(TASK_SELECTOR2) || node.querySelector?.(TASK_SELECTOR2));
-				});
+		return lostTaskDecoration(records, `.${CONTROL_CLASS2}`) || hasTaskMutation(records);
 	}
 	var STYLE_ID12,
 		CONTROL_CLASS2,
-		TASK_SELECTOR2,
-		OWNED_TASK_SELECTOR2,
 		init_task_train_planner = __esm({
 			"src/features/task-train-planner.js"() {
 				init_runtime();
@@ -25111,11 +25101,8 @@ ${locks}`
 				init_task_card_resolution();
 				init_frame_scheduler();
 				init_mutation_channel();
-				((STYLE_ID12 = "mwitools-task-train-planner-style"),
-					(CONTROL_CLASS2 = "mwi-task-train-planner"),
-					(TASK_SELECTOR2 = 'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])'),
-					(OWNED_TASK_SELECTOR2 =
-						'.mwi-task-train-planner,.mwi-task-insight,.mwi-task-toolbar,.mwi-task-profession-group,.mwi-task-combat-location,.mwi-task-combat-mode,.mwi-task-bg,.mwi-task-merged-note,.mwi-task-merge-toast,.mwi-task-new-badge,[data-mwitools-task-mirror="true"]'));
+				init_task_mutations();
+				((STYLE_ID12 = "mwitools-task-train-planner-style"), (CONTROL_CLASS2 = "mwi-task-train-planner"));
 				runtime.features.register({
 					id: "taskTrainPlanner",
 					setting: "taskTrainPlanner",
@@ -25126,7 +25113,7 @@ ${locks}`
 						let settleRetries = 0,
 							renderScheduler = null,
 							render = () => {
-								let cards = [...document.querySelectorAll(TASK_SELECTOR2)],
+								let cards = [...document.querySelectorAll(TASK_SELECTOR)],
 									quests = runtime.state.characterQuests ?? [];
 								!renderTaskTrainPlanner(cards, quests) && settleRetries < 3 ? ((settleRetries += 1), renderScheduler.schedule()) : (settleRetries = 0);
 							};
@@ -25199,7 +25186,7 @@ ${locks}`
 		let style = document.createElement("style");
 		((style.id = STYLE_ID13),
 			(style.textContent = `
-    ${TASK_SELECTOR3}.mwi-task-is-new{position:relative}
+    ${TASK_SELECTOR}.mwi-task-is-new{position:relative}
     .mwi-task-new-badge{position:absolute;z-index:5;right:5px;top:5px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:auto!important;min-width:18px!important;max-width:max-content!important;height:18px!important;min-height:18px!important;margin:0!important;padding:0 4px!important;flex:0 0 auto!important;border:1px solid rgba(255,220,128,.72);border-radius:4px;background:#f0aa2e;color:#221704;font-size:9px;font-weight:800;line-height:16px;letter-spacing:0;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.32);pointer-events:none}
   `),
 			(document.head ?? document.documentElement).appendChild(style));
@@ -25212,20 +25199,9 @@ ${locks}`
 			document.getElementById(STYLE_ID13)?.remove());
 	}
 	function shouldRenderTaskNewMutations(records) {
-		return records.some((record) => {
-			let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
-			if (target?.closest?.(OWNED_TASK_SELECTOR3)) return !1;
-			let changedNodes = [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].filter((node) => node?.nodeType === 1);
-			return changedNodes.length && changedNodes.every((node) => node.matches?.(OWNED_TASK_SELECTOR3) || node.closest?.(OWNED_TASK_SELECTOR3))
-				? !1
-				: target?.closest?.(TASK_SELECTOR3)
-					? !0
-					: changedNodes.some((node) => node.matches?.(TASK_SELECTOR3) || node.querySelector?.(TASK_SELECTOR3));
-		});
+		return hasTaskMutation(records);
 	}
 	var STYLE_ID13,
-		TASK_SELECTOR3,
-		OWNED_TASK_SELECTOR3,
 		liveTaskNewStates,
 		init_task_new_badge = __esm({
 			"src/features/task-new-badge.js"() {
@@ -25234,11 +25210,8 @@ ${locks}`
 				init_task_card_resolution();
 				init_frame_scheduler();
 				init_mutation_channel();
-				((STYLE_ID13 = "mwitools-task-new-style"),
-					(TASK_SELECTOR3 = 'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])'),
-					(OWNED_TASK_SELECTOR3 =
-						'.mwi-task-new-badge,.mwi-task-insight,.mwi-task-toolbar,.mwi-task-profession-group,.mwi-task-combat-location,.mwi-task-combat-mode,.mwi-task-bg,.mwi-task-merged-note,.mwi-task-merge-toast,.mwi-task-train-planner,[data-mwitools-task-mirror="true"]'),
-					(liveTaskNewStates = /* @__PURE__ */ new Map()));
+				init_task_mutations();
+				((STYLE_ID13 = "mwitools-task-new-style"), (liveTaskNewStates = /* @__PURE__ */ new Map()));
 				runtime.features.register({
 					id: "taskNewBadge",
 					setting: "taskNewBadge",
@@ -25258,7 +25231,7 @@ ${locks}`
 									changed = !1;
 								for (let id2 of [...state.fresh]) activeIds.has(id2) || (state.fresh.delete(id2), state.known.delete(id2), (changed = !0));
 								changed && writeTaskNewState(storageKey, state);
-								let cards = [...document.querySelectorAll(TASK_SELECTOR3)];
+								let cards = [...document.querySelectorAll(TASK_SELECTOR)];
 								resolveTaskCards(cards, quests, {
 									taskActionHrid: (task) => runtime.api.taskActionHrid?.(task),
 									taskRemaining: (task) => runtime.api.taskRemaining?.(task) ?? 0,
@@ -25331,7 +25304,7 @@ ${locks}`
 	}
 	function captureTaskReturnContext(card, quests, now = Date.now()) {
 		if (!card) return null;
-		let cards = [...document.querySelectorAll(TASK_SELECTOR4)],
+		let cards = [...document.querySelectorAll(TASK_SELECTOR2)],
 			resolved = resolveTaskCards(cards, quests, {
 				taskActionHrid: (task2) => runtime.api.taskActionHrid?.(task2),
 				taskRemaining: (task2) => runtime.api.taskRemaining?.(task2) ?? 0,
@@ -25395,7 +25368,7 @@ ${locks}`
 		return (taskButton?.click(), !!taskButton);
 	}
 	function findTaskCard(context) {
-		let cards = [...document.querySelectorAll(TASK_SELECTOR4)];
+		let cards = [...document.querySelectorAll(TASK_SELECTOR2)];
 		if (context.taskId) {
 			let matched =
 				cards.find((card) => card.dataset.mwitoolsTaskId === context.taskId) ??
@@ -25430,7 +25403,7 @@ ${locks}`
 				})
 			: { restored: !1, signature: "" };
 	}
-	var TASK_SELECTOR4,
+	var TASK_SELECTOR2,
 		TASK_LIST_SELECTOR,
 		ACTION_DETAIL_SELECTOR,
 		RETURN_TTL_MS,
@@ -25440,7 +25413,7 @@ ${locks}`
 				init_game_localization();
 				init_task_card_resolution();
 				init_mutation_channel();
-				((TASK_SELECTOR4 = '[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])'),
+				((TASK_SELECTOR2 = '[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])'),
 					(TASK_LIST_SELECTOR = '[class*="TasksPanel_taskList"]'),
 					(ACTION_DETAIL_SELECTOR =
 						'[class*="SkillActionDetail_regularComponent"],[class*="SkillActionDetail_skillActionDetail"],[class*="ActionDetail_actionDetail"],[class*="SkillActionDetail_modalContent"],[class*="ActionDetail_modalContent"],[class*="BattlePanel_modalContent"]'),
@@ -25517,7 +25490,7 @@ ${locks}`
 									return;
 								}
 								if (!button) return;
-								let card = button.closest(TASK_SELECTOR4);
+								let card = button.closest(TASK_SELECTOR2);
 								if (card && isGoButton(button)) {
 									((initialActions = new Set(document.querySelectorAll(ACTION_DETAIL_SELECTOR))),
 										(actionElement = null),

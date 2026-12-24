@@ -3,13 +3,14 @@ import { matchesGameTranslations } from "../core/game-localization.js";
 import { resolveTaskCards } from "../core/task-card-resolution.js";
 import { createFrameScheduler } from "../core/frame-scheduler.js";
 import { subscribeTaskSurfaceMutations } from "../core/mutation-channel.js";
+import {
+  TASK_SELECTOR,
+  hasTaskMutation,
+  lostTaskDecoration,
+} from "../core/task-mutations.js";
 
 const STYLE_ID = "mwitools-task-train-planner-style";
 const CONTROL_CLASS = "mwi-task-train-planner";
-const TASK_SELECTOR =
-  'div[class*="RandomTask_randomTask"]:not([data-mwitools-task-mirror="true"])';
-const OWNED_TASK_SELECTOR =
-  '.mwi-task-train-planner,.mwi-task-insight,.mwi-task-toolbar,.mwi-task-profession-group,.mwi-task-combat-location,.mwi-task-combat-mode,.mwi-task-bg,.mwi-task-merged-note,.mwi-task-merge-toast,.mwi-task-new-badge,[data-mwitools-task-mirror="true"]';
 
 function t(zh, en) {
   return runtime.config.isZH ? zh : en;
@@ -241,51 +242,9 @@ function cleanup() {
 }
 
 export function shouldRenderTaskTrainMutations(records) {
-  const removedControl = records.some((record) => {
-    const target =
-      record.target?.nodeType === 1
-        ? record.target
-        : record.target?.parentElement;
-    return (
-      target?.isConnected &&
-      target?.closest?.(TASK_SELECTOR) &&
-      [...(record.removedNodes ?? [])].some(
-        (node) => node?.nodeType === 1 && node.matches?.(`.${CONTROL_CLASS}`),
-      )
-    );
-  });
-  const addedControl = records.some((record) =>
-    [...(record.addedNodes ?? [])].some(
-      (node) => node?.nodeType === 1 && node.matches?.(`.${CONTROL_CLASS}`),
-    ),
+  return (
+    lostTaskDecoration(records, `.${CONTROL_CLASS}`) || hasTaskMutation(records)
   );
-  if (removedControl && !addedControl) return true;
-  return records.some((record) => {
-    const target =
-      record.target?.nodeType === 1
-        ? record.target
-        : record.target?.parentElement;
-    if (target?.closest?.(OWNED_TASK_SELECTOR)) return false;
-    const changedNodes = [
-      ...(record.addedNodes ?? []),
-      ...(record.removedNodes ?? []),
-    ].filter((node) => node?.nodeType === 1);
-    if (
-      changedNodes.length &&
-      changedNodes.every(
-        (node) =>
-          node.matches?.(OWNED_TASK_SELECTOR) ||
-          node.closest?.(OWNED_TASK_SELECTOR),
-      )
-    ) {
-      return false;
-    }
-    if (target?.closest?.(TASK_SELECTOR)) return true;
-    return changedNodes.some(
-      (node) =>
-        node.matches?.(TASK_SELECTOR) || node.querySelector?.(TASK_SELECTOR),
-    );
-  });
 }
 
 runtime.features.register({
