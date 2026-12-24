@@ -14,7 +14,13 @@ export function scoreCombatPower(role, stats) {
     );
   }
   const { attack, defense, heal, assistAttack: a, assistDefense: d } = stats;
-  const dps = stats.benchmarks?.attack
+  // A matched long-run reference replaces every attack sample, including
+  // any incomplete ones. Only mark samples actually used in the score.
+  const referenceAttack = stats.benchmarks?.attack;
+  const partialMaps = referenceAttack
+    ? []
+    : attack.flatMap((row, map) => (row.timeouts > 0 ? [map] : []));
+  const dps = referenceAttack
     ? ref.attack
     : attack.map((x) => ratio(x.damage, x.seconds));
   const capacity = stats.benchmarks?.defense
@@ -46,6 +52,7 @@ export function scoreCombatPower(role, stats) {
     candidate,
     taken0: d.taken0,
     taken1: d.taken1,
-    partial: attack.some((x) => x.timeouts > 0),
+    partial: partialMaps.length > 0,
+    partialMaps,
   };
 }

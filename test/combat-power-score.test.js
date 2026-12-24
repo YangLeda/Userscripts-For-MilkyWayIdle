@@ -50,6 +50,26 @@ test("attack takes a single square root after weighting four planets and the tem
   assert.equal(result.values[0], 100 * Math.sqrt(3 / 8));
   assert.equal(result.values[1], 75);
   assert.equal(result.partial, true);
+  assert.deepEqual(result.partialMaps, [0]);
+});
+
+test("unfinished samples affect the attack label only when their DPS was used", () => {
+  const stats = referenceStats();
+  const baseline = scoreCombatPower("water", stats);
+  stats.attack[3].timeouts = 2;
+  stats.attack[4].timeouts = 1;
+  stats.attack[4].damage /= 2;
+  const partial = scoreCombatPower("water", stats);
+  assert.equal(partial.partial, true);
+  assert.deepEqual(partial.partialMaps, [3, 4]);
+  assert.equal(partial.values[0], 100 * Math.sqrt(0.75));
+  assert.deepEqual(partial.values.slice(1), baseline.values.slice(1));
+  stats.benchmarks = { attack: true };
+  const anchored = scoreCombatPower("water", stats);
+  assert.equal(anchored.partial, false);
+  assert.deepEqual(anchored.partialMaps, []);
+  assert.deepEqual(anchored.values, baseline.values);
+  assert.deepEqual(anchored.dps, references.water.attack);
 });
 
 test("only displayed negative assists are floored, and personal axes can exceed 100", () => {
@@ -120,6 +140,19 @@ test("embedded combat engine repeats a fixed planet sample and disables the equi
   const withAura = run(sample).attack;
   assert.ok(withAura[0].damage > 0 && withAura[0].seconds > 0);
   assert.equal(withAura[0].timeouts, 0);
+  assert.equal(withAura[0].incomplete, undefined);
+  const short = run({ ...sample, attackLimit: 1 }).attack[0];
+  assert.equal(short.timeouts, 1);
+  assert.deepEqual(short.incomplete, [
+    {
+      batch: 7,
+      reason: "time",
+      completed: 0,
+      planned: 4,
+      seconds: short.seconds,
+    },
+  ]);
+  assert.ok(short.seconds > 0 && short.seconds <= 1);
   assert.deepEqual(withAura.slice(1), [null, null, null, null]);
   assert.deepEqual(run(sample).attack, withAura);
   player.abilities[0] = null;

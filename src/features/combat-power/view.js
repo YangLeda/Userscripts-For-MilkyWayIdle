@@ -58,17 +58,43 @@ function errorFor(result) {
   return null;
 }
 
-const axes = Array.from({ length: 5 }, (_, i) => {
+// Score indices are attack, defense, healing, offensive and defensive support.
+// The chart goes clockwise from healing. Keep each color tied to its score.
+const order = [2, 1, 4, 3, 0];
+const colors = ["#ff9284", "#75b8ff", "#67e3be", "#ffc772", "#b9a5ff"];
+const offenseRim = 30,
+  defenseRim = 20;
+const positions = [
+  [153, 14],
+  [266, 89],
+  [218, 201],
+  [88, 201],
+  [40, 89],
+];
+const axes = order.map((_, i) => {
   const angle = (i * 2 * Math.PI) / 5;
   return [Math.sin(angle), -Math.cos(angle)];
 });
+const center = [153, 119];
 function point(index, scale) {
-  return axes[index].map((v, k) =>
-    ((k ? 119 : 153) + v * 76 * scale).toFixed(2),
-  );
+  return axes[index].map((v, k) => center[k] + v * 76 * scale);
 }
-function polygon(scale) {
-  return axes.map((_, i) => point(i, scale).join(",")).join(" ");
+function points(vertices) {
+  return vertices
+    .map((pair) => pair.map((v) => Number(v.toFixed(4))).join(","))
+    .join(" ");
+}
+
+// Split each edge at its midpoint. The five regions paint exactly the area
+// enclosed by the score outline, including when vertices meet at zero.
+function sectors(vertices, opacity) {
+  return vertices
+    .map((v, i) => {
+      const midpoint = (j) => v.map((x, k) => (x + vertices[j % 5][k]) / 2);
+      const region = [center, midpoint(i + 4), v, midpoint(i + 1)];
+      return `<polygon points="${points(region)}" fill="${colors[order[i]]}" fill-opacity="${opacity}"/>`;
+    })
+    .join("");
 }
 
 function axisLabels(isZH) {
@@ -83,100 +109,137 @@ function axisLabels(isZH) {
       ];
 }
 
-function radar(values, raw, role, isZH) {
+function format(value) {
+  if (value === 0) return "0";
+  if (Math.abs(value) < 0.01) return value > 0 ? "&lt;0.01" : "&gt;−0.01";
+  return value.toFixed(Math.abs(value) >= 1000 ? 0 : 2);
+}
+
+function estimateNote(partialMaps, isZH) {
+  const maps = isZH
+    ? ["石头", "暮光", "地狱", "巨龙", "星座神殿"]
+    : [
+        "Golem Cave",
+        "Twilight Zone",
+        "Infernal Abyss",
+        "Dragon Planet",
+        "Constellation Temple",
+      ];
+  const list = maps
+    .filter((_, i) => partialMaps?.includes(i))
+    .join(isZH ? "、" : ", ");
+  const description = isZH
+    ? `${list}部分攻击样本未完成。DPS = 累计伤害 ÷ 实际交战时间。其他四项独立计算。`
+    : `Some attack samples${list ? " in " + list : ""} were incomplete. DPS = damage dealt ÷ time in combat. The other four scores are calculated separately.`;
+  // Overlay the attack caption with a native disclosure. It follows the
+  // SVG viewBox at every width and works on touch and keyboard without hover.
+  return `<details class="mwi-power-estimate" style="display:block">
+    <summary aria-label="${isZH ? "查看攻击估算说明" : "Explain estimated attack"}" title="${description}" style="position:absolute;display:block;left:0;top:32%;width:26%;height:18%;min-height:30px;cursor:pointer;list-style:none;outline-offset:1px"></summary>
+    <div style="position:absolute;left:0;top:52%;z-index:1;box-sizing:border-box;max-width:100%;padding:7px 9px;border:1px solid #836855;border-radius:6px;background:#192739;color:#ffe4cc;font-size:.78rem;line-height:1.4">${description}</div>
+  </details>`;
+}
+
+function radar({ values, raw, partial, partialMaps }, role, isZH) {
   const labels = axisLabels(isZH);
-  // Clockwise from healing. Keep offense on the left and defense on the right,
-  // with each personal score above its team counterpart.
-  const order = [2, 1, 4, 3, 0];
-  const positions = [
-    [153, 14],
-    [266, 89],
-    [218, 201],
-    [88, 201],
-    [40, 89],
-  ];
-  const maximum = Math.max(100, Math.ceil(Math.max(...values) / 25) * 25);
-  const vertices = order.map((metric, i) => point(i, values[metric] / maximum));
-  const format = (value) =>
-    value === 0 ? "0" : value.toFixed(Math.abs(value) >= 1000 ? 0 : 2);
+  // The personal axes compare to a class reference, but support values are
+  // percentages of team DPS and mitigation. Only clamp the drawn radius.
+  const maximum = Math.max(
+    100,
+    Math.ceil(Math.max(...values.slice(0, 3)) / 25) * 25,
+  );
+  const rims = [maximum, maximum, maximum, offenseRim, defenseRim];
+  const outline = axes.map((_, i) => point(i, 1));
+  const vertices = order.map((metric, i) =>
+    point(i, Math.min(1, values[metric] / rims[metric])),
+  );
+  const scores = values.map((v, i) =>
+    i < 3
+      ? (partial && i === 0 ? "≈" : "") + format(v)
+      : format(v) + "%" + (v > rims[i] ? " ↑" : ""),
+  );
   const accessible = order
-    .map((metric) => labels[metric] + " " + format(values[metric]))
+    .map((metric) => labels[metric] + " " + scores[metric])
     .join(" · ");
+  const personalScale = (isZH ? "个人 " : "Personal ") + "0 – " + maximum;
+  const range = (i) => "0–" + rims[i] + "%";
+  const scales =
+    personalScale +
+    " · " +
+    labels[3] +
+    " " +
+    range(3) +
+    " · " +
+    labels[4] +
+    " " +
+    range(4);
   const layers = [5, 4, 3, 2, 1]
     .map(
       (i) =>
-        `<polygon points="${polygon(i / 5)}" stroke="${i === 5 ? "#657b96" : "#41516a"}" stroke-width="${i === 5 ? 1.25 : 1}" fill="#5889ae" fill-opacity=".045" />`,
+        `<polygon points="${points(axes.map((_, k) => point(k, i / 5)))}" stroke="${i === 5 ? "#68809d" : "#40566d"}" stroke-width="${i === 5 ? 1 : 0.7}" fill="none"/>`,
     )
     .join("");
-  const spokes = axes
-    .map((_, i) => {
-      const [x, y] = point(i, 1);
-      return `<line x1="153" y1="119" x2="${x}" y2="${y}" stroke="#4d627b"/>`;
-    })
-    .join("");
-  const ticks = [1, 2, 3, 4]
-    .map(
-      (i) =>
-        `<text x="148" y="${122 - (76 * i) / 5}">${(maximum * i) / 5}</text>`,
-    )
-    .join("");
-  const points = vertices
-    .map(
-      ([x, y]) =>
-        `<circle cx="${x}" cy="${y}" r="3.1" fill="#ffdaa3" stroke="#1d2a3c" stroke-width="1.35"/>`,
-    )
-    .join("");
+  function spokes(vertices, active) {
+    return vertices
+      .map(
+        ([x, y], i) =>
+          `<line x1="153" y1="119" x2="${x.toFixed(4)}" y2="${y.toFixed(4)}" stroke="${active ? colors[order[i]] : "#51667b"}" stroke-width="${active ? 0.95 : 0.75}"/>`,
+      )
+      .join("");
+  }
   const captions = positions
     .map(([x, y], slot) => {
       const i = order[slot];
-      const label = labels[i];
       const details =
         i < 3
           ? ""
           : `<title>${isZH ? "实际变化" : "Actual change"} ${format(Number.isFinite(raw?.[i]) ? raw[i] : values[i])}%</title>`;
       return `<g transform="translate(${x} ${y})">${details}
-      <text font-size="${isZH ? 13 : 12.5}" font-weight="600" fill="#b7c9df">${label}</text>
-      <text y="18" font-size="17" font-weight="750" fill="#f4f9ff">${format(values[i])}</text>
+      <text font-size="${isZH ? 13 : 12.5}" font-weight="600" fill="${colors[i]}">${labels[i]}</text>
+      <text y="18" font-size="16" font-weight="700" fill="#f4f9ff">${scores[i]}</text>
     </g>`;
     })
     .join("");
-  return `<svg class="mwi-power-radar" role="img" aria-label="${role} · ${accessible}" viewBox="0 0 306 228" style="display:block;width:100%;height:auto;overflow:visible;font-family:inherit;font-variant-numeric:tabular-nums">
-    <g stroke-linejoin="round" aria-hidden="true">${layers}${spokes}
-      <polygon points="${vertices.map((p) => p.join(",")).join(" ")}" fill="#54e4ce" fill-opacity=".28" stroke="#69ead6" stroke-width="2.35"/>
-      <g font-size="9.5" fill="#a8bcd0" text-anchor="end" stroke="#162437" stroke-width="2" paint-order="stroke">${ticks}</g>${points}
+  return `<div style="position:relative"><svg class="mwi-power-radar" role="img" aria-label="${role} · ${accessible} · ${scales}" viewBox="0 0 306 228" style="display:block;width:100%;height:auto;overflow:visible;font-family:inherit;font-variant-numeric:tabular-nums">
+    <g stroke-linejoin="round" aria-hidden="true">
+      ${sectors(outline, 0.065)}${layers}${spokes(outline, false)}
+      ${sectors(vertices, 0.48)}${spokes(vertices, true)}
+      <polygon class="mwi-power-outline" points="${points(vertices)}" fill="none" stroke="#e2f3ff" stroke-width="1.25"/>
     </g>
     <g text-anchor="middle" aria-hidden="true">${captions}</g>
-    <text x="302" y="14" text-anchor="end" fill="#a8bcd0" font-size="11.5">0 – ${maximum}</text>
-  </svg>`;
+    <text x="302" y="14" text-anchor="end" fill="#a8bcd0" font-size="10.5">${personalScale}</text>
+    <g font-size="10.5" fill="#b6c6db" aria-hidden="true">
+      <text x="98" y="182" text-anchor="end">${range(3)}</text>
+      <text x="208" y="182">${range(4)}</text>
+    </g>
+  </svg>${partial ? estimateNote(partialMaps, isZH) : ""}</div>`;
 }
 
 function methodHtml(isZH) {
   const labels = axisLabels(isZH);
-  const [personal, maps, attack, defense, healing, support, offense, guard] =
-    isZH
-      ? [
-          "前三项各以本职业 200 级、装备 +20 的参照为 100 分，可超过 100 分。",
-          "攻击和防御先逐图除以本职业同图参照，再加权。石头、暮光、地狱、巨龙 T3 各占 12.5%，星座神殿 T1 占 50%。",
-          "关闭特殊技能。攻击分 = 100 × √(加权 DPS 比值)。",
-          "有效承伤 =（生命值 + 60 秒有效自疗）× 减免前伤害 ÷ 实际承伤。加权比值乘 100。",
-          "对四名持续缺血队友的总 HPS ÷ 参照 HPS × 100。",
-          "辅助只测星座神殿 T1。你替换木桩加入固定的十人队，直接伤害和治疗归零。每 1% 计 1 分，负值按 0 分。",
-          "十名队友总 DPS 的提升幅度。",
-          "全队承伤的降幅，包含你自己。",
-        ]
-      : [
-          "The first three scores can exceed 100. Each uses a level 200 build with +20 gear for your class as its 100-point reference.",
-          "Attack and defense use ratios to your class reference on each map. Golem Cave, Twilight Zone, Infernal Abyss and Dragon Planet T3 count for 12.5% each, Constellation Temple T1 for 50%.",
-          "Special abilities are off. Score = 100 × √(weighted DPS ratio).",
-          "Effective HP = (HP + effective self-healing in 60 seconds) × incoming damage before mitigation ÷ damage taken. Multiply the weighted ratio by 100.",
-          "Total HPS delivered to four injured allies ÷ reference HPS × 100.",
-          "Support uses Constellation Temple T1. You replace a dummy alongside ten fixed allies, with your direct damage and healing disabled. Each 1% earns 1 point, with a minimum of 0.",
-          "Increase in the ten allies’ combined DPS.",
-          "Reduction in damage taken by the entire team, including you.",
-        ];
+  const [personal, attack, defense, hp, healing, support, offense, guard] = isZH
+    ? [
+        "个人参照为本职业 200 级、全身 +20。攻击和防御逐图计算比值，石头、暮光、地狱、巨龙 T3 各占 12.5%，星座神殿 T1 占 50%。",
+        "100 × √（加权 DPS 比值）",
+        "100 × 加权有效生命比值",
+        "有效生命 =（生命上限 + 60 秒有效自疗）× 减伤前伤害 ÷ 实际承伤",
+        "100 × 四人总 HPS ÷ 参照 HPS",
+        "辅助以星座神殿 T1 固定十人队带木桩为参照，最低 0 分。↑ 表示超出外圈。",
+        "100 ×（队友总 DPS ÷ 参照 DPS − 1）",
+        "100 ×（1 − 全队承伤 ÷ 参照承伤）",
+      ]
+    : [
+        "Your class reference is level 200 with +20 gear. Attack and defense use per-map ratios. Golem Cave, Twilight Zone, Infernal Abyss and Dragon Planet T3 count for 12.5% each, Constellation Temple T1 for 50%.",
+        "100 × √(weighted DPS ratio)",
+        "100 × weighted effective HP ratio",
+        "Effective HP = (max HP + effective self-healing in 60 seconds) × pre-mitigation damage ÷ damage taken",
+        "100 × HPS to four allies ÷ reference HPS",
+        "Support uses ten allies and a dummy in Constellation Temple T1 as the reference. Minimum score is 0. ↑ marks values beyond the rim.",
+        "100 × (allies’ total DPS ÷ reference DPS − 1)",
+        "100 × (1 − team damage taken ÷ reference damage taken)",
+      ];
   const row = (i, value) =>
-    `<div style="margin-top:5px"><strong style="color:#8eeee1">${labels[i]}</strong> ${value}</div>`;
-  return `${personal}<div style="margin-top:5px">${maps}</div>${row(0, attack)}${row(1, defense)}${row(2, healing)}
+    `<div style="margin-top:5px"><strong style="color:${colors[i]}">${labels[i]}</strong> ${value}</div>`;
+  return `${personal}${row(0, attack)}${row(1, defense)}<div style="color:#afc3d8">${hp}</div>${row(2, healing)}
     <div style="margin-top:7px;padding-top:7px;border-top:1px solid #324154">${support}</div>${row(3, offense)}${row(4, guard)}`;
 }
 
@@ -230,16 +293,12 @@ export function combatPowerHtml(result, isZH = true) {
   const reason = errorFor(result);
   if (reason) return statusHtml(reason, isZH);
   const role = roles[result.role][isZH ? 0 : 1];
-  const warning = isZH
-    ? "战斗达到时限，攻击按已发生伤害估算。"
-    : "Time limit reached. Attack is estimated from damage dealt so far.";
   return `<div class="mwi-power" style="display:block;box-sizing:border-box;min-width:0;width:100%;max-width:345px;margin:3px auto 6px;border:1px solid #34475e;border-radius:8px;background:radial-gradient(ellipse at 50% 45%,#192f46 0%,#101b2b 70%);padding:7px 9px;color:#eaf4ff;text-align:left;line-height:1.2;white-space:normal;overflow-wrap:anywhere">
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:3px 7px;margin-bottom:5px;font-size:.88rem;font-weight:700;color:#f2f7ff">
       ${role}
       <small style="font-size:.67rem;font-weight:600;line-height:1.3;color:#8eeee1;background:#1a3b42;border-radius:3px;padding:1px 5px">${isZH ? "模拟" : "Simulated"}</small>
     </div>
-    ${radar(result.values, result.raw, role, isZH)}
-    ${result.partial === true ? `<div style="font-size:.73rem;line-height:1.4;color:#ffcf8c;padding-top:4px">${warning}</div>` : ""}
+    ${radar(result, role, isZH)}
   </div>`;
 }
 

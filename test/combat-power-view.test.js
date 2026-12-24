@@ -23,9 +23,11 @@ test("radar shows individual scores, extends the scale above 100, and localizes 
   const chart = root.querySelector("svg[role=img]");
   assert.match(
     chart.getAttribute("aria-label"),
-    /弩 · 治疗 0 · 防御 72.47 · 防御辅助 0 · 进攻辅助 14.05 · 攻击 110.20/,
+    /弩 · 治疗 0 · 防御 72.47 · 防御辅助 0% · 进攻辅助 14.05% · 攻击 110.20/,
   );
-  assert.equal(chart.querySelectorAll("circle").length, 5);
+  assert.equal(chart.querySelectorAll("circle").length, 0);
+  assert.equal(root.querySelector("details"), null);
+  assert.doesNotMatch(chart.textContent, /≈/);
   assert.match(chart.textContent, /0 – 125/);
   assert.match(chart.textContent, /-3.85%/);
   assert.doesNotMatch(root.textContent, /本职业满级为 100 分|每 1% 计 1 分/);
@@ -38,10 +40,79 @@ test("radar shows individual scores, extends the scale above 100, and localizes 
   assert.match(root.textContent, /Crossbow/);
   assert.match(root.textContent, /Simulated/);
   assert.match(root.textContent, /Offensive support/);
-  assert.match(root.textContent, /Time limit reached/);
+  assert.doesNotMatch(root.textContent, /Time limit reached/);
+  assert.match(root.textContent, /≈100.00/);
   assert.doesNotMatch(root.textContent, /Each 1%|full-level/);
-  assert.match(combatPowerHtml({ ...result, partial: true }), /战斗达到时限/);
+
   assert.doesNotMatch(root.textContent, /[\u4E00-\u9FFF]/);
+});
+
+test("only attack gets a tappable estimate and only affected maps are listed", () => {
+  const root = panel();
+  for (const zh of [true, false]) {
+    root.innerHTML = combatPowerHtml(
+      { ...result, partial: true, partialMaps: [3, 4] },
+      zh,
+    );
+    const chart = root.querySelector(".mwi-power-radar");
+    const note = root.querySelector("details.mwi-power-estimate");
+    const toggle = note.querySelector("summary");
+    assert.ok(toggle.getAttribute("aria-label"));
+    assert.equal(note.open, false);
+    assert.equal(chart.textContent.match(/≈/g).length, 1);
+    assert.match(
+      chart.getAttribute("aria-label"),
+      zh ? /攻击 ≈110.20/ : /Attack ≈110.20/,
+    );
+    assert.doesNotMatch(root.textContent, /达到时限|Time limit reached/);
+    toggle.click();
+    assert.equal(note.open, true);
+    assert.match(
+      note.textContent,
+      zh
+        ? /巨龙、星座神殿.*累计伤害 ÷ 实际交战时间/
+        : /Dragon Planet, Constellation Temple.*damage dealt ÷ time in combat/,
+    );
+    assert.doesNotMatch(note.textContent, /石头|Golem Cave/);
+    assert.equal(toggle.title, note.querySelector("div").textContent);
+    toggle.click();
+    assert.equal(note.open, false);
+  }
+});
+
+function coordinates(polygon) {
+  return polygon
+    .getAttribute("points")
+    .split(" ")
+    .map((p) => p.split(",").map(Number));
+}
+
+test("zero vertices meet at the center without markers and tiny positive scores remain distinct", () => {
+  const root = panel();
+  const values = [0, 0, 0, 0, 0];
+  root.innerHTML = combatPowerHtml({ ...result, values, raw: values });
+  const center = [153, 119];
+  assert.deepEqual(
+    coordinates(root.querySelector(".mwi-power-outline")),
+    Array(5).fill(center),
+  );
+  assert.equal(root.querySelector("circle"), null);
+  values[2] = 0.001;
+  values[0] = 126;
+  root.innerHTML = combatPowerHtml({ ...result, values, raw: values });
+  const vertices = coordinates(root.querySelector(".mwi-power-outline"));
+  assert.match(
+    root.querySelector("svg").getAttribute("aria-label"),
+    /治疗 <0.01 · 防御 0/,
+  );
+  assert.match(root.textContent, /0 – 150/);
+  assert.ok(vertices[0][1] < 119);
+  assert.deepEqual(vertices.slice(1, 4), [center, center, center]);
+  assert.ok(
+    Math.abs(
+      Math.hypot(vertices[4][0] - 153, vertices[4][1] - 119) / 76 - 126 / 150,
+    ) < 0.00001,
+  );
 });
 
 test("independent radar help has localized formulas and returns focus on Escape", () => {
@@ -60,7 +131,17 @@ test("independent radar help has localized formulas and returns focus on Escape"
     assert.equal(help.getAttribute("aria-expanded"), "true");
     assert.equal(method.hidden, false);
     const words = isZH
-      ? ["攻击", "防御", "治疗", "进攻辅助", "防御辅助", "60 秒", "每 1%"]
+      ? [
+          "攻击",
+          "防御",
+          "治疗",
+          "进攻辅助",
+          "防御辅助",
+          "60 秒",
+          "最低 0 分",
+          "四人总 HPS",
+          "固定十人队带木桩",
+        ]
       : [
           "Attack",
           "Defense",
@@ -68,10 +149,18 @@ test("independent radar help has localized formulas and returns focus on Escape"
           "Offensive support",
           "Defensive support",
           "60 seconds",
-          "Each 1%",
+          "Minimum score is 0",
+          "HPS to four allies",
+          "ten allies and a dummy",
         ];
     for (const word of [...words, "12.5%", "50%", "√", "DPS", "HPS"])
       assert.ok(method.textContent.includes(word), word);
+    assert.equal(method.querySelectorAll("strong").length, 5);
+    assert.equal(method.textContent.match(/100 ×/g).length, 5);
+    assert.doesNotMatch(
+      method.textContent,
+      /伤害和治疗归零|damage and healing disabled|关闭特殊技能|Special abilities are off/,
+    );
     method.focus();
     method.dispatchEvent(
       new root.ownerDocument.defaultView.KeyboardEvent("keydown", {
@@ -103,20 +192,70 @@ test("personal offense and defense sit above the matching support axes in both l
           "Attack",
         ];
     const captions = [...chart.querySelectorAll("g[transform]")];
-    const dots = [...chart.querySelectorAll("circle")];
+    const outline = chart.querySelector("polygon.mwi-power-outline");
+    const vertices = coordinates(outline);
+    const fills = [...chart.querySelectorAll("polygon[fill-opacity]")].slice(
+      -5,
+    );
+    assert.equal(new Set(fills.map((p) => p.getAttribute("fill"))).size, 5);
+    assert.equal(chart.querySelector("circle"), null);
+    assert.ok(Number(outline.getAttribute("stroke-width")) < 1.5);
     for (const [i, expected] of [63, 76, 21, 38, 92].entries()) {
       const [label, score] = captions[i].querySelectorAll("text");
       assert.equal(label.textContent, labels[i]);
-      assert.equal(Number(score.textContent), expected);
-      const x = Number(dots[i].getAttribute("cx")) - 153;
-      const y = Number(dots[i].getAttribute("cy")) - 119;
-      assert.equal(Math.round((Math.hypot(x, y) * 100) / 76), expected);
+      assert.equal(parseFloat(score.textContent), expected);
+      if (i === 2 || i === 3) assert.match(score.textContent, /% ↑$/);
+      const region = coordinates(fills[i]);
+      assert.equal(fills[i].getAttribute("fill"), label.getAttribute("fill"));
+      assert.deepEqual(region[0], [153, 119]);
+      assert.deepEqual(region[2], vertices[i]);
+      assert.deepEqual(region[3], coordinates(fills[(i + 1) % 5])[1]);
+      const x = vertices[i][0] - 153;
+      const y = vertices[i][1] - 119;
+      assert.equal(
+        Math.round((Math.hypot(x, y) * 100) / 76),
+        i === 2 || i === 3 ? 100 : expected,
+      );
       assert.equal(Math.sign(x), [0, 1, 1, -1, -1][i]);
       assert.equal(Math.sign(y), [-1, -1, 1, 1, -1][i]);
     }
     assert.match(captions[2].querySelector("title").textContent, /-21.00%/);
     assert.match(captions[3].querySelector("title").textContent, /38.00%/);
     assert.equal(chart.querySelectorAll("title").length, 2);
+  }
+});
+
+test("support axes use fixed 30% and 20% rims even when a personal score exceeds 100", () => {
+  const root = panel();
+  for (const zh of [true, false]) {
+    for (const fraction of [0, 0.2, 0.5, 1, 1.4]) {
+      const values = [130, 97, 20, 30 * fraction, 20 * fraction];
+      root.innerHTML = combatPowerHtml(
+        { role: "shield", values, raw: values },
+        zh,
+      );
+      const chart = root.querySelector("svg");
+      for (const text of ["0–30%", "0–20%", "0 – 150"]) {
+        assert.ok(chart.textContent.includes(text));
+        assert.ok(chart.getAttribute("aria-label").includes(text));
+      }
+      const vertices = coordinates(chart.querySelector(".mwi-power-outline"));
+      for (const [i, m] of [
+        [2, 4],
+        [3, 3],
+      ]) {
+        const [x, y] = vertices[i];
+        const expected = Math.min(1, fraction);
+        assert.ok(
+          Math.abs(Math.hypot(x - 153, y - 119) / 76 - expected) < 1e-5,
+        );
+        const displayed = chart
+          .querySelectorAll("g[transform]")
+          [i].querySelectorAll("text")[1].textContent;
+        assert.equal(parseFloat(displayed), values[m]);
+        assert.equal(displayed.includes("↑"), fraction > 1);
+      }
+    }
   }
 });
 
