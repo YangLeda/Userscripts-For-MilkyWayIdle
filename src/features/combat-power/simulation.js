@@ -1,4 +1,4 @@
-// These functions are also the entry points in the dedicated, single-use worker.
+// These functions are also the entry points in the dedicated combat worker.
 // Keep dependencies explicit. Neither the worker nor the engine needs network access.
 export async function openSimulator(
   compressed,
@@ -7,6 +7,7 @@ export async function openSimulator(
   roleIndex,
   config,
   ref,
+  assets = {},
 ) {
   async function inflate(base64) {
     const bytes = Uint8Array.from(globalThis.atob(base64), (c) =>
@@ -20,11 +21,14 @@ export async function openSimulator(
   }
   const encoder = new globalThis.TextEncoder(),
     decoder = new globalThis.TextDecoder();
-  const [compiled, data] = await Promise.all([
-    inflate(compressed).then((b) => globalThis.WebAssembly.instantiate(b)),
+  // The worker owns a single pinned snapshot. Never reuse a player's instance,
+  // linear memory or mutable combat state between configurations.
+  assets.ready ??= Promise.all([
+    inflate(compressed).then((b) => globalThis.WebAssembly.compile(b)),
     inflate(scenarios).then((b) => JSON.parse(decoder.decode(b))),
   ]);
-  const wasm = compiled.instance.exports;
+  const [module, data] = await assets.ready;
+  const wasm = (await globalThis.WebAssembly.instantiate(module)).exports;
   function call(name, request) {
     const bytes = encoder.encode(JSON.stringify(request));
     const ptr = wasm.alloc(bytes.length);

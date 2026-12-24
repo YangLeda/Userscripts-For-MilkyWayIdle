@@ -11,45 +11,78 @@ export function combatWorkerSource() {
   return `const simulate = ${simulateCombat.toString()};
  const compile = ${compileCombatPlayer.toString()};
  const openEngine = ${openSimulator.toString()};
+ const assets = {};
+ const open = (...args) => openEngine(...args, assets);
  self.onmessage = async ({data})=>{
+  const {id} = data;
   try{
-    const stats=await simulate(data,percent=>self.postMessage({percent}),compile,openEngine);
-    self.postMessage({stats});
+    const stats=await simulate(data,percent=>self.postMessage({id,percent}),compile,open);
+    self.postMessage({id,stats});
   }catch(e){
     const error=["missing","unsupported"].includes(e?.message)?e.message:"failed";
-    self.postMessage({error});
+    self.postMessage({id,error});
   }
  };`;
 }
+
+// The queue below allows one job at a time. Keep the compiled module and
+// read-only scenarios hot only while the player is changing gear.
+let active;
+let nextId = 0;
+function createWorker() {
+  const url = URL.createObjectURL(
+    new Blob([combatWorkerSource()], { type: "text/javascript" }),
+  );
+  let worker;
+  try {
+    worker = new globalThis.Worker(url);
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+  function release() {
+    if (active?.worker !== worker) return;
+    clearTimeout(active.idle);
+    active = null;
+    worker.terminate();
+    URL.revokeObjectURL(url);
+  }
+  return { worker, release };
+}
 async function runWorker(input, onProgress) {
-  const { engine, scenarios } = await getCombatSnapshot();
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(
-      new Blob([combatWorkerSource()], { type: "text/javascript" }),
-    );
-    let worker, timer;
-    function finish(value, error) {
+  const snapshot = active ? null : await getCombatSnapshot();
+  active ??= createWorker();
+  const { worker, release } = active;
+  clearTimeout(active.idle);
+  const id = ++nextId;
+  return new Promise((resolve) => {
+    let done = false;
+    const fail = () => finish({ error: "failed" });
+    const timer = setTimeout(fail, 120000);
+    function finish(result) {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
-      worker?.terminate();
-      URL.revokeObjectURL(url);
-      if (error) reject(error);
-      else resolve(value);
+      if (result.error) {
+        release();
+      } else {
+        worker.onmessage = null;
+        worker.onerror = worker.onmessageerror = release;
+        active.idle = setTimeout(release, 30000);
+      }
+      resolve(result);
     }
+    worker.onmessage = ({ data }) => {
+      if (done || data?.id !== id) return;
+      if (data.percent != null) onProgress({ percent: data.percent });
+      else if (data.stats) finish({ stats: data.stats });
+      else finish({ error: data.error || "failed" });
+    };
+    worker.onerror = worker.onmessageerror = fail;
     try {
-      worker = new globalThis.Worker(url);
-      timer = setTimeout(() => finish({ error: "failed" }), 120000);
-      worker.onmessage = ({ data }) => {
-        if (data.percent != null) {
-          onProgress(data);
-          return;
-        }
-        finish(data);
-      };
-      worker.onerror = () => finish({ error: "failed" });
-      worker.onmessageerror = () => finish({ error: "failed" });
-      worker.postMessage({ ...input, scenarios, engine });
-    } catch (err) {
-      finish(null, err);
+      worker.postMessage({ id, ...input, ...snapshot });
+    } catch {
+      fail();
     }
   });
 }
@@ -83,9 +116,10 @@ export async function getCombatPower(profile = null, onProgress) {
           cache.set(key, result);
           return result;
         })
-        .catch((err) => ({
-          error: err?.message === "resource" ? "resource" : "failed",
-        }))
+        .catch((err) => {
+          active?.release();
+          return { error: err?.message === "resource" ? "resource" : "failed" };
+        })
         .finally(() => pending.delete(key));
       queue = promise;
       task = { promise, listeners };

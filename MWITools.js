@@ -9692,15 +9692,16 @@
 		});
 
 	// src/features/combat-power/simulation.js
-	async function openSimulator(compressed, scenarios, compile, roleIndex, config, ref) {
+	async function openSimulator(compressed, scenarios, compile, roleIndex, config, ref, assets = {}) {
 		async function inflate2(base64) {
 			let bytes = Uint8Array.from(globalThis.atob(base64), (c) => c.charCodeAt(0));
 			return new globalThis.Response(new Blob([bytes]).stream().pipeThrough(new globalThis.DecompressionStream("gzip"))).arrayBuffer();
 		}
 		let encoder = new globalThis.TextEncoder(),
-			decoder = new globalThis.TextDecoder(),
-			[compiled, data] = await Promise.all([inflate2(compressed).then((b) => globalThis.WebAssembly.instantiate(b)), inflate2(scenarios).then((b) => JSON.parse(decoder.decode(b)))]),
-			wasm = compiled.instance.exports;
+			decoder = new globalThis.TextDecoder();
+		assets.ready ??= Promise.all([inflate2(compressed).then((b) => globalThis.WebAssembly.compile(b)), inflate2(scenarios).then((b) => JSON.parse(decoder.decode(b)))]);
+		let [module, data] = await assets.ready,
+			wasm = (await globalThis.WebAssembly.instantiate(module)).exports;
 		function call(name, request2) {
 			let bytes = encoder.encode(JSON.stringify(request2)),
 				ptr = wasm.alloc(bytes.length);
@@ -9839,40 +9840,53 @@
 		return `const simulate = ${simulateCombat.toString()};
  const compile = ${compileCombatPlayer.toString()};
  const openEngine = ${openSimulator.toString()};
+ const assets = {};
+ const open = (...args) => openEngine(...args, assets);
  self.onmessage = async ({data})=>{
+  const {id} = data;
   try{
-    const stats=await simulate(data,percent=>self.postMessage({percent}),compile,openEngine);
-    self.postMessage({stats});
+    const stats=await simulate(data,percent=>self.postMessage({id,percent}),compile,open);
+    self.postMessage({id,stats});
   }catch(e){
     const error=["missing","unsupported"].includes(e?.message)?e.message:"failed";
-    self.postMessage({error});
+    self.postMessage({id,error});
   }
  };`;
 	}
+	function createWorker() {
+		let url = URL.createObjectURL(new Blob([combatWorkerSource()], { type: "text/javascript" })),
+			worker;
+		try {
+			worker = new globalThis.Worker(url);
+		} catch (error) {
+			throw (URL.revokeObjectURL(url), error);
+		}
+		function release() {
+			active?.worker === worker && (clearTimeout(active.idle), (active = null), worker.terminate(), URL.revokeObjectURL(url));
+		}
+		return { worker, release };
+	}
 	async function runWorker(input, onProgress) {
-		let { engine, scenarios } = await getCombatSnapshot();
-		return new Promise((resolve, reject) => {
-			let url = URL.createObjectURL(new Blob([combatWorkerSource()], { type: "text/javascript" })),
-				worker,
-				timer;
-			function finish(value, error) {
-				(clearTimeout(timer), worker?.terminate(), URL.revokeObjectURL(url), error ? reject(error) : resolve(value));
+		let snapshot = active ? null : await getCombatSnapshot();
+		active ??= createWorker();
+		let { worker, release } = active;
+		clearTimeout(active.idle);
+		let id2 = ++nextId;
+		return new Promise((resolve) => {
+			let done = !1,
+				fail = () => finish({ error: "failed" }),
+				timer = setTimeout(fail, 12e4);
+			function finish(result) {
+				done || ((done = !0), clearTimeout(timer), result.error ? release() : ((worker.onmessage = null), (worker.onerror = worker.onmessageerror = release), (active.idle = setTimeout(release, 3e4))), resolve(result));
 			}
+			((worker.onmessage = ({ data }) => {
+				done || data?.id !== id2 || (data.percent != null ? onProgress({ percent: data.percent }) : data.stats ? finish({ stats: data.stats }) : finish({ error: data.error || "failed" }));
+			}),
+				(worker.onerror = worker.onmessageerror = fail));
 			try {
-				((worker = new globalThis.Worker(url)),
-					(timer = setTimeout(() => finish({ error: "failed" }), 12e4)),
-					(worker.onmessage = ({ data }) => {
-						if (data.percent != null) {
-							onProgress(data);
-							return;
-						}
-						finish(data);
-					}),
-					(worker.onerror = () => finish({ error: "failed" })),
-					(worker.onmessageerror = () => finish({ error: "failed" })),
-					worker.postMessage({ ...input, scenarios, engine }));
-			} catch (err) {
-				finish(null, err);
+				worker.postMessage({ id: id2, ...input, ...snapshot });
+			} catch {
+				fail();
 			}
 		});
 	}
@@ -9901,9 +9915,7 @@
 							let result = scoreCombatPower(role, res.stats);
 							return (cache.size >= 12 && cache.delete(cache.keys().next().value), cache.set(key, result), result);
 						})
-						.catch((err) => ({
-							error: err?.message === "resource" ? "resource" : "failed",
-						}))
+						.catch((err) => (active?.release(), { error: err?.message === "resource" ? "resource" : "failed" }))
 						.finally(() => pending.delete(key));
 				((queue2 = promise), (task = { promise, listeners: listeners2 }), pending.set(key, task));
 			}
@@ -9912,7 +9924,9 @@
 			return { error: "failed" };
 		}
 	}
-	var cache,
+	var active,
+		nextId,
+		cache,
 		pending,
 		queue2,
 		init_service = __esm({
@@ -9923,6 +9937,7 @@
 				init_snapshot2();
 				init_simulation();
 				init_score();
+				nextId = 0;
 				((cache = /* @__PURE__ */ new Map()), (pending = /* @__PURE__ */ new Map()), (queue2 = Promise.resolve()));
 			},
 		});
@@ -11775,15 +11790,15 @@
 
 	// src/core/frame-scheduler.js
 	function createFrameScheduler(callback) {
-		let active = !0,
+		let active2 = !0,
 			pending2 = !1,
 			cancelPending = null,
 			run = () => {
-				((pending2 = !1), (cancelPending = null), active && callback());
+				((pending2 = !1), (cancelPending = null), active2 && callback());
 			};
 		return {
 			schedule() {
-				if (!active || pending2) return !1;
+				if (!active2 || pending2) return !1;
 				if (((pending2 = !0), typeof globalThis.requestAnimationFrame == "function")) {
 					let id2 = globalThis.requestAnimationFrame(run);
 					cancelPending = () => globalThis.cancelAnimationFrame?.(id2);
@@ -11794,7 +11809,7 @@
 				return !0;
 			},
 			cancel() {
-				active && ((active = !1), cancelPending?.(), (cancelPending = null), (pending2 = !1));
+				active2 && ((active2 = !1), cancelPending?.(), (cancelPending = null), (pending2 = !1));
 			},
 		};
 	}
@@ -11837,9 +11852,9 @@
 			((channel = { name, observer, signature, subscribers, target }), observer.observe(target, options), channels.set(name, channel));
 		}
 		channel.subscribers.add(callback);
-		let active = !0,
+		let active2 = !0,
 			unsubscribe = () => {
-				active && ((active = !1), channel.subscribers.delete(callback), !channel.subscribers.size && (channel.observer.disconnect(), channels.get(name) === channel && channels.delete(name)));
+				active2 && ((active2 = !1), channel.subscribers.delete(callback), !channel.subscribers.size && (channel.observer.disconnect(), channels.get(name) === channel && channels.delete(name)));
 			};
 		return (scope?.add?.(unsubscribe), unsubscribe);
 	}
@@ -12026,10 +12041,10 @@
 						let crosshairPlugin = {
 								id: "mwitoolsAssetCrosshair",
 								afterDraw(chart) {
-									let active = chart.tooltip?.getActiveElements?.()?.[0];
-									if (!active) return;
+									let active2 = chart.tooltip?.getActiveElements?.()?.[0];
+									if (!active2) return;
 									let { ctx, chartArea } = chart;
-									(ctx.save(), ctx.beginPath(), ctx.moveTo(active.element.x, chartArea.top), ctx.lineTo(active.element.x, chartArea.bottom), (ctx.lineWidth = 1), (ctx.strokeStyle = "rgba(255,255,255,.22)"), ctx.stroke(), ctx.restore());
+									(ctx.save(), ctx.beginPath(), ctx.moveTo(active2.element.x, chartArea.top), ctx.lineTo(active2.element.x, chartArea.bottom), (ctx.lineWidth = 1), (ctx.strokeStyle = "rgba(255,255,255,.22)"), ctx.stroke(), ctx.restore());
 								},
 							},
 							tagPlugin = {
@@ -13134,7 +13149,7 @@ ${values.map((item) => item.date).join(`
 		((link.href = url), (link.download = `MWITools-asset-history-${/* @__PURE__ */ new Date().toISOString().slice(0, 10)}.json`), document.body.appendChild(link), link.click(), link.remove(), URL.revokeObjectURL(url));
 	}
 	function createAssetHistoryUi({ scope, store, scopeKey }) {
-		let active = !1,
+		let active2 = !1,
 			mountMode = null,
 			tab = null,
 			host = null,
@@ -13166,7 +13181,7 @@ ${values.map((item) => item.date).join(`
 			},
 			syncHostViewport = () => {
 				if (!host) return;
-				if (!isCompactViewport() || !active) {
+				if (!isCompactViewport() || !active2) {
 					(host.style.removeProperty("height"), host.style.removeProperty("max-height"));
 					return;
 				}
@@ -13188,26 +13203,26 @@ ${values.map((item) => item.date).join(`
 			},
 			setActive = (next) => {
 				let nextActive = !!next;
-				if (nextActive === active) {
-					active && (syncNativeVisibility(), syncHostViewport());
+				if (nextActive === active2) {
+					active2 && (syncNativeVisibility(), syncHostViewport());
 					return;
 				}
 				if (
-					(mountMode === "native" && nextActive && !active && captureIdleTabStyle(),
-					(active = nextActive),
+					(mountMode === "native" && nextActive && !active2 && captureIdleTabStyle(),
+					(active2 = nextActive),
 					tab &&
-						((tab.dataset.active = String(active)),
-						tab.setAttribute("aria-selected", String(active)),
-						tab.classList.toggle("Mui-selected", active),
-						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active)),
-						tab.hasAttribute("data-state") && (tab.dataset.state = active ? "active" : "inactive"),
-						active || tab.blur()),
-					navigationBranch && active)
+						((tab.dataset.active = String(active2)),
+						tab.setAttribute("aria-selected", String(active2)),
+						tab.classList.toggle("Mui-selected", active2),
+						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active2)),
+						tab.hasAttribute("data-state") && (tab.dataset.state = active2 ? "active" : "inactive"),
+						active2 || tab.blur()),
+					navigationBranch && active2)
 				) {
 					let currentSelected = navigationBranch.querySelector(`button[aria-selected="true"]:not(#${TAB_ID}), button.Mui-selected:not(#${TAB_ID}), [role="tab"][aria-selected="true"]:not(#${TAB_ID})`);
 					currentSelected && (lastActiveNativeTab = currentSelected);
 				}
-				if ((host && (host.hidden = !active), panel?.setVisible(active), !active)) {
+				if ((host && (host.hidden = !active2), panel?.setVisible(active2), !active2)) {
 					(restoreNative(), clearNativeTabOverride(), syncHostViewport());
 					return;
 				}
@@ -13227,7 +13242,7 @@ ${values.map((item) => item.date).join(`
 					tab.setAttribute("aria-selected", "false"),
 					tab.setAttribute("tabindex", "-1"),
 					tab.addEventListener("click", (event) => {
-						(event.preventDefault(), event.stopPropagation(), setActive(!active));
+						(event.preventDefault(), event.stopPropagation(), setActive(!active2));
 					}),
 					loadout.insertAdjacentElement("afterend", tab),
 					(host = document.createElement("section")),
@@ -13245,10 +13260,10 @@ ${values.map((item) => item.date).join(`
 					if (mountMode === "native" && tab?.isConnected && host?.isConnected && mountedOnCurrentTabs) {
 						let otherSelected = navigationBranch?.querySelector(`button[aria-selected="true"]:not(#${TAB_ID}), button.Mui-selected:not(#${TAB_ID}), [role="tab"][aria-selected="true"]:not(#${TAB_ID})`);
 						if ((otherSelected && otherSelected !== lastActiveNativeTab) || tab.getAttribute("aria-selected") !== "true") {
-							active && setActive(!1);
+							active2 && setActive(!1);
 							return;
 						}
-						active && (syncNativeVisibility(), syncHostViewport());
+						active2 && (syncNativeVisibility(), syncHostViewport());
 						return;
 					}
 					(teardownMount(), mountNative(loadout, found));
@@ -13290,13 +13305,13 @@ ${values.map((item) => item.date).join(`
 		),
 			scope.add(() => mountScheduler.cancel()));
 		let handleTabBranchClick = (event) => {
-			!active || event.target.closest(`#${TAB_ID}`) || event.target.closest(`#${PANEL_ID}`) || (navigationBranch?.contains(event.target) && setActive(!1));
+			!active2 || event.target.closest(`#${TAB_ID}`) || event.target.closest(`#${PANEL_ID}`) || (navigationBranch?.contains(event.target) && setActive(!1));
 		};
 		return (
 			scope.event(document, "pointerdown", handleTabBranchClick, !0),
 			scope.event(document, "click", handleTabBranchClick, !0),
 			scope.event(document, "keydown", (event) => {
-				active && isCompactViewport() && event.key === "Escape" && setActive(!1);
+				active2 && isCompactViewport() && event.key === "Escape" && setActive(!1);
 			}),
 			scope.event(window, "resize", syncHostViewport),
 			{
@@ -13968,8 +13983,8 @@ ${preview}`,
 		let current = value,
 			sync = () => {
 				for (let button of control.querySelectorAll("button")) {
-					let active = button.dataset.policy === current;
-					((button.dataset.active = String(active)), button.setAttribute("aria-pressed", String(active)));
+					let active2 = button.dataset.policy === current;
+					((button.dataset.active = String(active2)), button.setAttribute("aria-pressed", String(active2)));
 				}
 			};
 		for (let [policy, zh, en] of POLICY_OPTIONS) {
@@ -14465,7 +14480,7 @@ ${preview}`,
 				);
 	}
 	function createPlanningUi({ scope }) {
-		let active = !1,
+		let active2 = !1,
 			tab = null,
 			host = null,
 			panel = null,
@@ -14497,7 +14512,7 @@ ${preview}`,
 			ensurePanel = () => (panel || !host?.isConnected ? !1 : ((panel = new PlanningPanel(host)), !0)),
 			syncViewport = () => {
 				if (!host) return;
-				if (!isCompactViewport2() || !active) {
+				if (!isCompactViewport2() || !active2) {
 					(host.style.removeProperty("height"), host.style.removeProperty("max-height"));
 					return;
 				}
@@ -14506,23 +14521,23 @@ ${preview}`,
 			},
 			setActive = (next) => {
 				let nextActive = !!next,
-					activating = nextActive && !active;
+					activating = nextActive && !active2;
 				if (
-					(nextActive && !active && captureIdleStyle(),
-					(active = nextActive),
+					(nextActive && !active2 && captureIdleStyle(),
+					(active2 = nextActive),
 					tab &&
-						((tab.dataset.active = String(active)),
-						tab.setAttribute("aria-selected", String(active)),
-						tab.classList.toggle("Mui-selected", active),
-						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active)),
-						tab.hasAttribute("data-state") && (tab.dataset.state = active ? "active" : "inactive"),
-						active || tab.blur()),
-					navigationBranch && active)
+						((tab.dataset.active = String(active2)),
+						tab.setAttribute("aria-selected", String(active2)),
+						tab.classList.toggle("Mui-selected", active2),
+						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active2)),
+						tab.hasAttribute("data-state") && (tab.dataset.state = active2 ? "active" : "inactive"),
+						active2 || tab.blur()),
+					navigationBranch && active2)
 				) {
 					let selected = navigationBranch.querySelector(`button[aria-selected="true"]:not(#${TAB_ID2}):not(#${ASSET_TAB_ID}),button.Mui-selected:not(#${TAB_ID2}):not(#${ASSET_TAB_ID})`);
 					selected && (lastActiveNativeTab = selected);
 				}
-				if ((host && (host.hidden = !active), !active)) {
+				if ((host && (host.hidden = !active2), !active2)) {
 					(restoreNative(), clearTabOverride(), syncViewport());
 					return;
 				}
@@ -14555,7 +14570,7 @@ ${preview}`,
 					tab.hasAttribute("data-selected") && (tab.dataset.selected = "false"),
 					tab.hasAttribute("data-state") && (tab.dataset.state = "inactive"),
 					tab.addEventListener("click", (event) => {
-						(event.preventDefault(), event.stopPropagation(), setActive(!active));
+						(event.preventDefault(), event.stopPropagation(), setActive(!active2));
 					}),
 					anchor.insertAdjacentElement("afterend", tab),
 					(host = document.createElement("section")),
@@ -14575,7 +14590,7 @@ ${preview}`,
 				let correctlyMounted = tab?.previousElementSibling === anchor && tab?.parentElement === anchor.parentElement && host?.parentElement === found.shell;
 				if (tab?.isConnected && host?.isConnected && correctlyMounted) {
 					let otherSelected = navigationBranch?.querySelector(`button[aria-selected="true"]:not(#${TAB_ID2}):not(#${ASSET_TAB_ID}),button.Mui-selected:not(#${TAB_ID2}):not(#${ASSET_TAB_ID})`);
-					(otherSelected && otherSelected !== lastActiveNativeTab) || tab.getAttribute("aria-selected") !== "true" ? active && setActive(!1) : active && syncViewport();
+					(otherSelected && otherSelected !== lastActiveNativeTab) || tab.getAttribute("aria-selected") !== "true" ? active2 && setActive(!1) : active2 && syncViewport();
 					return;
 				}
 				(teardown(), mount(anchor, found));
@@ -14606,13 +14621,13 @@ ${preview}`,
 			},
 		);
 		let closeFromOtherTab = (event) => {
-			active && !event.target.closest(`#${TAB_ID2}`) && !event.target.closest(`#${PANEL_ID2}`) && navigationBranch?.contains(event.target) && setActive(!1);
+			active2 && !event.target.closest(`#${TAB_ID2}`) && !event.target.closest(`#${PANEL_ID2}`) && navigationBranch?.contains(event.target) && setActive(!1);
 		};
 		(scope.event(document, "pointerdown", closeFromOtherTab, !0),
 			scope.event(document, "click", closeFromOtherTab, !0),
 			scope.event(window, "resize", syncViewport),
 			scope.event(document, "keydown", (event) => {
-				active && isCompactViewport2() && event.key === "Escape" && setActive(!1);
+				active2 && isCompactViewport2() && event.key === "Escape" && setActive(!1);
 			}));
 		for (let messageType of ["community_buffs_updated", "consumable_buffs_updated", "action_type_consumable_slots_updated", "equipment_buffs_updated", "personal_buffs_updated", "guild_buffs_updated"])
 			scope.add(runtime.onMessage(messageType, () => panel?.scheduleUpdate()));
@@ -15477,7 +15492,7 @@ ${preview}`,
 			}),
 			categories = loadCachedCategories(),
 			currentLeaderboard = null,
-			active = !0,
+			active2 = !0,
 			activeRequests = /* @__PURE__ */ new Set();
 		controller.setRankings(categories);
 		let applyCurrentLeaderboard = () => {
@@ -15496,7 +15511,7 @@ ${preview}`,
 						}).then((response) => [leaderboardType, response]),
 					),
 				);
-				if ((activeRequests.clear(), !active)) return;
+				if ((activeRequests.clear(), !active2)) return;
 				let successful = responses.filter(([, response]) => response);
 				successful.length &&
 					((categories = {
@@ -15539,7 +15554,7 @@ ${preview}`,
 			{
 				controller,
 				stop() {
-					((active = !1), clearInterval(interval), stopMessages());
+					((active2 = !1), clearInterval(interval), stopMessages());
 					for (let request2 of activeRequests) request2?.abort?.();
 					(activeRequests.clear(), controller.destroy());
 				},
@@ -16231,14 +16246,14 @@ ${preview}`,
 		}
 		function tickCountdowns() {
 			let units = getBattleUnits(),
-				active = !1;
+				active2 = !1;
 			for (let unitEl of [...units.players, ...units.monsters]) {
 				if (!UNIT_STATE.has(unitEl)) continue;
 				renderUnit(unitEl);
 				let state = UNIT_STATE.get(unitEl);
-				(state?.effects?.size || state?.displayMode !== "buffs") && (active = !0);
+				(state?.effects?.size || state?.displayMode !== "buffs") && (active2 = !0);
 			}
-			return active;
+			return active2;
 		}
 		function hasActiveEffects() {
 			let now = Date.now(),
@@ -19557,8 +19572,8 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			!Number.isFinite(durationPerAction) || durationPerAction <= 0)
 		)
 			return {};
-		let active = bar.querySelector('[class*="ProgressBar_active"]'),
-			transform = active ? (active.ownerDocument?.defaultView?.getComputedStyle(active).transform ?? active.style?.transform) : null,
+		let active2 = bar.querySelector('[class*="ProgressBar_active"]'),
+			transform = active2 ? (active2.ownerDocument?.defaultView?.getComputedStyle(active2).transform ?? active2.style?.transform) : null,
 			match = String(transform ?? "").match(/^matrix(?:3d)?\(\s*(-?[\d.]+)/),
 			progress = match ? Number(match[1]) : null,
 			currentCycleRemainingSeconds = Number.isFinite(progress) ? durationPerAction * (1 - Math.min(1, Math.max(0, progress))) : durationPerAction;
@@ -21951,8 +21966,8 @@ ${locks}`
 		if (!marketSessionActive || event.repeat || event.isComposing || marketFeaturesSuppressed()) return;
 		let shortcut = procurement3.getSettings().nextItemShortcut;
 		if (!shortcut || !shortcutMatches(event, shortcut)) return;
-		let active = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
-		if (active?.matches?.("input,textarea,select") || active?.isContentEditable) return;
+		let active2 = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
+		if (active2?.matches?.("input,textarea,select") || active2?.isContentEditable) return;
 		let panel = findMarketPanel();
 		if (!panel) return;
 		let next = nextMarketItem(currentMarketTarget || detectMarketItem(panel));
@@ -27470,18 +27485,18 @@ ${locks}`
 				!0);
 	}
 	function scheduleActionQueueRefresh() {
-		let active = activeQueue;
-		if (!active) return;
-		let { menu } = active;
-		(active.frameId !== null && (globalThis.cancelAnimationFrame ?? clearTimeout)(active.frameId), clearTimeout(active.retryId));
+		let active2 = activeQueue;
+		if (!active2) return;
+		let { menu } = active2;
+		(active2.frameId !== null && (globalThis.cancelAnimationFrame ?? clearTimeout)(active2.frameId), clearTimeout(active2.retryId));
 		let requestFrame = globalThis.requestAnimationFrame ?? ((callback) => setTimeout(callback, 0));
-		active.frameId = requestFrame(() => {
-			if (activeQueue === active) {
-				if (((active.frameId = null), !runtime.settings.get("actionQueue") || !menu.isConnected)) {
+		active2.frameId = requestFrame(() => {
+			if (activeQueue === active2) {
+				if (((active2.frameId = null), !runtime.settings.get("actionQueue") || !menu.isConnected)) {
 					disconnectActionQueueObserver(menu);
 					return;
 				}
-				handleActionQueueMenueCalculateTime(menu) ? (active.retryCount = 0) : active.retryCount < 4 && (active.retryId = setTimeout(scheduleActionQueueRefresh, [50, 100, 200, 350][active.retryCount++]));
+				handleActionQueueMenueCalculateTime(menu) ? (active2.retryCount = 0) : active2.retryCount < 4 && (active2.retryId = setTimeout(scheduleActionQueueRefresh, [50, 100, 200, 350][active2.retryCount++]));
 			}
 		});
 	}
@@ -31599,7 +31614,7 @@ ${locks}`
 							bus = new EventTarget(),
 							abilityCatalog = {},
 							ticker = null,
-							active = !1,
+							active2 = !1,
 							captureChars = 0,
 							clickHandler = null,
 							domObserver = null,
@@ -31675,7 +31690,7 @@ ${locks}`
 							}
 							let entryChars = text.length + type.length + 80;
 							return state.fullMessages.length >= 1e3 || !reserveCapture(entryChars)
-								? (active && stop("已达到采集容量上限 / Capture size limit reached"), !1)
+								? (active2 && stop("已达到采集容量上限 / Capture size limit reached"), !1)
 								: (state.fullMessages.push({
 										offsetMs: state.startedAt ? Math.max(0, Date.now() - new Date(state.startedAt).getTime()) : 0,
 										type,
@@ -31687,7 +31702,7 @@ ${locks}`
 							return captureChars + chars > 1e6 ? (stop("已达到采集容量上限 / Capture size limit reached"), !1) : ((captureChars += chars), !0);
 						}
 						function recordUnparsed(payload) {
-							if (!active) return;
+							if (!active2) return;
 							let value =
 									typeof payload == "string"
 										? payload
@@ -31730,7 +31745,7 @@ ${locks}`
 							}
 						}
 						function captureDom(reason) {
-							if (!active || state.domSnapshots.length >= 36 || !document.querySelectorAll) return;
+							if (!active2 || state.domSnapshots.length >= 36 || !document.querySelectorAll) return;
 							let selectors = ['[role="dialog"]', '[class*="BattleUnit"]', '[class*="CombatUnitStatsText"]', '[class*="Modal_modal"]', '[class*="modalContent"]'],
 								elements = [];
 							if (
@@ -31763,7 +31778,7 @@ ${locks}`
 							reserveCapture(JSON.stringify(snapshot).length) && state.domSnapshots.push(snapshot);
 						}
 						function scheduleDomCapture(reason) {
-							active &&
+							active2 &&
 								(domTimer !== null && clearTimeout(domTimer),
 								(domTimer = setTimeout(() => {
 									((domTimer = null), captureDom(reason));
@@ -31772,7 +31787,7 @@ ${locks}`
 						function attachInteractionObservers() {
 							document.addEventListener &&
 								((clickHandler = (event) => {
-									if (!active) return;
+									if (!active2) return;
 									let target = event.target,
 										unit = target && target.closest ? target.closest('[class*="CombatUnit"],[class*="MiniUnit"]') : null;
 									if (state.clicks.length >= 50) {
@@ -31941,7 +31956,7 @@ ${locks}`
 						function record(type, payload) {
 							if (
 								(type === "init_client_data" && cacheClientData(payload),
-								!!active &&
+								!!active2 &&
 									((state.messageCounts[type] = (state.messageCounts[type] || 0) + 1),
 									state.messageShapes[type] || (state.messageShapes[type] = []),
 									Object.keys(payload || {}).forEach((key) => addUnique(state.messageShapes[type], key, 80)),
@@ -31962,10 +31977,10 @@ ${locks}`
 						}
 						function start3() {
 							return (
-								active ||
+								active2 ||
 									((state = emptyState()),
 									(state.startedAt = /* @__PURE__ */ new Date().toISOString()),
-									(active = !0),
+									(active2 = !0),
 									(captureChars = 0),
 									seedRoster(),
 									attachInteractionObservers(),
@@ -31978,8 +31993,8 @@ ${locks}`
 						}
 						function stop(reason = "手动停止") {
 							return (
-								active &&
-									((active = !1),
+								active2 &&
+									((active2 = !1),
 									ticker !== null && clearInterval(ticker),
 									(ticker = null),
 									detachInteractionObservers(),
@@ -31993,12 +32008,12 @@ ${locks}`
 							);
 						}
 						function clear() {
-							(active && stop("清空前停止"), (state = emptyState()), (captureChars = 0), save(), bus.dispatchEvent(new Event("change")));
+							(active2 && stop("清空前停止"), (state = emptyState()), (captureChars = 0), save(), bus.dispatchEvent(new Event("change")));
 						}
 						function status() {
-							let elapsed = active && state.startedAt ? Date.now() - new Date(state.startedAt).getTime() : state.durationMs || 0;
+							let elapsed = active2 && state.startedAt ? Date.now() - new Date(state.startedAt).getTime() : state.durationMs || 0;
 							return {
-								active,
+								active: active2,
 								elapsedMs: elapsed,
 								startedAt: state.startedAt,
 								endedAt: state.endedAt,
@@ -32022,7 +32037,7 @@ ${locks}`
 										`=== MWI DPS Tracker | Manual Full Incoming-Message Probe | ${VERSION} ===`,
 										`Generated at: ${/* @__PURE__ */ new Date().toLocaleString()}`,
 										`Capture started: ${state.startedAt || "Not started"}`,
-										`Capture ended: ${state.endedAt || (active ? "In progress" : "None")}`,
+										`Capture ended: ${state.endedAt || (active2 ? "In progress" : "None")}`,
 										`Effective capture: ${(status().elapsedMs / 1e3).toFixed(1)} seconds`,
 										"Network policy: this probe does not call fetch, XHR, or WebSocket.send. It only reads data the game already received.",
 										"Scope: all incoming game WebSocket messages, user-selected targets, and character-panel DOM between start and stop. Chat bodies and credential fields are redacted.",
@@ -32040,7 +32055,7 @@ ${locks}`
 								`=== MWI DPS Tracker｜手动全量入站消息探针｜${VERSION} ===`,
 								"生成时间：" + /* @__PURE__ */ new Date().toLocaleString(),
 								"采样开始：" + (state.startedAt || "未开始"),
-								"采样结束：" + (state.endedAt || (active ? "进行中" : "无")),
+								"采样结束：" + (state.endedAt || (active2 ? "进行中" : "无")),
 								"有效采样：" + (status().elapsedMs / 1e3).toFixed(1) + " 秒｜" + (state.stopReason || "尚未完成"),
 								"网络原则：本探针没有调用 fetch、XHR 或 WebSocket.send，只被动读取游戏原本收到的数据。",
 								"采集范围：从点击开始到点击结束期间的全部游戏 WebSocket 入站消息、用户点击目标、人物面板 DOM；聊天正文及凭证类字段已脱敏。",
@@ -32140,7 +32155,7 @@ ${locks}`
 						}
 						function download() {
 							if (!state.startedAt) return (console.warn("[MWI DPS Tracker] 尚未开始全量消息采集，已取消空报告下载。"), null);
-							if (active) return (console.warn("[MWI DPS Tracker] 请先点击“结束采集”，再下载全量 MSG。"), null);
+							if (active2) return (console.warn("[MWI DPS Tracker] 请先点击“结束采集”，再下载全量 MSG。"), null);
 							let stamp = /* @__PURE__ */ new Date().toISOString().replace(/[:.]/g, "-"),
 								blob = new Blob(["\uFEFF" + report()], {
 									type: "text/plain;charset=utf-8",
@@ -32977,34 +32992,34 @@ ${locks}`
 						};
 					})()),
 					(Capture = /* @__PURE__ */ (() => {
-						let active = !1,
+						let active2 = !1,
 							log = [],
 							counts = {},
 							chars = 0;
 						return {
 							start() {
-								((active = !0), (log = []), (counts = {}), (chars = 0), console.info("[MWI DPS Tracker] 已开始抓取战斗消息。"));
+								((active2 = !0), (log = []), (counts = {}), (chars = 0), console.info("[MWI DPS Tracker] 已开始抓取战斗消息。"));
 							},
 							stop() {
-								((active = !1), console.info("[MWI DPS Tracker] 已停止抓取，共 " + log.length + " 条消息。"));
+								((active2 = !1), console.info("[MWI DPS Tracker] 已停止抓取，共 " + log.length + " 条消息。"));
 							},
 							record(type, payload) {
-								if (!active) return;
+								if (!active2) return;
 								let encoded;
 								try {
 									encoded = JSON.stringify({ t: Date.now(), payload });
 								} catch {
-									active = !1;
+									active2 = !1;
 									return;
 								}
 								if (log.length >= 1e3 || chars + encoded.length > 1e6) {
-									((active = !1), console.warn("[MWI DPS Tracker] 战斗消息抓取已达到容量上限，已自动停止。 / Combat capture reached its size limit and stopped."));
+									((active2 = !1), console.warn("[MWI DPS Tracker] 战斗消息抓取已达到容量上限，已自动停止。 / Combat capture reached its size limit and stopped."));
 									return;
 								}
 								((counts[type] = (counts[type] || 0) + 1), log.push(encoded), (chars += encoded.length));
 							},
 							clear() {
-								((active = !1), (log = []), (counts = {}), (chars = 0));
+								((active2 = !1), (log = []), (counts = {}), (chars = 0));
 							},
 							download(fn) {
 								let blob = new Blob(
@@ -33584,8 +33599,8 @@ ${locks}`
 							rule = abilityDamageRules.get(hrid);
 						if (!rule || !(rule.dotDuration > 0)) return;
 						ensureSet(dotContainer, key).add(hrid);
-						let active = activeContainer[key] || (activeContainer[key] = /* @__PURE__ */ new Map());
-						(active.set(hrid, Math.max(active.get(hrid) || 0, ts + rule.dotDuration)), timeline && scheduleDotCast(timeline, key, hrid, ts));
+						let active2 = activeContainer[key] || (activeContainer[key] = /* @__PURE__ */ new Map());
+						(active2.set(hrid, Math.max(active2.get(hrid) || 0, ts + rule.dotDuration)), timeline && scheduleDotCast(timeline, key, hrid, ts));
 					}
 					function pruneDotCasts(timeline, ts) {
 						for (let index = timeline.length - 1; index >= 0; index -= 1) timeline[index].expiresAt + DOT_CAST_RETENTION_MS < ts && timeline.splice(index, 1);
@@ -33710,8 +33725,8 @@ ${locks}`
 					}
 					function dotAbilitiesFor(dotContainer, activeContainer, key, ts) {
 						let known = [...(dotContainer[key] || [])],
-							active = [...(activeContainer[key] || /* @__PURE__ */ new Map()).entries()].filter(([, until]) => until > ts).map(([hrid]) => hrid);
-						return known.length === 1 ? known : active.length === 1 || active.length ? active : known;
+							active2 = [...(activeContainer[key] || /* @__PURE__ */ new Map()).entries()].filter(([, until]) => until > ts).map(([hrid]) => hrid);
+						return known.length === 1 ? known : active2.length === 1 || active2.length ? active2 : known;
 					}
 					function dotSourceFor(dotContainer, activeContainer, key, ts) {
 						let abilities = dotAbilitiesFor(dotContainer, activeContainer, key, ts);
@@ -36507,22 +36522,22 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								[debugTab, "debug"],
 							].forEach(([button, mode]) => {
 								if (!button) return;
-								let active = mainMode === mode;
+								let active2 = mainMode === mode;
 								Object.assign(button.style, {
-									color: active ? ACCENT : "rgba(255,255,255,.52)",
-									background: active ? "rgba(212,175,55,.12)" : "transparent",
-									borderColor: active ? "rgba(212,175,55,.38)" : "transparent",
+									color: active2 ? ACCENT : "rgba(255,255,255,.52)",
+									background: active2 ? "rgba(212,175,55,.12)" : "transparent",
+									borderColor: active2 ? "rgba(212,175,55,.38)" : "transparent",
 								});
 							}),
 							graphTab)
 						) {
-							let active = Settings.getShowGraph();
+							let active2 = Settings.getShowGraph();
 							(Object.assign(graphTab.style, {
-								color: active ? ACCENT : "rgba(255,255,255,.52)",
-								background: active ? "rgba(212,175,55,.12)" : "transparent",
-								borderColor: active ? "rgba(212,175,55,.38)" : "transparent",
+								color: active2 ? ACCENT : "rgba(255,255,255,.52)",
+								background: active2 ? "rgba(212,175,55,.12)" : "transparent",
+								borderColor: active2 ? "rgba(212,175,55,.38)" : "transparent",
 							}),
-								graphTab.setAttribute("aria-pressed", active ? "true" : "false"));
+								graphTab.setAttribute("aria-pressed", active2 ? "true" : "false"));
 						}
 						debugTab && (debugTab.style.display = Settings.getDebugMode() ? "" : "none");
 					}
@@ -37537,7 +37552,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						(TYPES.forEach((t20) => {
 							let btn = document.createElement("button");
 							btn.textContent = t20.label;
-							let active = historyFilter === t20.id;
+							let active2 = historyFilter === t20.id;
 							(Object.assign(btn.style, {
 								flex: "1",
 								cursor: "pointer",
@@ -37545,9 +37560,9 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								padding: "4px 0",
 								borderRadius: "4px",
 								border: "none",
-								fontWeight: active ? "700" : "400",
-								background: active ? ACCENT : "rgba(255,255,255,.08)",
-								color: active ? "#fff" : "rgba(255,255,255,.65)",
+								fontWeight: active2 ? "700" : "400",
+								background: active2 ? ACCENT : "rgba(255,255,255,.08)",
+								color: active2 ? "#fff" : "rgba(255,255,255,.65)",
 								transition: "background .12s",
 							}),
 								btn.addEventListener("click", () => {
