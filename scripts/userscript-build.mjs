@@ -6,6 +6,7 @@ import path from "node:path";
 import { build } from "esbuild";
 import LZString from "lz-string";
 import { format } from "prettier";
+import { styleTemplatesPlugin } from "./style-templates.mjs";
 
 export const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -133,7 +134,11 @@ export async function buildUserscript({ banner, outfile }) {
     sourcemap: false,
     legalComments: "inline",
     treeShaking: true,
-    plugins: [compressedDataPlugin(), combatSnapshotPlugin(banner)],
+    plugins: [
+      compressedDataPlugin(),
+      combatSnapshotPlugin(banner),
+      styleTemplatesPlugin(projectRoot),
+    ],
     loader: { ".png": "dataurl" },
     banner: { js: banner },
   });
