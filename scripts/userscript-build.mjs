@@ -36,10 +36,43 @@ export function compressMarketBackup(source) {
   return compressed;
 }
 
-function compressedMarketBackupPlugin() {
+// The source stays readable. Never include the old bodies a second time.
+export function packAnnouncements(releases) {
+  if (new Set(releases.map((item) => item.id)).size !== releases.length) {
+    throw Error("Duplicate announcement ID");
+  }
+  const history = releases.slice(2);
+  const items = releases.map((item, index) => {
+    if (index < 2) return item;
+    const { body, ...summary } = item;
+    if (Object.keys(body).sort().join() !== "en,zh") {
+      throw Error("Unexpected announcement language for " + item.id);
+    }
+    return summary;
+  });
+  const archive = {};
+  for (const language of ["zh", "en"]) {
+    const byId = Object.fromEntries(
+      history.map((item) => [item.id, item.body[language]]),
+    );
+    archive[language] = LZString.compressToBase64(JSON.stringify(byId));
+  }
+  return { items, archive };
+}
+
+function compressedDataPlugin() {
   return {
-    name: "compressed-market-backup",
+    name: "compressed-data",
     setup(buildContext) {
+      buildContext.onLoad(
+        { filter: /[\\/]opinion-center[\\/]announcement-data\.json$/ },
+        async ({ path: file }) => ({
+          contents: JSON.stringify(
+            packAnnouncements(JSON.parse(await readFile(file, "utf8"))),
+          ),
+          loader: "json",
+        }),
+      );
       buildContext.onLoad(
         { filter: /[\\/]market-backup\.json$/ },
         async ({ path: filePath }) => ({
@@ -100,7 +133,7 @@ export async function buildUserscript({ banner, outfile }) {
     sourcemap: false,
     legalComments: "inline",
     treeShaking: true,
-    plugins: [compressedMarketBackupPlugin(), combatSnapshotPlugin(banner)],
+    plugins: [compressedDataPlugin(), combatSnapshotPlugin(banner)],
     loader: { ".png": "dataurl" },
     banner: { js: banner },
   });
