@@ -42,7 +42,7 @@
 // @require      https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.3.3/chart.umd.min.js#sha256-AaB6aVBgu9b1y80d/HEgMq4AnFJ7K/Y+9tzK1/MrvF4=
 // @require      https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-zoom/2.0.1/chartjs-plugin-zoom.min.js#sha256-UDxwmAK+KFxnav4Dab9fcgZtCwwjkpGIwxWPNcAyepw=
 // @require      https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js#sha256-eVNjHw5UeU0jUqPPpZHAkU1z4U+QFBBY488WvueTm88=
-// @resource     mwiCombat https://raw.githubusercontent.com/YangLeda/Userscripts-For-MilkyWayIdle/c22a5a1b00d63882fb98c21de1fabe7b398c7af9/src/features/combat-power/snapshot.json#sha256-NAwPwWvh49ZiSGTOYxzC38Gb69z9kZFEs704NTB9FaE=
+// @resource     mwiCombat https://raw.githubusercontent.com/YangLeda/Userscripts-For-MilkyWayIdle/60e0b844c41ce6a03a589d00d62bfbf00db55ab7/src/features/combat-power/snapshot.json#sha256-14kjHtP8tWfZVR3crWYVHoWFyBVL5cTLAWGkkFEJYyY=
 // ==/UserScript==
 
 // 特别感谢：ColaCola、Zhulimoon、400badrequest、Q7
@@ -9297,11 +9297,11 @@
 		let combat = kind === "battle",
 			values = scores[kind],
 			zh = runtime.config.isZH,
-			format = runtime.api.formatScore,
-			visible2 = (value) => (hidden ? "-" : format(value)),
+			format2 = runtime.api.formatScore,
+			visible2 = (value) => (hidden ? "-" : format2(value)),
 			secondary = combat ? [zh ? "技能：" : "Abilities: ", visible2(values.abilities)] : [zh ? "工具：" : "Tools: ", visible2(values.tools)],
 			shrine = combat ? (zh ? "战斗神龛：" : "Combat shrine: ") : zh ? "生活神龛：" : "Skilling shrine: ";
-		return [[zh ? "房屋：" : "House: ", format(values.house)], secondary, [zh ? "装备：" : "Equipment: ", visible2(values.equipment)], [shrine, Number.isFinite(values.shrine) ? format(values.shrine) : "—"]]
+		return [[zh ? "房屋：" : "House: ", format2(values.house)], secondary, [zh ? "装备：" : "Equipment: ", visible2(values.equipment)], [shrine, Number.isFinite(values.shrine) ? format2(values.shrine) : "—"]]
 			.map(([label, value]) => renderRow(label, value))
 			.join("");
 	}
@@ -9694,7 +9694,7 @@
 	var snapshot_default,
 		init_snapshot = __esm({
 			"src/features/combat-power/snapshot.json"() {
-				snapshot_default = { hash: "NAwPwWvh49ZiSGTOYxzC38Gb69z9kZFEs704NTB9FaE=" };
+				snapshot_default = { hash: "14kjHtP8tWfZVR3crWYVHoWFyBVL5cTLAWGkkFEJYyY=" };
 			},
 		});
 
@@ -9757,16 +9757,44 @@
 					difficultyTier,
 					combatZoneInfo: combatZoneInfo ?? preset?.zone.combatZoneInfo,
 				},
-				players = party.members.map(({ role, build, curse }, i) => {
-					let source = build ? compile(build, role, data) : allies[role];
+				creditSources = [],
+				players = party.members.map(({ role, build, curse, skills = [] }, i) => {
+					let source = build ? compile(build, role, data) : allies[role],
+						allowed = skills.map((x) => x.hrid);
+					(curse && allowed.push("curse"), creditSources.push(allowed));
+					let abilities = source.abilities;
+					if (!build) {
+						abilities = abilities.map((a) => (a && party.directSkills.includes(a.hrid) ? null : a));
+						let used = /* @__PURE__ */ new Set();
+						for (let { hrid: hrid2, level, slot } of skills) {
+							let def = gameData.abilities[hrid2];
+							if (!def) throw Error("unsupported");
+							let index = def.isSpecialAbility ? 0 : slot;
+							if (
+								(index == null &&
+									((index = source.abilities.findIndex((a, j) => a?.hrid === hrid2 && !used.has(j))), index < 1 && (index = abilities.findIndex((a, j) => j > 0 && !a)), index < 1 && (index = [4, 3, 2, 1].find((j) => !used.has(j)))),
+								!Number.isInteger(index) || index < 0 || index >= abilities.length || used.has(index) || !!def.isSpecialAbility != (index === 0))
+							)
+								throw Error("unsupported");
+							(used.add(index),
+								(abilities[index] = {
+									hrid: hrid2,
+									level,
+									triggers: def.defaultCombatTriggers ?? [],
+								}));
+						}
+					}
 					return {
 						...source,
+						abilities,
 						hrid: "player" + (i + 1),
 						equipStats: { ...source.equipStats, curse },
 					};
 				});
 			return call("sim_party", {
 				gameData,
+				creditSources,
+				attribution: !0,
 				frame: { ...frames.golem_cave, zone, players },
 			});
 		}
@@ -9860,7 +9888,9 @@
 			return base.reduce((v, n, i) => v + ratio(values[i], n) * (i === 4 ? 0.5 : 0.125), 0);
 		}
 		let { attack, defense, heal, assistAttack: a, assistDefense: d } = stats,
-			dps = stats.benchmarks?.attack ? ref.attack : attack.map((x) => ratio(x.damage, x.seconds)),
+			referenceAttack = stats.benchmarks?.attack,
+			partialMaps = referenceAttack ? [] : attack.flatMap((row, map) => (row.timeouts > 0 ? [map] : [])),
+			dps = referenceAttack ? ref.attack : attack.map((x) => ratio(x.damage, x.seconds)),
 			capacity = stats.benchmarks?.defense ? ref.defense : defense.map((x) => ratio(x.hp + x.heal, x.episodes) * ratio(x.raw, x.taken)),
 			hps = stats.benchmarks?.healing ? ref.healing : ratio(heal.healing, heal.seconds),
 			baseline = ratio(a.damage0, a.seconds0),
@@ -9878,7 +9908,8 @@
 			candidate,
 			taken0: d.taken0,
 			taken1: d.taken1,
-			partial: attack.some((x) => x.timeouts > 0),
+			partial: partialMaps.length > 0,
+			partialMaps,
 		};
 	}
 	var init_score = __esm({
@@ -9944,8 +9975,8 @@
 			}
 		});
 	}
-	function simulateParty(party) {
-		let job = queue2.then(() => runWorker({ party }, () => {})).catch(() => ({ error: "failed" }));
+	function simulateParty(party, isCurrent = () => !0) {
+		let job = queue2.then(() => (isCurrent() ? runWorker({ party }, () => {}) : { error: "stale" })).catch(() => ({ error: "failed" }));
 		return ((queue2 = job), job);
 	}
 	async function getCombatPower(profile = null, onProgress) {
@@ -10011,82 +10042,100 @@
 		return !Array.isArray(values) || values.length !== 5 || !Array.from(values).every((v) => Number.isFinite(v) && v >= 0) ? "missing" : null;
 	}
 	function point(index, scale) {
-		return axes[index].map((v, k) => ((k ? 119 : 153) + v * 76 * scale).toFixed(2));
+		return axes[index].map((v, k) => center[k] + v * 76 * scale);
 	}
-	function polygon(scale) {
-		return axes.map((_, i) => point(i, scale).join(",")).join(" ");
+	function points(vertices) {
+		return vertices.map((pair) => pair.map((v) => Number(v.toFixed(4))).join(",")).join(" ");
+	}
+	function sectors(vertices, opacity) {
+		return vertices
+			.map((v, i) => {
+				let midpoint = (j) => v.map((x, k) => (x + vertices[j % 5][k]) / 2),
+					region = [center, midpoint(i + 4), v, midpoint(i + 1)];
+				return `<polygon points="${points(region)}" fill="${colors[order[i]]}" fill-opacity="${opacity}"/>`;
+			})
+			.join("");
 	}
 	function axisLabels(isZH3) {
 		return isZH3 ? ["攻击", "防御", "治疗", "进攻辅助", "防御辅助"] : ["Attack", "Defense", "Healing", "Offensive support", "Defensive support"];
 	}
-	function radar(values, raw, role, isZH3) {
-		let labels = axisLabels(isZH3),
-			order = [2, 1, 4, 3, 0],
-			positions = [
-				[153, 14],
-				[266, 89],
-				[218, 201],
-				[88, 201],
-				[40, 89],
-			],
-			maximum = Math.max(100, Math.ceil(Math.max(...values) / 25) * 25),
-			vertices = order.map((metric3, i) => point(i, values[metric3] / maximum)),
-			format = (value) => (value === 0 ? "0" : value.toFixed(Math.abs(value) >= 1e3 ? 0 : 2)),
-			accessible = order.map((metric3) => labels[metric3] + " " + format(values[metric3])).join(" · "),
-			layers = [5, 4, 3, 2, 1].map((i) => `<polygon points="${polygon(i / 5)}" stroke="${i === 5 ? "#657b96" : "#41516a"}" stroke-width="${i === 5 ? 1.25 : 1}" fill="#5889ae" fill-opacity=".045" />`).join(""),
-			spokes = axes
-				.map((_, i) => {
-					let [x, y] = point(i, 1);
-					return `<line x1="153" y1="119" x2="${x}" y2="${y}" stroke="#4d627b"/>`;
-				})
-				.join(""),
-			ticks = [1, 2, 3, 4].map((i) => `<text x="148" y="${122 - (76 * i) / 5}">${(maximum * i) / 5}</text>`).join(""),
-			points = vertices.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.1" fill="#ffdaa3" stroke="#1d2a3c" stroke-width="1.35"/>`).join(""),
-			captions = positions
-				.map(([x, y], slot) => {
-					let i = order[slot],
-						label = labels[i],
-						details = i < 3 ? "" : `<title>${isZH3 ? "实际变化" : "Actual change"} ${format(Number.isFinite(raw?.[i]) ? raw[i] : values[i])}%</title>`;
-					return `<g transform="translate(${x} ${y})">${details}
-      <text font-size="${isZH3 ? 13 : 12.5}" font-weight="600" fill="#b7c9df">${label}</text>
-      <text y="18" font-size="17" font-weight="750" fill="#f4f9ff">${format(values[i])}</text>
+	function format(value) {
+		return value === 0 ? "0" : Math.abs(value) < 0.01 ? (value > 0 ? "&lt;0.01" : "&gt;−0.01") : value.toFixed(Math.abs(value) >= 1e3 ? 0 : 2);
+	}
+	function estimateNote(partialMaps, isZH3) {
+		let list = (isZH3 ? ["石头", "暮光", "地狱", "巨龙", "星座神殿"] : ["Golem Cave", "Twilight Zone", "Infernal Abyss", "Dragon Planet", "Constellation Temple"]).filter((_, i) => partialMaps?.includes(i)).join(isZH3 ? "、" : ", "),
+			description = isZH3
+				? `${list}部分攻击样本未完成。DPS = 累计伤害 ÷ 实际交战时间。其他四项独立计算。`
+				: `Some attack samples${list ? " in " + list : ""} were incomplete. DPS = damage dealt ÷ time in combat. The other four scores are calculated separately.`;
+		return `<details class="mwi-power-estimate" style="display:block">
+    <summary aria-label="${isZH3 ? "查看攻击估算说明" : "Explain estimated attack"}" title="${description}" style="position:absolute;display:block;left:0;top:32%;width:26%;height:18%;min-height:30px;cursor:pointer;list-style:none;outline-offset:1px"></summary>
+    <div style="position:absolute;left:0;top:52%;z-index:1;box-sizing:border-box;max-width:100%;padding:7px 9px;border:1px solid #836855;border-radius:6px;background:#192739;color:#ffe4cc;font-size:.78rem;line-height:1.4">${description}</div>
+  </details>`;
+	}
+	function radar({ values, raw, partial, partialMaps }, role, isZH3) {
+		let labels2 = axisLabels(isZH3),
+			maximum = Math.max(100, Math.ceil(Math.max(...values.slice(0, 3)) / 25) * 25),
+			rims = [maximum, maximum, maximum, offenseRim, defenseRim],
+			outline = axes.map((_, i) => point(i, 1)),
+			vertices = order.map((metric3, i) => point(i, Math.min(1, values[metric3] / rims[metric3]))),
+			scores = values.map((v, i) => (i < 3 ? (partial && i === 0 ? "≈" : "") + format(v) : format(v) + "%" + (v - rims[i] > 1e-9 ? " ↑" : ""))),
+			accessible = order.map((metric3) => labels2[metric3] + " " + scores[metric3]).join(" · "),
+			personalScale = (isZH3 ? "个人 " : "Personal ") + "0 – " + maximum,
+			range = (i) => "0–" + rims[i] + "%",
+			scales = personalScale + " · " + labels2[3] + " " + range(3) + " · " + labels2[4] + " " + range(4),
+			layers = [5, 4, 3, 2, 1].map((i) => `<polygon points="${points(axes.map((_, k) => point(k, i / 5)))}" stroke="${i === 5 ? "#68809d" : "#40566d"}" stroke-width="${i === 5 ? 1 : 0.7}" fill="none"/>`).join("");
+		function spokes(vertices2, active3) {
+			return vertices2.map(([x, y], i) => `<line x1="153" y1="119" x2="${x.toFixed(4)}" y2="${y.toFixed(4)}" stroke="${active3 ? colors[order[i]] : "#51667b"}" stroke-width="${active3 ? 0.95 : 0.75}"/>`).join("");
+		}
+		let captions = positions
+			.map(([x, y], slot) => {
+				let i = order[slot],
+					details = i < 3 ? "" : `<title>${isZH3 ? "实际变化" : "Actual change"} ${format(Number.isFinite(raw?.[i]) ? raw[i] : values[i])}%</title>`;
+				return `<g transform="translate(${x} ${y})">${details}
+      <text font-size="${isZH3 ? 13 : 12.5}" font-weight="600" fill="${colors[i]}">${labels2[i]}</text>
+      <text y="18" font-size="16" font-weight="700" fill="#f4f9ff">${scores[i]}</text>
     </g>`;
-				})
-				.join("");
-		return `<svg class="mwi-power-radar" role="img" aria-label="${role} · ${accessible}" viewBox="0 0 306 228" style="display:block;width:100%;height:auto;overflow:visible;font-family:inherit;font-variant-numeric:tabular-nums">
-    <g stroke-linejoin="round" aria-hidden="true">${layers}${spokes}
-      <polygon points="${vertices.map((p) => p.join(",")).join(" ")}" fill="#54e4ce" fill-opacity=".28" stroke="#69ead6" stroke-width="2.35"/>
-      <g font-size="9.5" fill="#a8bcd0" text-anchor="end" stroke="#162437" stroke-width="2" paint-order="stroke">${ticks}</g>${points}
+			})
+			.join("");
+		return `<div style="position:relative"><svg class="mwi-power-radar" role="img" aria-label="${role} · ${accessible} · ${scales}" viewBox="0 0 306 228" style="display:block;width:100%;height:auto;overflow:visible;font-family:inherit;font-variant-numeric:tabular-nums">
+    <g stroke-linejoin="round" aria-hidden="true">
+      ${sectors(outline, 0.065)}${layers}${spokes(outline, !1)}
+      ${sectors(vertices, 0.48)}${spokes(vertices, !0)}
+      <polygon class="mwi-power-outline" points="${points(vertices)}" fill="none" stroke="#e2f3ff" stroke-width="1.25"/>
     </g>
     <g text-anchor="middle" aria-hidden="true">${captions}</g>
-    <text x="302" y="14" text-anchor="end" fill="#a8bcd0" font-size="11.5">0 – ${maximum}</text>
-  </svg>`;
+    <text x="302" y="14" text-anchor="end" fill="#a8bcd0" font-size="10.5">${personalScale}</text>
+    <g font-size="10.5" fill="#b6c6db" aria-hidden="true">
+      <text x="98" y="182" text-anchor="end">${range(3)}</text>
+      <text x="208" y="182">${range(4)}</text>
+    </g>
+  </svg>${partial ? estimateNote(partialMaps, isZH3) : ""}</div>`;
 	}
 	function methodHtml(isZH3) {
-		let labels = axisLabels(isZH3),
-			[personal, maps, attack, defense, healing, support, offense, guard] = isZH3
+		let labels2 = axisLabels(isZH3),
+			[personal, attack, defense, hp, healing, support, offense, guard] = isZH3
 				? [
-						"前三项各以本职业 200 级、装备 +20 的参照为 100 分，可超过 100 分。",
-						"攻击和防御先逐图除以本职业同图参照，再加权。石头、暮光、地狱、巨龙 T3 各占 12.5%，星座神殿 T1 占 50%。",
-						"关闭特殊技能。攻击分 = 100 × √(加权 DPS 比值)。",
-						"有效承伤 =（生命值 + 60 秒有效自疗）× 减免前伤害 ÷ 实际承伤。加权比值乘 100。",
-						"对四名持续缺血队友的总 HPS ÷ 参照 HPS × 100。",
-						"辅助只测星座神殿 T1。你替换木桩加入固定的十人队，直接伤害和治疗归零。每 1% 计 1 分，负值按 0 分。",
-						"十名队友总 DPS 的提升幅度。",
-						"全队承伤的降幅，包含你自己。",
+						"个人参照为本职业 200 级、全身 +20。攻击和防御逐图计算比值，石头、暮光、地狱、巨龙 T3 各占 12.5%，星座神殿 T1 占 50%。",
+						"100 × √（加权 DPS 比值）",
+						"100 × 加权有效生命比值",
+						"有效生命 =（生命上限 + 60 秒有效自疗）× 减伤前伤害 ÷ 实际承伤",
+						"100 × 四人总 HPS ÷ 参照 HPS",
+						"辅助以星座神殿 T1 固定十人队带木桩为参照，最低 0 分。↑ 表示超出外圈。",
+						"100 ×（队友总 DPS ÷ 参照 DPS − 1）",
+						"100 ×（1 − 全队承伤 ÷ 参照承伤）",
 					]
 				: [
-						"The first three scores can exceed 100. Each uses a level 200 build with +20 gear for your class as its 100-point reference.",
-						"Attack and defense use ratios to your class reference on each map. Golem Cave, Twilight Zone, Infernal Abyss and Dragon Planet T3 count for 12.5% each, Constellation Temple T1 for 50%.",
-						"Special abilities are off. Score = 100 × √(weighted DPS ratio).",
-						"Effective HP = (HP + effective self-healing in 60 seconds) × incoming damage before mitigation ÷ damage taken. Multiply the weighted ratio by 100.",
-						"Total HPS delivered to four injured allies ÷ reference HPS × 100.",
-						"Support uses Constellation Temple T1. You replace a dummy alongside ten fixed allies, with your direct damage and healing disabled. Each 1% earns 1 point, with a minimum of 0.",
-						"Increase in the ten allies’ combined DPS.",
-						"Reduction in damage taken by the entire team, including you.",
+						"Your class reference is level 200 with +20 gear. Attack and defense use per-map ratios. Golem Cave, Twilight Zone, Infernal Abyss and Dragon Planet T3 count for 12.5% each, Constellation Temple T1 for 50%.",
+						"100 × √(weighted DPS ratio)",
+						"100 × weighted effective HP ratio",
+						"Effective HP = (max HP + effective self-healing in 60 seconds) × pre-mitigation damage ÷ damage taken",
+						"100 × HPS to four allies ÷ reference HPS",
+						"Support uses ten allies and a dummy in Constellation Temple T1 as the reference. Minimum score is 0. ↑ marks values beyond the rim.",
+						"100 × (allies’ total DPS ÷ reference DPS − 1)",
+						"100 × (1 − team damage taken ÷ reference damage taken)",
 					],
-			row = (i, value) => `<div style="margin-top:5px"><strong style="color:#8eeee1">${labels[i]}</strong> ${value}</div>`;
-		return `${personal}<div style="margin-top:5px">${maps}</div>${row(0, attack)}${row(1, defense)}${row(2, healing)}
+			row = (i, value) => `<div style="margin-top:5px"><strong style="color:${colors[i]}">${labels2[i]}</strong> ${value}</div>`;
+		return `${personal}${row(0, attack)}${row(1, defense)}<div style="color:#afc3d8">${hp}</div>${row(2, healing)}
     <div style="margin-top:7px;padding-top:7px;border-top:1px solid #324154">${support}</div>${row(3, offense)}${row(4, guard)}`;
 	}
 	function attachCombatPowerHelp(toggle, isZH3 = !0, open = !1) {
@@ -10128,15 +10177,13 @@
 	function combatPowerHtml(result, isZH3 = !0) {
 		let reason = errorFor(result);
 		if (reason) return statusHtml(reason, isZH3);
-		let role = roles[result.role][isZH3 ? 0 : 1],
-			warning = isZH3 ? "战斗达到时限，攻击按已发生伤害估算。" : "Time limit reached. Attack is estimated from damage dealt so far.";
+		let role = roles[result.role][isZH3 ? 0 : 1];
 		return `<div class="mwi-power" style="display:block;box-sizing:border-box;min-width:0;width:100%;max-width:345px;margin:3px auto 6px;border:1px solid #34475e;border-radius:8px;background:radial-gradient(ellipse at 50% 45%,#192f46 0%,#101b2b 70%);padding:7px 9px;color:#eaf4ff;text-align:left;line-height:1.2;white-space:normal;overflow-wrap:anywhere">
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:3px 7px;margin-bottom:5px;font-size:.88rem;font-weight:700;color:#f2f7ff">
       ${role}
       <small style="font-size:.67rem;font-weight:600;line-height:1.3;color:#8eeee1;background:#1a3b42;border-radius:3px;padding:1px 5px">${isZH3 ? "模拟" : "Simulated"}</small>
     </div>
-    ${radar(result.values, result.raw, role, isZH3)}
-    ${result.partial === !0 ? `<div style="font-size:.73rem;line-height:1.4;color:#ffcf8c;padding-top:4px">${warning}</div>` : ""}
+    ${radar(result, role, isZH3)}
   </div>`;
 	}
 	function clearCombatPower(container) {
@@ -10177,7 +10224,13 @@
 	var roles,
 		messages,
 		combatPowerIcon,
+		order,
+		colors,
+		offenseRim,
+		defenseRim,
+		positions,
 		axes,
+		center,
 		requests,
 		init_view = __esm({
 			"src/features/combat-power/view.js"() {
@@ -10206,10 +10259,22 @@
   <polygon points="10,1 19,7.5 15.5,18 4.5,18 1,7.5" stroke="#76edda" stroke-width="1.3" fill="#69ead6" fill-opacity=".12" stroke-linejoin="round"/>
   <polygon points="10,5 15,9 13,14.5 7,14.5 5,9" fill="#76edda" fill-opacity=".8"/>
 </svg>`));
-				axes = Array.from({ length: 5 }, (_, i) => {
-					let angle = (i * 2 * Math.PI) / 5;
-					return [Math.sin(angle), -Math.cos(angle)];
-				});
+				((order = [2, 1, 4, 3, 0]),
+					(colors = ["#ff9284", "#75b8ff", "#67e3be", "#ffc772", "#b9a5ff"]),
+					(offenseRim = 30),
+					(defenseRim = 20),
+					(positions = [
+						[153, 14],
+						[266, 89],
+						[218, 201],
+						[88, 201],
+						[40, 89],
+					]),
+					(axes = order.map((_, i) => {
+						let angle = (i * 2 * Math.PI) / 5;
+						return [Math.sin(angle), -Math.cos(angle)];
+					})),
+					(center = [153, 119]));
 				requests = /* @__PURE__ */ new WeakMap();
 			},
 		});
@@ -10658,7 +10723,7 @@
 						},
 					}));
 			},
-			schedule = () => {
+			schedule2 = () => {
 				destroyed ||
 					dismissed ||
 					pending2 ||
@@ -10668,19 +10733,19 @@
 					}));
 			};
 		scan2();
-		let intervalId = setIntervalRef?.(schedule, intervalMs),
+		let intervalId = setIntervalRef?.(schedule2, intervalMs),
 			observer =
 				typeof Observer == "function"
 					? new Observer((records) => {
 							let warning = documentRef?.getElementById(WARNING_ID);
-							(warning && records?.length && records.every((record) => record.target === warning || warning.contains(record.target))) || schedule();
+							(warning && records?.length && records.every((record) => record.target === warning || warning.contains(record.target))) || schedule2();
 						})
 					: null;
 		return (
 			observer?.observe(documentRef.body, { childList: !0, subtree: !0 }),
 			{
 				scan: scan2,
-				schedule,
+				schedule: schedule2,
 				destroy() {
 					destroyed ||
 						((destroyed = !0),
@@ -10792,14 +10857,14 @@
 					initialize({ scope }) {
 						addStyles();
 						let scheduler = createViewportScheduler(window, document),
-							schedule = scheduler.schedule;
+							schedule2 = scheduler.schedule;
 						(syncMobileViewportHeight(window, document),
-							scope.event(window, "resize", schedule, { passive: !0 }),
-							scope.event(window, "orientationchange", schedule, { passive: !0 }),
-							scope.event(window, "pageshow", schedule, { passive: !0 }),
-							scope.event(window.visualViewport, "resize", schedule, { passive: !0 }),
+							scope.event(window, "resize", schedule2, { passive: !0 }),
+							scope.event(window, "orientationchange", schedule2, { passive: !0 }),
+							scope.event(window, "pageshow", schedule2, { passive: !0 }),
+							scope.event(window.visualViewport, "resize", schedule2, { passive: !0 }),
 							scope.event(document, "visibilitychange", () => {
-								document.visibilityState === "visible" && schedule();
+								document.visibilityState === "visible" && schedule2();
 							}),
 							scope.add(() => {
 								scheduler.cancel();
@@ -12006,6 +12071,130 @@
 			},
 		});
 
+	// src/features/character-tabs.js
+	function tabLabel(button) {
+		return String(button.getAttribute("script_translatedfrom") || button.getAttribute("aria-label") || button.textContent.trim() || button.title)
+			.trim()
+			.replace(/\s*\d+\+?$/, "")
+			.toLowerCase();
+	}
+	function findAnchor(buttons, inManagement) {
+		let tabs = buttons.filter((button) => button.matches(NATIVE)),
+			group = tabs.length >= 4 ? tabs : buttons;
+		if (group.length < 4) return null;
+		let labels2 = group.map(tabLabel),
+			index = labels2.findIndex((label) => /^(配装|配裝|loadouts?)$/.test(label));
+		if (index < 0 && inManagement && tabs.length >= 4) {
+			let nativeName = getGameTranslation("characterManagement.loadouts").trim().toLowerCase();
+			nativeName && (index = labels2.indexOf(nativeName));
+		}
+		return index >= 0
+			? (inManagement && tabs.length >= 4) || (labels2.some((s) => /^(库存|庫存|inventory)$/.test(s)) && labels2.some((s) => /^(装备|裝備|equipment)$/.test(s)) && labels2.some((s) => /^(技能|skills?|abilities)$/.test(s)))
+				? group[index]
+				: null
+			: !inManagement || ![4, 5].includes(tabs.length) || /^(房屋|house|符石|護身符|护身符|talismans?)$/.test(labels2.at(-1))
+				? null
+				: tabs.at(-1);
+	}
+	function hiddenTab(tab) {
+		if (tab.closest('[hidden],[aria-hidden="true"]')) return !0;
+		if (tab.checkVisibility) return !tab.checkVisibility({ checkVisibilityCSS: !0 });
+		for (let node = tab; node; node = node.parentElement) if (node.style.display === "none" || node.style.visibility === "hidden") return !0;
+		return !1;
+	}
+	function findCharacterManagementLoadoutTab() {
+		let groups = /* @__PURE__ */ new Map(),
+			selector = document.querySelector(MANAGEMENT) ? MANAGEMENT + " button" : "button";
+		for (let button of document.querySelectorAll(selector)) {
+			if (button.closest(OWNED)) continue;
+			let parent = button.parentElement;
+			(groups.has(parent) || groups.set(parent, []), groups.get(parent).push(button));
+		}
+		let fallback = null;
+		for (let [parent, buttons] of groups) {
+			let loadout = findAnchor(buttons, !!parent.closest(MANAGEMENT));
+			if (!loadout || hiddenTab(loadout)) continue;
+			let rect = parent.getBoundingClientRect();
+			if (rect.width > 0 && rect.height > 0) return loadout;
+			fallback ??= loadout;
+		}
+		return fallback;
+	}
+	function looksLikeContent(node) {
+		if (!(node instanceof Element)) return !1;
+		let className = String(node.className ?? "");
+		return !!(
+			node.querySelector("input,canvas") ||
+			/(Inventory|Equipment|Ability|Abilities|House|Talismans?|Loadout|Panel)_/i.test(className) ||
+			node.querySelector('[class*="Inventory_"],[class*="Equipment_"],[class*="Ability"],[class*="House_"],[class*="Talisman"],[class*="Loadout"]')
+		);
+	}
+	function findPanelShell(tab) {
+		let navigationBranch = tab.parentElement;
+		for (let depth = 0; navigationBranch?.parentElement && depth < 8; depth += 1) {
+			let shell2 = navigationBranch.parentElement;
+			if ([...shell2.children].filter((node) => node !== navigationBranch && !node.matches(OWNED)).some(looksLikeContent)) return { shell: shell2, navigationBranch };
+			if (shell2.matches(MANAGEMENT)) break;
+			navigationBranch = shell2;
+		}
+		return null;
+	}
+	function makeCharacterTab(anchor, id2, panelId, label) {
+		let tab = anchor.cloneNode(!0);
+		((tab.id = id2), (tab.dataset.mwitoolsCharacterTab = "true"), (tab.type = "button"));
+		let badge = tab.querySelector('[class*="TabsComponent_badge"],.MuiBadge-root');
+		(badge ?? tab).textContent = label;
+		for (let key of ["aria-labelledby", "title", "script_translatedfrom"]) tab.removeAttribute(key);
+		(tab.setAttribute("aria-label", label), tab.setAttribute("aria-controls", panelId));
+		for (let className of [...tab.classList]) /(?:^|[_-])(?:active|selected)(?:[_-]|$)/i.test(className) && tab.classList.remove(className);
+		return (
+			(tab.dataset.active = "false"),
+			tab.hasAttribute("data-selected") && (tab.dataset.selected = "false"),
+			tab.hasAttribute("data-state") && (tab.dataset.state = "inactive"),
+			tab.setAttribute("aria-selected", "false"),
+			tab.setAttribute("tabindex", "-1"),
+			tab
+		);
+	}
+	function watchCharacterTabs(scope, ensureMounted) {
+		let scheduler = createFrameScheduler(ensureMounted);
+		(subscribeMutationChannel(
+			{
+				name: "character-management-mount",
+				target: document.body,
+				options: {
+					attributes: !0,
+					attributeFilter: ["aria-selected", "aria-hidden", "class", "data-active", "hidden"],
+					childList: !0,
+					subtree: !0,
+				},
+				scope,
+			},
+			(records) => {
+				for (let record of records) {
+					let target = record.target;
+					if (!target.closest?.(OWNED) && (target.closest?.(MANAGEMENT) || [...record.addedNodes, ...record.removedNodes].some((node) => node.matches?.(MANAGEMENT) || node.querySelector?.(MANAGEMENT)))) {
+						scheduler.schedule();
+						return;
+					}
+				}
+			},
+		),
+			scope.event(window, "resize", scheduler.schedule),
+			scope.add(() => scheduler.cancel()));
+	}
+	var MANAGEMENT,
+		OWNED,
+		NATIVE,
+		init_character_tabs = __esm({
+			"src/features/character-tabs.js"() {
+				init_frame_scheduler();
+				init_game_localization();
+				init_mutation_channel();
+				((MANAGEMENT = '[class*="CharacterManagement_characterManagement"]'), (OWNED = "[data-mwitools-character-tab],#mwitools-asset-history-panel,#mwitools-planning-panel,#mwitools-asset-center-modal"), (NATIVE = 'button[role="tab"]'));
+			},
+		});
+
 	// src/features/asset-history/20-chart.js
 	function t2(zh, en) {
 		return runtime.config.isZH ? zh : en;
@@ -12095,7 +12284,7 @@
 								!1
 							);
 						let filtered = filterEntries(entries, range),
-							labels = filtered.map(([date]) => date),
+							labels2 = filtered.map(([date]) => date),
 							datasets,
 							title;
 						if (mode === "profit") {
@@ -12172,12 +12361,12 @@
 								id: "mwitoolsAssetTags",
 								afterDatasetsDraw(chart) {
 									if (!tags.length) return;
-									let visibleTags = tags.filter((tag) => labels.includes(tag.date));
+									let visibleTags = tags.filter((tag) => labels2.includes(tag.date));
 									if (!visibleTags.length) return;
 									let { ctx, chartArea, scales } = chart;
 									(ctx.save(), (ctx.font = "11px system-ui"), (ctx.textBaseline = "top"));
 									for (let tag of visibleTags) {
-										let index = labels.indexOf(tag.date),
+										let index = labels2.indexOf(tag.date),
 											x = scales.x.getPixelForValue(index);
 										((ctx.strokeStyle = tag.color ?? "rgba(251,191,36,.4)"), ctx.setLineDash([3, 4]), ctx.beginPath(), ctx.moveTo(x, chartArea.top + 18), ctx.lineTo(x, chartArea.bottom), ctx.stroke(), ctx.setLineDash([]));
 										let text = String(tag.text ?? "").slice(0, 18),
@@ -12192,7 +12381,7 @@
 							};
 						return (
 							(this.instance = new Chart(context, {
-								data: { labels, datasets },
+								data: { labels: labels2, datasets },
 								plugins: [crosshairPlugin, tagPlugin],
 								options: {
 									// Chart.js responsive mode observes DOM attachment with Node.contains().
@@ -12241,7 +12430,7 @@
 												maxRotation: 0,
 												autoSkip: !0,
 												callback(value) {
-													return String(labels[value] ?? "").slice(5);
+													return String(labels2[value] ?? "").slice(5);
 												},
 											},
 											grid: { color: "rgba(255,255,255,.06)" },
@@ -13199,61 +13388,6 @@ ${values.map((item) => item.date).join(`
 			(style.textContent = `#${TAB_ID}[data-active=true]{color:#00c6ff!important;font-weight:700}[data-mwitools-asset-active=true] button:not(#${TAB_ID}){border-color:var(--mwi-asset-idle-border,rgba(255,255,255,.16))!important;background:var(--mwi-asset-idle-background,rgba(255,255,255,.08))!important;box-shadow:var(--mwi-asset-idle-shadow,none)!important;color:var(--mwi-asset-idle-color,var(--color-text-secondary,#aeb5c0))!important;filter:none!important}#${PANEL_ID}{box-sizing:border-box;width:100%;max-width:100%;min-width:0;max-height:calc(100% - 34px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:12px 12px 24px;color:var(--color-text-primary,#eee);background:#111b2b}.mwi-asset-disclaimer{margin:0 0 10px;color:var(--color-text-secondary,#aaa);font-size:.72rem;line-height:1.4}.mwi-asset-share{display:flex;align-items:center;gap:8px;margin:-2px 0 10px}.mwi-asset-share-status{min-width:0;color:var(--color-text-secondary,#aaa);font-size:.68rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mwi-asset-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}.mwi-asset-card{min-width:0;padding:10px 12px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(255,255,255,.06)}.mwi-asset-card-label{color:#9fb4d1;font-size:.68rem}.mwi-asset-card-value{overflow:hidden;margin-top:4px;font-size:1rem;font-weight:700;text-overflow:ellipsis;white-space:nowrap}.mwi-asset-card-meta{margin-top:3px;color:var(--color-text-secondary,#999);font-size:.63rem}.is-positive{color:#65d394!important}.is-negative{color:#ff7b75!important}.is-neutral{color:inherit}.mwi-asset-section{margin-top:10px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:#0c141f;overflow:hidden}.mwi-asset-section-title{padding:9px 11px;border-bottom:1px solid rgba(255,255,255,.08);font-size:.84rem;font-weight:700}.mwi-asset-table-wrap{max-width:100%;overflow-x:hidden}.mwi-asset-table{width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;font-size:.72rem}.mwi-asset-table th,.mwi-asset-table td{overflow:hidden;padding:7px 6px;border-bottom:1px solid rgba(255,255,255,.065);text-align:right;text-overflow:ellipsis;white-space:nowrap}.mwi-asset-table th{overflow-wrap:anywhere;white-space:normal}.mwi-asset-table th:first-child,.mwi-asset-table td:first-child{text-align:left}.mwi-asset-table:not(.mwi-asset-history-table) th:first-child{width:18%}.mwi-asset-history-table th:first-child{width:28%}.mwi-asset-history-table th:last-child{width:38%}.mwi-asset-table tr:last-child td{border-bottom:0}.mwi-asset-table tr[data-key=total]{font-weight:700;background:rgba(255,255,255,.035)}.mwi-asset-component-share{max-width:100%;border:0;border-bottom:1px dashed currentColor;background:transparent;color:#7ddcff;padding:0;cursor:pointer;font:inherit;text-align:left;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}.mwi-asset-component-share:hover{color:#b6ecff}.mwi-asset-component-share:focus-visible{outline:2px solid #00c6ff;outline-offset:2px}.mwi-asset-component-share:disabled{border-bottom-color:transparent;color:inherit;cursor:default;opacity:1}.mwi-asset-chart-controls{display:flex;flex-wrap:wrap;gap:6px;padding:9px 10px 0}.mwi-asset-chart-controls button,.mwi-asset-action{border:1px solid rgba(255,255,255,.13);border-radius:5px;background:rgba(255,255,255,.07);color:inherit;padding:5px 9px;cursor:pointer;font:inherit}.mwi-asset-chart-controls button:hover,.mwi-asset-action:hover{background:#3f4655;transform:translateY(-1px)}.mwi-asset-chart-controls button[data-active=true]{border-color:transparent;background:#00c6ff;color:#0b1522;box-shadow:0 0 10px rgba(0,198,255,.45)}.mwi-asset-chart-box{position:relative;height:330px;padding:8px 10px 12px}.mwi-asset-chart-fallback{display:grid;height:100%;place-items:center;color:var(--color-text-secondary,#aaa);font-size:.75rem;text-align:center}.mwi-asset-manager{padding:9px 11px 12px}.mwi-asset-manager summary{cursor:pointer;font-size:.8rem;font-weight:700}.mwi-asset-manager-actions{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}.mwi-asset-action.is-danger{color:#ff938c}.mwi-asset-history-table button{padding:3px 7px;font-size:.68rem}.mwi-asset-edit-dialog{width:min(520px,calc(100vw - 24px));border:1px solid rgba(255,255,255,.16);border-radius:8px;background:#182033;color:#eee}.mwi-asset-edit-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}.mwi-asset-edit-grid label{display:grid;gap:3px;color:#bbb;font-size:.7rem}.mwi-asset-edit-grid input{box-sizing:border-box;width:100%;border:1px solid rgba(255,255,255,.18);border-radius:4px;background:#101728;color:#eee;padding:6px}.mwi-asset-edit-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}@media(max-width:760px){#${PANEL_ID}{min-height:0;padding:10px 8px calc(20px + env(safe-area-inset-bottom,0px));overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}.mwi-asset-chart-box{height:280px}.mwi-asset-edit-grid{grid-template-columns:1fr}}`),
 			(document.head ?? document.documentElement).appendChild(style));
 	}
-	function buttonLabel(button) {
-		return String(runtime.api.getOriTextFromElement?.(button) ?? button?.textContent ?? "")
-			.trim()
-			.toLowerCase();
-	}
-	function findCharacterManagementLoadoutTab() {
-		let groups = /* @__PURE__ */ new Map();
-		for (let button of document.querySelectorAll('button[role="tab"],button')) {
-			if (button.id === TAB_ID || button.dataset.mwitoolsCharacterTab === "true") continue;
-			let parent = button.parentElement;
-			parent && (groups.has(parent) || groups.set(parent, []), groups.get(parent).push(button));
-		}
-		let candidates = [];
-		for (let [parent, buttons] of groups) {
-			let inCharacterManagement = !!parent.closest('[class*="CharacterManagement_characterManagement"]'),
-				nativeTabs = buttons.filter((button) => button.matches('[role="tab"]')),
-				structuralMatch = inCharacterManagement && nativeTabs.length >= 5,
-				matched = structuralMatch
-					? {
-							inventory: nativeTabs[0],
-							equipment: nativeTabs[1],
-							skills: nativeTabs[2],
-							house: nativeTabs[3],
-							loadout: nativeTabs.at(-1),
-						}
-					: Object.fromEntries(Object.entries(CHARACTER_TAB_PATTERNS).map(([key, pattern]) => [key, buttons.find((button) => pattern.test(buttonLabel(button)))])),
-				supportingTabs = [matched.equipment, matched.skills, matched.house].filter(Boolean).length;
-			if (!matched.inventory || !matched.loadout || supportingTabs < 2) continue;
-			let rect = parent.getBoundingClientRect?.(),
-				visible2 = !!(rect && rect.width > 0 && rect.height > 0);
-			candidates.push({
-				button: matched.loadout,
-				score: Number(visible2) * 4 + Number(inCharacterManagement) * 2 + Number(structuralMatch) * 8,
-			});
-		}
-		return (candidates.sort((a, b) => b.score - a.score), candidates[0]?.button ?? null);
-	}
-	function looksLikeContent(node) {
-		if (!(node instanceof Element)) return !1;
-		let className = String(node.className ?? "");
-		return !!(
-			node.querySelector("input,canvas") ||
-			/(Inventory|Equipment|Ability|Abilities|House|Loadout|Panel)_/i.test(className) ||
-			node.querySelector('[class*="Inventory_"],[class*="Equipment_"],[class*="Ability"],[class*="House_"],[class*="Loadout"]')
-		);
-	}
-	function findPanelShell(tab) {
-		let navigationBranch = tab.parentElement;
-		for (let depth = 0; navigationBranch?.parentElement && depth < 8; depth += 1) {
-			let shell2 = navigationBranch.parentElement;
-			if ([...shell2.children].filter((node) => node !== navigationBranch && node.id !== PANEL_ID).some(looksLikeContent)) return { shell: shell2, navigationBranch };
-			navigationBranch = shell2;
-		}
-		return null;
-	}
 	function isCompactViewport() {
 		let view = globalThis.window ?? globalThis;
 		return view.matchMedia?.("(max-width: 760px)")?.matches ?? Number(view.innerWidth) <= 760;
@@ -13353,15 +13487,9 @@ ${values.map((item) => item.date).join(`
 				(setActive(!1), panel?.destroy(), (panel = null), tab?.remove(), host?.remove(), (mountMode = null), (tab = null), (host = null), (shell2 = null), (navigationBranch = null), (lastActiveNativeTab = null));
 			},
 			mountNative = (loadout, found) => {
-				((mountMode = "native"), ({ shell: shell2, navigationBranch } = found), (tab = loadout.cloneNode(!0)), (tab.id = TAB_ID), (tab.dataset.mwitoolsCharacterTab = "true"), (tab.type = "button"));
-				let badgeText = tab.querySelector(".TabsComponent_badge__1Du26, .MuiBadge-root");
-				badgeText ? (badgeText.textContent = t3("盈亏", "P/L")) : (tab.textContent = t3("盈亏", "P/L"));
-				for (let className of [...tab.classList]) /(?:^|[_-])(?:active|selected)(?:[_-]|$)/i.test(className) && tab.classList.remove(className);
-				((tab.dataset.active = "false"),
-					tab.hasAttribute("data-selected") && (tab.dataset.selected = "false"),
-					tab.hasAttribute("data-state") && (tab.dataset.state = "inactive"),
-					tab.setAttribute("aria-selected", "false"),
-					tab.setAttribute("tabindex", "-1"),
+				((mountMode = "native"),
+					({ shell: shell2, navigationBranch } = found),
+					(tab = makeCharacterTab(loadout, TAB_ID, PANEL_ID, t3("盈亏", "P/L"))),
 					tab.addEventListener("click", (event) => {
 						(event.preventDefault(), event.stopPropagation(), setActive(!active3));
 					}),
@@ -13392,39 +13520,7 @@ ${values.map((item) => item.date).join(`
 				}
 				mountMode !== null && teardownMount();
 			};
-		(addStyles3(), ensureMounted());
-		let mountScheduler = createFrameScheduler(ensureMounted);
-		(subscribeMutationChannel(
-			{
-				name: "character-management-mount",
-				target: document.body,
-				options: {
-					attributes: !0,
-					attributeFilter: ["aria-selected", "class", "data-active", "hidden"],
-					childList: !0,
-					subtree: !0,
-				},
-				scope,
-			},
-			(records) => {
-				records.some((record) => {
-					let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
-					return target?.closest?.(`#${TAB_ID},#${PANEL_ID},#${CENTER_ID}`)
-						? !1
-						: record.type === "attributes"
-							? !!target?.closest?.('[class*="CharacterManagement_characterManagement"]')
-							: target?.closest?.('[class*="CharacterManagement_characterManagement"]')
-								? !0
-								: [...record.addedNodes, ...record.removedNodes].some(
-										(node) =>
-											node?.nodeType === 1 &&
-											!(node.matches?.(`#${TAB_ID},#${PANEL_ID},#${CENTER_ID}`) || node.closest?.(`#${TAB_ID},#${PANEL_ID},#${CENTER_ID}`)) &&
-											(node.matches?.('[class*="CharacterManagement_characterManagement"]') || node.querySelector?.('[class*="CharacterManagement_characterManagement"]')),
-									);
-				}) && mountScheduler.schedule();
-			},
-		),
-			scope.add(() => mountScheduler.cancel()));
+		(addStyles3(), ensureMounted(), watchCharacterTabs(scope, ensureMounted));
 		let handleTabBranchClick = (event) => {
 			!active3 || event.target.closest(`#${TAB_ID}`) || event.target.closest(`#${PANEL_ID}`) || (navigationBranch?.contains(event.target) && setActive(!1));
 		};
@@ -13447,25 +13543,21 @@ ${values.map((item) => item.date).join(`
 	}
 	var TAB_ID,
 		PANEL_ID,
-		CENTER_ID,
 		STYLE_ID3,
 		ASSET_SHARE_TEMPLATE_COUNT,
 		ASSET_COMPONENT_SHARE_TEMPLATE_COUNT,
 		ROWS,
-		CHARACTER_TAB_PATTERNS,
 		AssetHistoryPanel,
 		init_panel = __esm({
 			"src/features/asset-history/30-panel.js"() {
 				init_runtime();
-				init_frame_scheduler();
-				init_mutation_channel();
+				init_character_tabs();
 				init_snapshot3();
 				init_store();
 				init_chart();
 				init_center();
 				((TAB_ID = "mwitools-asset-history-tab"),
 					(PANEL_ID = "mwitools-asset-history-panel"),
-					(CENTER_ID = "mwitools-asset-center-modal"),
 					(STYLE_ID3 = "mwitools-asset-history-style"),
 					(ASSET_SHARE_TEMPLATE_COUNT = 12),
 					(ASSET_COMPONENT_SHARE_TEMPLATE_COUNT = 12),
@@ -13479,13 +13571,6 @@ ${values.map((item) => item.date).join(`
 						["nonTradableTokens", "不可交易代币", "Non-tradable tokens"],
 						["shrine", "神龛", "Shrine"],
 					]));
-				CHARACTER_TAB_PATTERNS = {
-					inventory: /^(库存|inventory)$/i,
-					equipment: /^(装备|equipment)$/i,
-					skills: /^(技能|skills?|abilities)$/i,
-					house: /^(房屋|house)$/i,
-					loadout: /^(配装|loadouts?)(?:\s*\d+)?$/i,
-				};
 				AssetHistoryPanel = class {
 					constructor(host, store, scopeKey) {
 						((this.host = host),
@@ -14582,24 +14667,6 @@ ${preview}`,
 	function isCompactViewport2() {
 		return window.matchMedia?.("(max-width:760px)")?.matches ?? Number(window.innerWidth) <= 760;
 	}
-	function isRelevantPlanningMountAttribute(target, navigationBranch) {
-		let management = target?.closest?.('[class*="CharacterManagement_characterManagement"]');
-		return management
-			? target === management || target === navigationBranch || target?.parentElement === navigationBranch || (navigationBranch && target?.contains?.(navigationBranch))
-				? !0
-				: target?.querySelectorAll?.('button[role="tab"]')?.length >= 5
-			: !1;
-	}
-	function isRelevantPlanningMountNode(node) {
-		return node?.nodeType !== 1 || node.matches?.(`#${TAB_ID2},#${PANEL_ID2}`) || node.closest?.(`#${TAB_ID2},#${PANEL_ID2}`)
-			? !1
-			: !!(
-					node.matches?.(`#${ASSET_TAB_ID}`) ||
-					node.querySelector?.(`#${ASSET_TAB_ID}`) ||
-					node.matches?.('[class*="CharacterManagement_characterManagement"]') ||
-					node.querySelector?.('[class*="CharacterManagement_characterManagement"]')
-				);
-	}
 	function createPlanningUi({ scope }) {
 		let active3 = !1,
 			tab = null,
@@ -14681,15 +14748,8 @@ ${preview}`,
 				(setActive(!1), panel?.destroy(), (panel = null), tab?.remove(), host?.remove(), (tab = null), (host = null), (shell2 = null), (navigationBranch = null), (lastActiveNativeTab = null));
 			},
 			mount = (anchor, found) => {
-				(({ shell: shell2, navigationBranch } = found), (tab = anchor.cloneNode(!0)), (tab.id = TAB_ID2), (tab.dataset.mwitoolsCharacterTab = "true"), (tab.type = "button"));
-				let badge = tab.querySelector(".TabsComponent_badge__1Du26,.MuiBadge-root");
-				badge ? (badge.textContent = t4("规划", "Planning")) : (tab.textContent = t4("规划", "Planning"));
-				for (let className of [...tab.classList]) /(?:^|[_-])(?:active|selected)(?:[_-]|$)/i.test(className) && tab.classList.remove(className);
-				((tab.dataset.active = "false"),
-					tab.setAttribute("aria-selected", "false"),
-					tab.setAttribute("tabindex", "-1"),
-					tab.hasAttribute("data-selected") && (tab.dataset.selected = "false"),
-					tab.hasAttribute("data-state") && (tab.dataset.state = "inactive"),
+				(({ shell: shell2, navigationBranch } = found),
+					(tab = makeCharacterTab(anchor, TAB_ID2, PANEL_ID2, t4("规划", "Planning"))),
 					tab.addEventListener("click", (event) => {
 						(event.preventDefault(), event.stopPropagation(), setActive(!active3));
 					}),
@@ -14716,31 +14776,7 @@ ${preview}`,
 				}
 				(teardown(), mount(anchor, found));
 			};
-		(addStyles4(), ensureMounted());
-		let mountScheduler = createFrameScheduler(ensureMounted);
-		subscribeMutationChannel(
-			{
-				name: "character-management-mount",
-				target: document.body,
-				options: {
-					attributes: !0,
-					attributeFilter: ["aria-selected", "class", "data-active", "hidden"],
-					childList: !0,
-					subtree: !0,
-				},
-				scope,
-			},
-			(records) => {
-				records.some((record) => {
-					let target = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
-					return target?.closest?.(`#${TAB_ID2},#${PANEL_ID2}`)
-						? !1
-						: record.type === "attributes"
-							? isRelevantPlanningMountAttribute(target, navigationBranch)
-							: [...record.addedNodes, ...record.removedNodes].some(isRelevantPlanningMountNode);
-				}) && mountScheduler.schedule();
-			},
-		);
+		(addStyles4(), ensureMounted(), watchCharacterTabs(scope, ensureMounted));
 		let closeFromOtherTab = (event) => {
 			active3 && !event.target.closest(`#${TAB_ID2}`) && !event.target.closest(`#${PANEL_ID2}`) && navigationBranch?.contains(event.target) && setActive(!1);
 		};
@@ -14755,7 +14791,6 @@ ${preview}`,
 		return (
 			scope.add(runtime.onMessage("house_rooms_updated", () => panel?.refreshHouses())),
 			scope.add(runtime.onMessage("init_character_data", () => panel?.refreshCatalog())),
-			scope.add(() => mountScheduler.cancel()),
 			{
 				update() {
 					panel?.scheduleUpdate();
@@ -14784,11 +14819,10 @@ ${preview}`,
 		init_planning2 = __esm({
 			"src/features/planning.js"() {
 				init_frame_scheduler();
-				init_mutation_channel();
 				init_localization();
 				init_game_localization();
 				init_runtime();
-				init_panel();
+				init_character_tabs();
 				((TAB_ID2 = "mwitools-planning-tab"),
 					(PANEL_ID2 = "mwitools-planning-panel"),
 					(STYLE_ID4 = "mwitools-planning-style"),
@@ -16576,8 +16610,8 @@ ${preview}`,
 				categoryHrid = runtime.state.initData_itemDetailMap?.[itemHrid]?.categoryHrid;
 			if (categoryHrid) return categoryHrid;
 		}
-		let labels = [runtime.api.getOriTextFromElement?.(heading), heading?.textContent].map(normalizeCategoryLabel);
-		return Object.entries(INVENTORY_CATEGORY_ALIASES).find(([, aliases]) => labels.some((label) => aliases.includes(label)))?.[0];
+		let labels2 = [runtime.api.getOriTextFromElement?.(heading), heading?.textContent].map(normalizeCategoryLabel);
+		return Object.entries(INVENTORY_CATEGORY_ALIASES).find(([, aliases]) => labels2.some((label) => aliases.includes(label)))?.[0];
 	}
 	function getInventoryStackAssetValue(item) {
 		return item?.itemLocationHrid !== "/item_locations/inventory" ||
@@ -16810,9 +16844,9 @@ ${preview}`,
 			}
 		})();
 	}
-	function getInventorySortUnitValue(itemHrid, enhancementLevel = 0, order = "fair") {
+	function getInventorySortUnitValue(itemHrid, enhancementLevel = 0, order2 = "fair") {
 		if (runtime.api.shouldExcludeItemFromAssets?.(itemHrid)) return 0;
-		let quote = order === "ask" ? runtime.api.getAskPrice?.(itemHrid, enhancementLevel) : order === "bid" ? runtime.api.getBidPrice?.(itemHrid, enhancementLevel) : 0;
+		let quote = order2 === "ask" ? runtime.api.getAskPrice?.(itemHrid, enhancementLevel) : order2 === "bid" ? runtime.api.getBidPrice?.(itemHrid, enhancementLevel) : 0;
 		return Number(quote) || Number(runtime.api.getAssetValue?.(itemHrid, enhancementLevel)) || Number(runtime.api.getFairValue?.(itemHrid, enhancementLevel)) || 0;
 	}
 	function getInventoryItemEnhancementLevel(itemElem) {
@@ -16894,11 +16928,11 @@ ${preview}`,
 		if (!invElem.isConnected || !invElem.parentElement) return;
 		let existingSummary = invElem.parentElement.querySelector("#script_inventory_summary");
 		existingSummary ? existingSummary.insertAdjacentHTML("beforebegin", buttonsDiv) : invElem.insertAdjacentHTML("beforebegin", buttonsDiv);
-		let sortItemsBy = (order) => {
+		let sortItemsBy = (order2) => {
 				let controls2 = invElem.parentElement?.querySelector("#script_inv_sort_controls");
-				controls2 && (controls2.dataset.sortOrder = order);
+				controls2 && (controls2.dataset.sortOrder = order2);
 				let ownedByStack = /* @__PURE__ */ new Map();
-				if (order !== "none")
+				if (order2 !== "none")
 					for (let item of runtime.state.initData_characterItems ?? []) {
 						if (item?.itemLocationHrid !== "/item_locations/inventory") continue;
 						let key = `${item.itemHrid}:${Number(item.enhancementLevel || 0)}`;
@@ -16926,7 +16960,7 @@ ${preview}`,
 							(priceHost.insertAdjacentHTML("beforeend", priceElemHTML), (priceElem = priceHost.lastElementChild));
 						}
 						let locked = String(hasInventoryMark(itemHrid, enhancementLevel, "lock"));
-						if ((itemElem.dataset.mwitoolsLocked !== locked && (itemElem.dataset.mwitoolsLocked = locked), order === "none")) {
+						if ((itemElem.dataset.mwitoolsLocked !== locked && (itemElem.dataset.mwitoolsLocked = locked), order2 === "none")) {
 							(itemElem.style.order !== "0" && (itemElem.style.order = "0"), priceElem.textContent && (priceElem.textContent = ""));
 							continue;
 						}
@@ -16940,7 +16974,7 @@ ${preview}`,
 							itemElem,
 							originalIndex: sortableItems.length,
 							priceElem,
-							value: getInventorySortUnitValue(itemHrid, enhancementLevel, order) * Number(count),
+							value: getInventorySortUnitValue(itemHrid, enhancementLevel, order2) * Number(count),
 							favorite: hasInventoryMark(itemHrid, enhancementLevel, "favorite"),
 						});
 					}
@@ -16982,10 +17016,10 @@ ${preview}`,
 				}),
 				invElem.parentElement.querySelector("button#script_refresh_inventory_btn")?.addEventListener("click", async (event) => {
 					let button = event.currentTarget,
-						order = controls?.dataset.sortOrder ?? "none";
+						order2 = controls?.dataset.sortOrder ?? "none";
 					((button.disabled = !0), (button.textContent = runtime.config.isZH ? "刷新中…" : "Refreshing…"));
 					try {
-						(await calculateNetworth({ force: !0 }), controls?.mwitoolsSortItemsBy?.(order));
+						(await calculateNetworth({ force: !0 }), controls?.mwitoolsSortItemsBy?.(order2));
 					} finally {
 						((button.disabled = !1), (button.textContent = runtime.config.isZH ? "刷新价值" : "Refresh values"));
 					}
@@ -17049,7 +17083,7 @@ ${preview}`,
 		inputContainer.insertAdjacentHTML("afterend", buttonsDiv);
 		let itemList = selectorContainer.querySelector(".ItemSelector_itemList__Qa5lq");
 		if (!itemList) return;
-		let sortItemsBy = (order) => {
+		let sortItemsBy = (order2) => {
 			let itemContainers = itemList.querySelectorAll(".ItemSelector_itemContainer__3olqe"),
 				targetCreditHrid = "",
 				targetCreditName = "",
@@ -17118,17 +17152,17 @@ ${preview}`,
                 </div>`,
 					);
 				let creditElem = itemElem.querySelector("#script_itemSelector_credit");
-				if (order === "ask") {
+				if (order2 === "ask") {
 					let sortValue = creditAskPrice > 0 ? creditAskPrice : askPrice * itemCount;
 					((itemContainer.style.order = Math.round(sortValue)), (priceElem.textContent = runtime.api.numberFormatter(creditValue > 0 ? creditValue : askPrice * itemCount)), (creditElem.textContent = runtime.api.numberFormatter(sortValue)));
-				} else if (order === "bid") {
+				} else if (order2 === "bid") {
 					let sortValue = creditBidPrice > 0 ? creditBidPrice : bidPrice * itemCount;
 					((itemContainer.style.order = Math.round(sortValue)), (priceElem.textContent = runtime.api.numberFormatter(creditValue > 0 ? creditValue : bidPrice * itemCount)), (creditElem.textContent = runtime.api.numberFormatter(sortValue)));
-				} else order === "none" && ((itemContainer.style.order = 0), (priceElem.textContent = ""), (creditElem.textContent = ""));
+				} else order2 === "none" && ((itemContainer.style.order = 0), (priceElem.textContent = ""), (creditElem.textContent = ""));
 			});
 			let bestItemSpan = selectorContainer.querySelector("#script_best_item");
-			if (order !== "none" && targetCreditHrid && bestCreditConversionMap[targetCreditHrid]) {
-				let best = bestCreditConversionMap[targetCreditHrid][order];
+			if (order2 !== "none" && targetCreditHrid && bestCreditConversionMap[targetCreditHrid]) {
+				let best = bestCreditConversionMap[targetCreditHrid][order2];
 				if (best)
 					if (bestItemSpan) bestItemSpan.textContent = `${best.name} ${runtime.api.numberFormatter(best.price)}`;
 					else {
@@ -17287,14 +17321,14 @@ ${preview}`,
 		}
 		return result;
 	}
-	function normalizeOrder(order) {
-		if (Array.isArray(order))
+	function normalizeOrder(order2) {
+		if (Array.isArray(order2))
 			return {
-				price: positiveNumber3(order[0]),
-				quantity: positiveNumber3(order[1]),
+				price: positiveNumber3(order2[0]),
+				quantity: positiveNumber3(order2[1]),
 			};
-		let quantity = positiveNumber3(order?.quantity ?? order?.count ?? positiveNumber3(order?.orderQuantity) - positiveNumber3(order?.filledQuantity));
-		return { price: positiveNumber3(order?.price), quantity };
+		let quantity = positiveNumber3(order2?.quantity ?? order2?.count ?? positiveNumber3(order2?.orderQuantity) - positiveNumber3(order2?.filledQuantity));
+		return { price: positiveNumber3(order2?.price), quantity };
 	}
 	function marketLevelBook(itemHrid) {
 		return runtime.state.marketOrderBooks?.[itemHrid]?.[0] ?? runtime.state.marketOrderBooks?.[itemHrid]?.["0"] ?? null;
@@ -17313,9 +17347,9 @@ ${preview}`,
 					.map(normalizeOrder)
 					.filter(({ price, quantity: available2 }) => price > 0 && available2 > 0)
 					.sort((left, right) => (descending ? right.price - left.price : left.price - right.price));
-			for (let order of normalized) {
-				let filled = Math.min(remaining, order.quantity);
-				if (((totalValue += filled * order.price), (remaining -= filled), remaining <= 0)) break;
+			for (let order2 of normalized) {
+				let filled = Math.min(remaining, order2.quantity);
+				if (((totalValue += filled * order2.price), (remaining -= filled), remaining <= 0)) break;
 			}
 			return remaining <= 0 ? { available: !0, totalValue, estimated: !1 } : { available: !1, totalValue: 0, estimated: !1 };
 		}
@@ -17827,7 +17861,7 @@ ${preview}`,
 					initialize({ scope }) {
 						(document.getElementById(LEGACY_STYLE_ID)?.remove(), document.querySelectorAll(`.${LEGACY_SUMMARY_CLASS}`).forEach((element) => element.remove()));
 						let frame = null,
-							schedule = () => {
+							schedule2 = () => {
 								if (frame !== null) return;
 								let run = () => {
 									((frame = null), renderGuildCreditRecommendations());
@@ -17841,7 +17875,7 @@ ${preview}`,
 									(mutation.type === "attributes" && (mutation.target?.matches?.(`${MODAL_SELECTOR},${ITEM_SELECTOR}`) || mutation.target?.querySelector?.(`${MODAL_SELECTOR},${ITEM_SELECTOR}`)))
 										? !0
 										: [...mutation.addedNodes, ...mutation.removedNodes].some((node) => node?.matches?.(MODAL_SELECTOR) || node?.matches?.(ITEM_SELECTOR) || node?.querySelector?.(MODAL_SELECTOR) || node?.querySelector?.(ITEM_SELECTOR)),
-								) && schedule();
+								) && schedule2();
 							});
 						scope.observer(observer, document.body, {
 							attributes: !0,
@@ -17850,18 +17884,18 @@ ${preview}`,
 							subtree: !0,
 						});
 						let scheduleFromModal = (event) => {
-							event.target?.closest?.(MODAL_SELECTOR) && schedule();
+							event.target?.closest?.(MODAL_SELECTOR) && schedule2();
 						};
 						(scope.event(document, "input", scheduleFromModal, !0),
 							scope.event(document, "change", scheduleFromModal, !0),
 							scope.event(globalThis.window ?? globalThis, "resize", scheduleGuildCreditAdvisorPosition),
 							scope.event(globalThis.window ?? globalThis, "orientationchange", scheduleGuildCreditAdvisorPosition),
 							scope.event(globalThis.window ?? globalThis, "scroll", scheduleGuildCreditAdvisorPosition, !0));
-						for (let messageType of ["market_item_values_updated", "market_item_order_books_updated"]) scope.add(runtime.onMessage(messageType, schedule));
+						for (let messageType of ["market_item_values_updated", "market_item_order_books_updated"]) scope.add(runtime.onMessage(messageType, schedule2));
 						(scope.add(() => {
 							(frame !== null && (typeof globalThis.cancelAnimationFrame == "function" ? globalThis.cancelAnimationFrame(frame) : clearTimeout(frame)), cleanup());
 						}),
-							schedule());
+							schedule2());
 					},
 				});
 				Object.assign(runtime.api, {
@@ -19933,7 +19967,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	}
 	function bindActionUiRenderer(scope, render, messages2 = []) {
 		let scheduler = createFrameScheduler(render),
-			schedule = () => scheduler.schedule();
+			schedule2 = () => scheduler.schedule();
 		subscribeMutationChannel(
 			{
 				name: "action-ui",
@@ -19942,20 +19976,20 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				scope,
 			},
 			(records) => {
-				shouldScheduleActionUi(records) && (schedule(), shouldSettleActionUi(records) && (scope.timeout(schedule, 80), scope.timeout(schedule, 220), scope.timeout(schedule, 450)));
+				shouldScheduleActionUi(records) && (schedule2(), shouldSettleActionUi(records) && (scope.timeout(schedule2, 80), scope.timeout(schedule2, 220), scope.timeout(schedule2, 450)));
 			},
 		);
 		let scheduleFromInput = (event) => {
-			event.target?.closest?.(ACTION_SURFACE_SELECTOR) && schedule();
+			event.target?.closest?.(ACTION_SURFACE_SELECTOR) && schedule2();
 		};
 		(scope.event(document, "input", scheduleFromInput, !0), scope.event(document, "change", scheduleFromInput, !0));
 		for (let message of messages2)
 			scope.add(
 				runtime.onMessage(message, () => {
-					((productionDataRevision += 1), schedule(), PRODUCTION_PANEL_REBUILD_MESSAGES.has(message) && (scope.timeout(schedule, 100), scope.timeout(schedule, 300)));
+					((productionDataRevision += 1), schedule2(), PRODUCTION_PANEL_REBUILD_MESSAGES.has(message) && (scope.timeout(schedule2, 100), scope.timeout(schedule2, 300)));
 				}),
 			);
-		return (scope.add(() => scheduler.cancel()), { schedule });
+		return (scope.add(() => scheduler.cancel()), { schedule: schedule2 });
 	}
 	function isHiddenActionElement(element) {
 		for (let current = element; current; current = current.parentElement) {
@@ -19999,8 +20033,8 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		let mount = getProductionPanelMount(panel);
 		if (!mount || !element) return null;
 		element.dataset.mwitoolsProductionSlot = slot;
-		let order = PRODUCTION_MODULE_ORDER[slot] ?? Number.MAX_SAFE_INTEGER,
-			next = [...mount.children].find((child) => (PRODUCTION_MODULE_ORDER[child.dataset.mwitoolsProductionSlot] ?? Number.MAX_SAFE_INTEGER) > order);
+		let order2 = PRODUCTION_MODULE_ORDER[slot] ?? Number.MAX_SAFE_INTEGER,
+			next = [...mount.children].find((child) => (PRODUCTION_MODULE_ORDER[child.dataset.mwitoolsProductionSlot] ?? Number.MAX_SAFE_INTEGER) > order2);
 		return (mount.insertBefore(element, next ?? null), element);
 	}
 	function getCountInput(panel) {
@@ -21446,15 +21480,14 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			(lastProductionSignature = ""));
 	}
 	function renderProductionProcurement() {
+		let houseModal = findActiveHouseModal();
+		if (houseModal) {
+			(removeInventoryRefreshButtons(), renderHouseProcurement(houseModal));
+			return;
+		}
 		let context = resolveActionPanel();
 		if (!context) {
-			removeInventoryRefreshButtons();
-			let houseModal = findActiveHouseModal();
-			if (!houseModal) {
-				clearProductionUi();
-				return;
-			}
-			renderHouseProcurement(houseModal);
+			(removeInventoryRefreshButtons(), clearProductionUi());
 			return;
 		}
 		if (context.count === null) {
@@ -21693,21 +21726,14 @@ ${locks}`
 			number3 = Number(match?.[0]);
 		return Number.isFinite(number3) && number3 >= 0 ? number3 : null;
 	}
-	function houseItemHrid(element) {
-		let use = element?.querySelector("svg use"),
-			href = use?.getAttribute("href") ?? use?.getAttribute("xlink:href") ?? "",
-			fragment = href.includes("#") ? href.split("#").at(-1) : href;
-		return procurement3.normalizeItemHrid(fragment);
-	}
 	function extractHouseRequirementsFromDom(modal) {
 		let requirementsRoot = modal.querySelector('[class*="HousePanel_itemRequirements"]');
 		if (!requirementsRoot) return null;
-		let itemElements = [...requirementsRoot.querySelectorAll(':scope > [class*="Item_itemContainer"]')];
-		itemElements.length || (itemElements = [...requirementsRoot.querySelectorAll('[class*="HousePanel_itemRequirementCell"] [class*="Item_itemContainer"]')]);
-		let inputElements = [...requirementsRoot.querySelectorAll(':scope > [class*="HousePanel_inputCount"]')];
-		if (!itemElements.length || inputElements.length < itemElements.length) return null;
-		let requirements = itemElements.map((element, index) => ({
-			itemHrid: houseItemHrid(element),
+		let itemElements = requirementsRoot.querySelectorAll(':scope > [class*="Item_itemContainer"], [class*="HousePanel_itemRequirementCell"] [class*="Item_itemContainer"]'),
+			inputElements = requirementsRoot.querySelectorAll('[class*="HousePanel_inputCount"]');
+		if (!itemElements.length || inputElements.length !== itemElements.length) return null;
+		let requirements = Array.from(itemElements, (element, index) => ({
+			itemHrid: itemHridFromRequirement(element),
 			enhancementLevel: 0,
 			count: parseHouseCount(inputElements[index]?.textContent),
 		}));
@@ -21765,7 +21791,7 @@ ${locks}`
 					globalThis.queueMicrotask(() => renderHouseProcurement(modal)));
 			}),
 			root2.append(add),
-			(modal.querySelector('[class*="HousePanel_upgradeButton"]') ?? modal.lastElementChild)?.insertAdjacentElement("beforebegin", root2));
+			(modal.querySelector('[class*="HousePanel_buttonContainer"]') ?? modal.querySelector('[class*="HousePanel_upgradeButton"]') ?? modal.lastElementChild)?.insertAdjacentElement("beforebegin", root2));
 	}
 	function resolveMarketplaceHandler() {
 		let root2 = document.getElementById("root"),
@@ -22182,7 +22208,7 @@ ${locks}`
 					(MARKET_NAV_ID = "mwitools-procurement-market-nav"),
 					(PRODUCTION_ID = "mwitools-procurement-production"),
 					(PRODUCTION_REFRESH_ID = "mwitools-procurement-inventory-refresh"),
-					(PROCUREMENT_SURFACE_SELECTOR = 'div[class*="SkillActionDetail"],div[class*="MarketplacePanel"],div[class*="HousePanel"],div[class*="HouseRoom"]'),
+					(PROCUREMENT_SURFACE_SELECTOR = 'div[class*="SkillActionDetail"],div[class*="MarketplacePanel"],[class*="HousePanel"],[class*="HouseRoom"]'),
 					(OWNED_PROCUREMENT_SELECTOR = `#${HOST_ID},#${MARKET_NAV_ID},#${PRODUCTION_ID},#${PRODUCTION_REFRESH_ID},.mwi-procurement-badge,.mwi-procurement-market-target,.mwi-procurement-refresh-host`),
 					(procurement3 = runtime.api.procurement),
 					(shell = null),
@@ -23170,7 +23196,7 @@ ${locks}`
 			cacheKey = `${actionHrid ?? ""}${monsterHrid}`;
 		if (cachedActionLabels.has(cacheKey)) return cachedActionLabels.get(cacheKey);
 		let detail = actionMap?.[actionHrid],
-			labels = new Set(
+			labels2 = new Set(
 				[
 					detail?.name,
 					getLocalizedEntityName("action", actionHrid, { locale }),
@@ -23184,7 +23210,7 @@ ${locks}`
 					.map(normalize)
 					.filter(Boolean),
 			);
-		return (cachedActionLabels.set(cacheKey, labels), labels);
+		return (cachedActionLabels.set(cacheKey, labels2), labels2);
 	}
 	function candidateMatches(candidate, label, remaining) {
 		return !label || !candidate.labels.has(label) ? !1 : remaining === null || Number(candidate.remaining) === Number(remaining);
@@ -24410,20 +24436,20 @@ ${locks}`
 	}
 	function applyExplicitSort(rows2) {
 		rows2.forEach((row, index) => {
-			let order = index + 1,
-				value = String(order);
-			(row.card.style.order !== value && (row.card.style.order = value), pageOrderBySlot.set(row.slot, order));
+			let order2 = index + 1,
+				value = String(order2);
+			(row.card.style.order !== value && (row.card.style.order = value), pageOrderBySlot.set(row.slot, order2));
 		});
 	}
 	function restoreStableOrders(rows2) {
 		let nextOrder = Math.max(0, ...pageOrderBySlot.values()) + 1;
 		for (let row of rows2) {
-			let order = pageOrderBySlot.get(row.slot);
-			if (!Number.isFinite(order)) {
+			let order2 = pageOrderBySlot.get(row.slot);
+			if (!Number.isFinite(order2)) {
 				let current = Number(row.card.style.order);
-				((order = row.card.style.order && Number.isFinite(current) ? current : nextOrder++), pageOrderBySlot.set(row.slot, order));
+				((order2 = row.card.style.order && Number.isFinite(current) ? current : nextOrder++), pageOrderBySlot.set(row.slot, order2));
 			}
-			let value = String(order);
+			let value = String(order2);
 			row.card.style.order !== value && (row.card.style.order = value);
 		}
 	}
@@ -24431,9 +24457,9 @@ ${locks}`
 		for (let card of cards) {
 			let slot = Number(card.dataset.mwitoolsOriginalIndex);
 			if (!Number.isInteger(slot)) continue;
-			let order = pageOrderBySlot.get(slot);
-			if (!Number.isFinite(order)) continue;
-			let value = String(order);
+			let order2 = pageOrderBySlot.get(slot);
+			if (!Number.isFinite(order2)) continue;
+			let value = String(order2);
 			card.style.order !== value && (card.style.order = value);
 		}
 	}
@@ -25008,7 +25034,7 @@ ${locks}`
 						["cooking", "烹饪", "Cooking"],
 						["brewing", "冲泡", "Brewing"],
 						["combat", "战斗", "Combat"],
-					].map(([key, zh, en], order) => ({ key, zh, en, order }))),
+					].map(([key, zh, en], order2) => ({ key, zh, en, order: order2 }))),
 					(LIFE_PROFESSIONS = PROFESSIONS.filter(({ key }) => key !== "combat")));
 				runtime.features.register({
 					id: "taskInsights",
@@ -25256,12 +25282,12 @@ ${locks}`
 								!renderTaskTrainPlanner(cards, quests) && settleRetries < 3 ? ((settleRetries += 1), renderScheduler.schedule()) : (settleRetries = 0);
 							};
 						renderScheduler = createFrameScheduler(render);
-						let schedule = () => renderScheduler.schedule();
+						let schedule2 = () => renderScheduler.schedule();
 						(render(),
 							subscribeTaskSurfaceMutations({ scope }, (records) => {
-								shouldRenderTaskTrainMutations(records) && schedule();
+								shouldRenderTaskTrainMutations(records) && schedule2();
 							}),
-							scope.add(runtime.onMessage("quests_updated", schedule)),
+							scope.add(runtime.onMessage("quests_updated", schedule2)),
 							scope.add(() => {
 								(renderScheduler.cancel(), cleanup3());
 							}));
@@ -25383,14 +25409,14 @@ ${locks}`
 								});
 							},
 							renderScheduler = createFrameScheduler(render),
-							schedule = () => renderScheduler.schedule();
+							schedule2 = () => renderScheduler.schedule();
 						(scope.add(
 							runtime.onMessage("quests_updated", () => {
-								((authoritativeIds = syncQuestSnapshot(state, authoritativeIds, runtime.state.characterQuests ?? [])), writeTaskNewState(storageKey, state), schedule());
+								((authoritativeIds = syncQuestSnapshot(state, authoritativeIds, runtime.state.characterQuests ?? [])), writeTaskNewState(storageKey, state), schedule2());
 							}),
 						),
 							subscribeTaskSurfaceMutations({ scope }, (records) => {
-								shouldRenderTaskNewMutations(records) && schedule();
+								shouldRenderTaskNewMutations(records) && schedule2();
 							}),
 							render(),
 							scope.add(() => {
@@ -25934,18 +25960,18 @@ ${locks}`
 									itemHrid ? updateSurface(panel, itemHrid) : existing?.remove();
 								}
 							},
-							schedule = () => {
+							schedule2 = () => {
 								refreshTimer2 === null &&
 									(refreshTimer2 = setTimeout(() => {
 										((refreshTimer2 = null), refresh());
 									}, 50));
 							},
-							observer = new MutationObserver(schedule);
+							observer = new MutationObserver(schedule2);
 						scope.observer(observer, document.body, { childList: !0, subtree: !0 });
 						for (let type of ["init_client_data", "init_character_data", "abilities_updated", "character_abilities_updated", "action_completed", "market_item_values_updated", "market_item_order_books_updated"])
-							scope.add(runtime.onMessage(type, schedule));
+							scope.add(runtime.onMessage(type, schedule2));
 						for (let type of ["cart:change", "inventory:change"]) {
-							let unsubscribe = runtime.api.procurement?.on?.(type, schedule);
+							let unsubscribe = runtime.api.procurement?.on?.(type, schedule2);
 							typeof unsubscribe == "function" && scope.add(unsubscribe);
 						}
 						(scope.add(() => {
@@ -26292,8 +26318,8 @@ ${locks}`
 	}
 	function localizeErrorDetail(detail) {
 		let value = String(detail ?? "").trim(),
-			labels = SERVER_ERROR_LABELS[value];
-		if (labels) return t14(...labels);
+			labels2 = SERVER_ERROR_LABELS[value];
+		if (labels2) return t14(...labels2);
 		let limit = /^Text exceeds (\d+) characters$/.exec(value);
 		return limit ? t14(`内容不能超过 ${limit[1]} 个字符`, `Text cannot exceed ${limit[1]} characters`) : value;
 	}
@@ -26567,12 +26593,12 @@ ${locks}`
 		return runtime.config.isZH ? zh : en;
 	}
 	function statusLabel(status) {
-		let labels = {
+		let labels2 = {
 			pending: ["待处理", "Pending"],
 			processing: ["处理中", "Processing"],
 			closed: ["已结束", "Closed"],
 		};
-		return labels[status] ? t15(...labels[status]) : status;
+		return labels2[status] ? t15(...labels2[status]) : status;
 	}
 	function addStyles13() {
 		if (document.getElementById(STYLE_ID15)) return;
@@ -27023,13 +27049,13 @@ ${locks}`
 							disposed = !1,
 							failures = 0,
 							timer = null,
-							schedule = (delay) => {
+							schedule2 = (delay) => {
 								disposed ||
 									(clearTimeout(timer),
 									(timer = setTimeout(async () => {
 										if (disposed) return;
 										let ok = await panel.refresh();
-										disposed || ((failures = ok ? 0 : Math.min(failures + 1, 6)), schedule(ok ? 6e4 : Math.min(15 * 6e4, 6e4 * 2 ** failures)));
+										disposed || ((failures = ok ? 0 : Math.min(failures + 1, 6)), schedule2(ok ? 6e4 : Math.min(15 * 6e4, 6e4 * 2 ** failures)));
 									}, delay)));
 							},
 							ensure = () => panel.ensureButton();
@@ -27053,7 +27079,7 @@ ${locks}`
 								) && ensureScheduler.schedule();
 							},
 						),
-							schedule(1500),
+							schedule2(1500),
 							scope.add(() => {
 								(ensureScheduler.cancel(), (disposed = !0), clearTimeout(timer), activeClient === client && (activeClient = null));
 							}));
@@ -28833,7 +28859,7 @@ ${locks}`
 				};
 	}
 	function statusLabel2(status) {
-		let labels = runtime.config.isZH
+		let labels2 = runtime.config.isZH
 			? {
 					active: "已启用",
 					disabled: "已关闭",
@@ -28848,7 +28874,7 @@ ${locks}`
 					waiting: "Waiting for game data",
 					failed: "Failed to start",
 				};
-		return labels[status] ?? labels.disabled;
+		return labels2[status] ?? labels2.disabled;
 	}
 	function getSettingDescendants(id2) {
 		return Object.values(runtime.settings.catalog).filter((candidate) => {
@@ -32306,7 +32332,7 @@ ${locks}`
 					})()));
 				((DamageSources = /* @__PURE__ */ (() => {
 					let combatIcon = () => GameAssets.skill("attack"),
-						labels = {
+						labels2 = {
 							auto: ["普通攻击", "Auto Attack"],
 							reflect: ["反伤", "Reflection"],
 							dot: ["持续伤害", "Damage Over Time"],
@@ -32408,12 +32434,12 @@ ${locks}`
 						let value = normalize2(source),
 							english = Settings.getLanguage() === "en";
 						if (value.startsWith("/abilities/")) return abilityLabel(value, english);
-						if (labels[value]) return labels[value][english ? 1 : 0];
+						if (labels2[value]) return labels2[value][english ? 1 : 0];
 						if (value.startsWith("dot:")) {
 							let ability = value.slice(4),
 								abilityName = ability.startsWith("/abilities/")
 									? abilityLabel(ability, english)
-									: labels[ability]?.[english ? 1 : 0] ||
+									: labels2[ability]?.[english ? 1 : 0] ||
 										ability
 											.split("/")
 											.pop()
@@ -32445,7 +32471,7 @@ ${locks}`
 								.split("/")
 								.pop()
 								.replace(/_/g, " ")
-								.replace(/\b\w/g, (char) => char.toUpperCase()) || labels.unknown[english ? 1 : 0]
+								.replace(/\b\w/g, (char) => char.toUpperCase()) || labels2.unknown[english ? 1 : 0]
 						);
 					}
 					function icon(source, playerName = "") {
@@ -32515,7 +32541,7 @@ ${locks}`
 			},
 		});
 
-	// src/features/dps/bow-credit.js
+	// src/features/dps/damage-credit.js
 	function zoneFor(battle, party) {
 		let current = runtime.state.currentActionsHridList?.[0],
 			sources = [battle, battle.partyInfo?.party, party, current],
@@ -32525,11 +32551,25 @@ ${locks}`
 			combatZoneInfo = action?.combatZoneInfo;
 		return !hrid || !Number.isInteger(difficultyTier) || difficultyTier < 0 || difficultyTier > (action?.maxDifficulty ?? (combatZoneInfo?.isDungeon ? 2 : 5)) ? null : { hrid, difficultyTier, combatZoneInfo };
 	}
-	function member(unit, name, cls, weaponOf) {
-		let self = name === runtime.state.currentCharacterName,
-			{ role, config } = readCombatCharacter(self ? null : unit),
-			weapon = weaponOf(unit) || config?.equipment.weapon.itemHrid,
-			build = weapon === config?.equipment.weapon.itemHrid ? config : void 0,
+	function knownSkills(list) {
+		if (!Array.isArray(list)) return;
+		let result = [];
+		for (let item of list) {
+			let hrid = item?.abilityHrid ?? item?.hrid;
+			if (!directSkills.includes(hrid) || item.slotNumber === 0) continue;
+			let level = Number(item.level);
+			if (!Number.isSafeInteger(level) || level < 1 || result.some((x) => x.hrid === hrid)) continue;
+			let slot = item.slotNumber == null ? void 0 : Number(item.slotNumber) - 1;
+			result.push({ hrid, level, slot });
+		}
+		return result.sort((a, b) => (a.slot ?? 5) - (b.slot ?? 5) || a.hrid.localeCompare(b.hrid));
+	}
+	function member(unit, name, cls, weaponOf, previous) {
+		let self = name && name === runtime.state.currentCharacterName,
+			live = weaponOf(unit),
+			equipped = unit.equippedAbilities ?? unit.combatAbilities,
+			{ role, config } = readCombatCharacter(self ? null : unit.equippedAbilities || !equipped ? unit : { ...unit, equippedAbilities: equipped }),
+			weapon = live || config?.equipment.weapon.itemHrid,
 			stats = unit.combatDetails?.combatStats ?? unit.combatStats,
 			item = runtime.state.initData_itemDetailMap?.[weapon]?.equipmentDetail,
 			curse =
@@ -32537,59 +32577,119 @@ ${locks}`
 					? (item?.combatStats?.curse ?? (weapon.endsWith("_refined") ? 0.022 : 0.02))
 					: !weapon && Number(stats?.curse) > 0 && Number(stats.curse) <= 1
 						? Number(stats.curse)
-						: 0,
+						: !weapon && stats?.curse == null
+							? (previous?.curse ?? 0)
+							: 0,
 			slasher = cls === "sword" && item?.type === "/equipment_types/two_hand",
-			id2 = curse ? "bow" : build ? role : slasher ? "slasher" : cls;
+			skills = knownSkills(equipped ?? config?.abilities ?? (self ? selfAbilities(runtime.state) : null)) ?? previous?.skills ?? [],
+			sameGear = !weapon || weapon === previous?.build?.equipment.weapon.itemHrid,
+			build = config && config.equipment.weapon.itemHrid === weapon ? config : sameGear ? previous?.build : void 0;
+		if (build) {
+			let compiled = knownSkills(build.abilities);
+			(compiled.length !== skills.length || skills.some((s) => !compiled.some((a) => a.hrid === s.hrid && a.level === s.level))) && (build = void 0);
+		}
+		let id2 = curse ? "bow" : build ? (role ?? roles2[previous?.role]) : slasher ? "slasher" : cls,
+			index = roles2.indexOf(id2);
 		return {
-			role: roles2.indexOf(id2),
-			build: role === id2 ? build : void 0,
+			role: index < 0 && !weapon ? (previous?.role ?? -1) : index,
+			build,
 			curse,
+			skills,
 		};
 	}
-	function bowRates({ seconds, damage, transfers }, members) {
-		let n = members.length;
-		if (seconds !== 7200 || damage?.length !== n || transfers?.length !== n) throw Error();
+	function owns(member2, source) {
+		return source === "curse" ? member2.curse > 0 : member2.skills?.some((a) => a.hrid === source);
+	}
+	function creditRates({ seconds, damage, transfers, bySource }, members) {
+		let n = members.length,
+			valid = (x) => Number.isFinite(x) && x >= 0,
+			square = (a) => Array.isArray(a) && a.length === n && a.every((row) => Array.isArray(row) && row.length === n && row.every(valid)),
+			entries = Object.entries(bySource ?? {});
+		if (seconds !== 7200 || !Array.isArray(damage) || damage.length !== n || !damage.every(valid) || !square(transfers) || !entries.length || entries.some(([k, v]) => !Object.hasOwn(labels, k) || !square(v))) throw Error("invalid report");
 		return transfers.map((row, i) => {
-			let d = damage[i];
-			if (!Number.isFinite(d) || d <= 0 || row.length !== n || row.reduce((s, x) => s + x, 0) > d) throw Error();
-			return row.map((v, j) => {
-				if (!Number.isFinite(v) || v < 0 || (v && (i === j || !members[j].curse))) throw Error();
-				return v / d;
-			});
+			let d = damage[i],
+				rates = [];
+			if (row.reduce((sum, v) => sum + v, 0) > d + 1e-6) throw Error("invalid total");
+			return (
+				row.forEach((v, j) => {
+					let total = 0;
+					for (let [source, matrix] of entries) {
+						let value = matrix[i][j];
+						if (value) {
+							if (!d || i === j || !owns(members[j], source)) throw Error("invalid source");
+							((total += value), rates.push({ j, source, rate: value / d }));
+						}
+					}
+					if (Math.abs(total - v) > 1e-6 || (v && (!d || i === j))) throw Error("invalid transfer");
+				}),
+				rates
+			);
 		});
 	}
-	function allocateBow(view, names, rates, zh) {
+	function transfersFor(task, damage) {
+		let amounts = new Map(task.saved);
+		if (!task.rates) {
+			for (let [name, offset] of task.offsets) if (damage(name) < offset) throw Error("counter reset");
+			return amounts;
+		}
+		return (
+			task.rates.forEach((rates, i) => {
+				let from = task.names[i],
+					delta = damage(from) - (task.offsets.get(from) ?? 0);
+				if (!Number.isFinite(delta) || delta < 0) throw Error("counter reset");
+				let cumulative = 0,
+					given = 0;
+				for (let { j, source, rate } of rates) {
+					let to = task.names[j];
+					cumulative += delta * rate;
+					let amount = Math.min(delta, Math.round(cumulative)) - given;
+					if (amount <= 0) continue;
+					given += amount;
+					let key = JSON.stringify([from, to, source]);
+					amounts.set(key, {
+						from,
+						to,
+						source,
+						amount: amount + (amounts.get(key)?.amount ?? 0),
+					});
+				}
+			}),
+			amounts
+		);
+	}
+	function allocateCredit(view, task, zh) {
 		let players = view.players.map((p) => ({
 				...p,
 				rawDamage: p.damage,
-				bowGiven: 0,
-				bowAdded: 0,
-				bowLines: [],
+				rawDps: p.dps,
+				creditGiven: 0,
+				creditAdded: 0,
+				creditLines: [],
 			})),
-			rows2 = names.map((name) => players.find((p) => !p.synthetic && p.name === name));
-		if (rows2.some((p) => !p)) return null;
-		rows2.forEach((from, i) => {
-			let sum = 0;
-			rates[i].forEach((rate, j) => {
-				if (!rate) return;
-				sum += from.rawDamage * rate;
-				let amount = Math.min(from.rawDamage, Math.round(sum)) - from.bowGiven;
-				amount <= 0 || ((from.bowGiven += amount), (rows2[j].bowAdded += amount), rows2[j].bowLines.push({ name: from.name, amount }));
-			});
-		});
-		for (let p of rows2) {
-			if (!p.bowAdded && !p.bowGiven) continue;
-			let own = p.rawDamage - p.bowGiven;
-			((p.damage = own + p.bowAdded), (p.dps = view.elapsed >= 1 ? p.damage / view.elapsed : 0));
+			rows2 = new Map(players.filter((p) => !p.synthetic).map((p) => [p.name, p]));
+		if (task.names.some((name) => !rows2.has(name))) return null;
+		let amounts = transfersFor(task, (name) => rows2.get(name)?.rawDamage);
+		for (let { from, to, source, amount } of amounts.values()) {
+			let dealer = rows2.get(from),
+				provider = rows2.get(to);
+			if (!dealer || !provider) return null;
+			let label = labels[source][zh ? 0 : 1];
+			((dealer.creditGiven += amount), (provider.creditAdded += amount), dealer.creditLines.push({ name: to, label, amount: -amount }), provider.creditLines.push({ name: from, label, amount }));
+		}
+		for (let p of rows2.values()) {
+			if (!p.creditAdded && !p.creditGiven) continue;
+			let own = p.rawDamage - p.creditGiven;
+			if (own < 0) return null;
+			((p.damage = own + p.creditAdded), (p.dps = view.elapsed >= 1 ? p.damage / view.elapsed : 0));
 			let parts = (p.breakdown || []).map((b) => ({
 				...b,
 				value: p.rawDamage ? (b.value * own) / p.rawDamage : 0,
 			}));
-			(p.bowAdded &&
+			(p.creditAdded &&
 				parts.push({
-					source: "bow-curse",
-					label: zh ? "弓诅咒增伤（估算）" : "Bow curse (est.)",
-					value: p.bowAdded,
+					source: "damage-credit",
+					label: zh ? "增伤部分（估算）" : "Damage boost (est.)",
+					value: p.creditAdded,
 				}),
 				(p.breakdown = parts
 					.map((b) => ({
@@ -32601,61 +32701,117 @@ ${locks}`
 		}
 		return players;
 	}
-	function resetBow() {
+	function resetCredit() {
 		active2 = null;
 	}
-	async function startBow(id2, battle, classes, party, weaponOf, run = simulateParty) {
+	async function schedule(input) {
+		let { names, members, zone, id: id2, damage, run } = input,
+			old = active2?.id === id2 ? active2 : null,
+			key = JSON.stringify([zone?.hrid, zone?.difficultyTier, names.map((name, i) => [name, members[i]]).sort(([a], [b]) => String(a).localeCompare(String(b)))]);
+		if (old?.key === key) return;
+		let task = {
+			...input,
+			key,
+			template: members.some((m) => !m.build),
+			saved: /* @__PURE__ */ new Map(),
+			offsets: /* @__PURE__ */ new Map(),
+		};
+		active2 = task;
+		try {
+			let enabled = members.some((m) => m.curse || m.skills.length);
+			if (names.length < 2) return;
+			if (names.length > 5 || names.some((n) => !n) || new Set(names).size !== names.length || !zone || members.some((m) => m.role < 0)) {
+				task.status = enabled ? "missing" : null;
+				return;
+			}
+			if (old && !damage) {
+				task.status = enabled || old.status ? "missing" : null;
+				return;
+			}
+			if ((damage && (old && ((task.saved = transfersFor(old, damage)), task.saved.size && old.template && (task.template = !0)), (task.offsets = new Map(names.map((n) => [n, damage(n)])))), !enabled)) {
+				task.saved.size && (task.status = "ready");
+				return;
+			}
+			task.status = "pending";
+			let result = await run({ members, zone, directSkills }, () => active2 === task);
+			if (active2 !== task) return;
+			((task.rates = creditRates(result.stats, members)), (task.status = "ready"));
+		} catch {
+			task.status = "failed";
+		}
+	}
+	function startCredit(id2, battle, classes, party, weaponOf, run = simulateParty, damage) {
 		if (id2)
 			try {
 				let units = battle.players ?? [],
 					names = units.map((u) => u.character?.name || u.name),
-					zone = zoneFor(battle, party),
-					members = units.map((u, i) => member(u, names[i], classes[names[i]], weaponOf)),
-					key = JSON.stringify([names, zone?.hrid, zone?.difficultyTier, members]);
-				if (active2?.id === id2) {
-					if (active2.key === key || active2.blocked) return;
-					active2 = {
-						id: id2,
-						blocked: !0,
-						status: active2.status || members.some((m) => m.curse) ? "missing" : null,
-					};
-					return;
-				}
-				let task = (active2 = {
+					previous = active2?.id === id2 ? active2 : null,
+					members = units.map((unit, i) => {
+						let name = names[i];
+						return member(unit, name, classes[name], weaponOf, previous?.members[previous.names.indexOf(name)]);
+					});
+				return schedule({
 					id: id2,
-					key,
 					names,
-					template: members.some((m) => !m.build),
+					members,
+					zone: zoneFor(battle, party),
+					weaponOf,
+					run,
+					damage,
 				});
-				if (units.length < 2 || !members.some((m) => m.curse)) return;
-				if (!zone || units.length > 5 || names.some((n) => !n) || new Set(names).size !== names.length || members.some((m) => m.role < 0)) {
-					task.status = "missing";
-					return;
-				}
-				task.status = "pending";
-				let result = await run({ members, zone });
-				if (active2 !== task) return;
-				((task.rates = bowRates(result.stats, members)), (task.status = "ready"));
 			} catch {
-				active2?.id === id2 && (active2 = { id: id2, status: "failed", blocked: !0 });
+				resetCredit();
 			}
 	}
-	function getBowView(view, zh = runtime.config.isZH) {
+	function updateCredit(id2, name, unit, cls) {
+		if (!active2 || active2.id !== id2 || !name) return;
+		let i = active2.names.indexOf(name);
+		if (i < 0 || !unit || unit.hideWearableItems) return;
+		let members = active2.members.slice(),
+			old = members[i];
+		return ((members[i] = member(unit, name, cls ?? roles2[old.role], active2.weaponOf, old)), schedule({ ...active2, members, status: null, rates: null }));
+	}
+	function confirmCreditSkill(id2, name, hrid, level) {
+		if (!active2 || active2.id !== id2 || !directSkills.includes(hrid) || !Number.isSafeInteger(level) || level < 1) return;
+		let i = active2.names.indexOf(name);
+		if (i < 0) return;
+		let members = active2.members.slice(),
+			old = members[i];
+		if (old.skills.some((s) => s.hrid === hrid && s.level === level)) return;
+		let was = old.skills.find((s) => s.hrid === hrid),
+			skills = old.skills.filter((s) => s.hrid !== hrid);
+		return (skills.push({ hrid, level, slot: was?.slot }), (members[i] = { ...old, build: void 0, skills }), schedule({ ...active2, members, status: null, rates: null }));
+	}
+	function getCreditView(view, zh = runtime.config.isZH) {
 		if (!view.current || view.type !== "combat" || !active2?.status || active2.id !== view.combatId) return null;
-		let { status, template, names, rates } = active2;
+		let { status, template } = active2;
 		if (status !== "ready") return { status, template };
-		let players = allocateBow(view, names, rates, zh);
-		return { status: players ? "ready" : "missing", players, template };
+		try {
+			let players = allocateCredit(view, active2, zh);
+			return { status: players ? "ready" : "missing", players, template };
+		} catch {
+			return { status: "missing", template };
+		}
 	}
 	var roles2,
+		labels,
+		directSkills,
 		active2,
-		init_bow_credit = __esm({
-			"src/features/dps/bow-credit.js"() {
+		init_damage_credit = __esm({
+			"src/features/dps/damage-credit.js"() {
 				init_runtime();
 				init_character();
 				init_reference();
 				init_service();
 				roles2 = Object.keys(references);
+				((labels = {
+					curse: ["诅咒", "Curse"],
+					"/abilities/fierce_aura": ["物理光环", "Fierce Aura"],
+					"/abilities/mystic_aura": ["元素光环", "Mystic Aura"],
+					"/abilities/fracturing_impact": ["碎裂冲击", "Fracturing Impact"],
+					"/abilities/maim": ["血刃斩", "Maim"],
+				}),
+					(directSkills = Object.keys(labels).filter((key) => key !== "curse")));
 			},
 		});
 
@@ -33401,7 +33557,8 @@ ${locks}`
 			"src/features/dps/40-socket-parser.js"() {
 				init_bootstrap();
 				init_combat_sources();
-				init_bow_credit();
+				init_damage_credit();
+				init_runtime();
 				init_session();
 				COMBAT_STYLES = /* @__PURE__ */ new Set(["stab", "slash", "smash", "ranged", "magic"]);
 				SocketHook = (() => {
@@ -33424,6 +33581,7 @@ ${locks}`
 						playerKnownReflectionAbilities = {},
 						playerReflectUntil = {},
 						playerReflectSource = {},
+						preparingLevels = [],
 						currentAction = [],
 						keyToName = /* @__PURE__ */ new Map(),
 						haveBattle = !1,
@@ -33876,9 +34034,9 @@ ${locks}`
 					}
 					function dotTickSchedule(startedAt, rule) {
 						let interval = rule.dotInterval || DOT_DEFAULT_INTERVAL_MS,
-							schedule = [];
-						for (let elapsed = interval; elapsed <= rule.dotDuration; elapsed += interval) schedule.push({ dueAt: startedAt + elapsed, consumed: !1 });
-						return schedule;
+							schedule2 = [];
+						for (let elapsed = interval; elapsed <= rule.dotDuration; elapsed += interval) schedule2.push({ dueAt: startedAt + elapsed, consumed: !1 });
+						return schedule2;
 					}
 					function scheduleDotCast(timeline, key, abilityHrid, ts) {
 						let rule = abilityDamageRules.get(abilityHrid);
@@ -34603,6 +34761,7 @@ ${locks}`
 							(playerReflectUntil = {}),
 							(playerReflectSource = {}),
 							(currentAction = []),
+							(preparingLevels = []),
 							keyToName.clear(),
 							(haveBattle = !1),
 							(lastCombatStartTime = null),
@@ -34700,6 +34859,7 @@ ${locks}`
 							let n = (pl.character && pl.character.name) || pl.name;
 							(n && (names.push(n), keyToName.set(String(i), n)), learnPlayerReflectionState(String(i), pl));
 						}),
+							(preparingLevels = (p.players || []).map((pl) => pl.preparingAbilityLevel)),
 							(currentAction = (p.players || []).map((pl) => (pl.preparingAbilityHrid ? pl.preparingAbilityHrid : pl.isPreparingAutoAttack ? "auto" : "idle"))),
 							(haveBattle = !0));
 						let NORMAL_ENRAGE_NS = 18e10,
@@ -34717,7 +34877,7 @@ ${locks}`
 								},
 							}),
 						),
-							!parallelGuildBattle && !isInLabyrinth && startBow(Session.getMeta().id, p, classes, partyZone, ClassSystem.weaponHridFromPlayer));
+							!parallelGuildBattle && !isInLabyrinth && startCredit(Session.getMeta().id, p, classes, partyZone, ClassSystem.weaponHridFromPlayer, void 0, Session.getPlayerDamage));
 					}
 					function processBattleUpdated(p) {
 						if (!haveBattle || isGuildBattle) return;
@@ -34746,6 +34906,7 @@ ${locks}`
 									(counterActors.push(k),
 										(counterDeltas[k] = nextCounter - previousCounter),
 										(completedActions[k] = completed),
+										!isInLabyrinth && preparingLevels[i] && nextCounter === previousCounter + 1 && confirmCreditSkill(Session.getMeta().id, playerName, completed, preparingLevels[i]),
 										activatePlayerReflection(k, completed, ts),
 										activateDot(playerDotUntil, playerKnownDotAbilities, k, completed, ts, playerDotCasts));
 								}
@@ -34968,7 +35129,7 @@ ${locks}`
 						for (let k of idx) {
 							let i = +k,
 								pv = pMap[k];
-							currentAction[i] = pv.abilityHrid ? pv.abilityHrid : pv.isAutoAtk ? "auto" : "idle";
+							((preparingLevels[i] = pv.abilityLevel ?? pv.preparingAbilityLevel), (currentAction[i] = pv.abilityHrid ? pv.abilityHrid : pv.isAutoAtk ? "auto" : "idle"));
 						}
 						for (let mk of Object.keys(mMap)) {
 							let i = +mk;
@@ -35008,7 +35169,7 @@ ${locks}`
 								));
 						}
 						if (obj.type === "init_character_data" || obj.type === "party_updated") {
-							obj.type === "init_character_data" && resetBow();
+							obj.type === "init_character_data" && resetCredit();
 							let party = messageData.partyInfo?.party ?? messageData.party;
 							partyZone = party && {
 								actionHrid: party.actionHrid,
@@ -35017,9 +35178,19 @@ ${locks}`
 						}
 						let guildSnapshot = obj.type === "init_character_data" || obj.type === "new_guild_battle" || obj.type === "guild_battle_updated" ? guildCombatSnapshotFromMessage(obj) : null;
 						if ((guildSnapshot && processGuildCombatSnapshot(guildSnapshot), obj.type === "battle_unit_fetched" || obj.type === "profile_shared")) {
-							let learned = obj.type === "profile_shared" ? ClassSystem.learnProfile(obj) : ClassSystem.learnBattleUnit(obj);
-							(obj.type === "battle_unit_fetched" ? (learnPlayerReflectionUnit(obj.unit || messageData.unit || {}), learnGuildReflectionState(obj.unit || messageData.unit || {})) : learnProfileReflectionEquipment(obj),
-								learned && learned.name && learned.classId !== "unknown" && bus.dispatchEvent(new CustomEvent("classLearned", { detail: learned })));
+							let learned = obj.type === "profile_shared" ? ClassSystem.learnProfile(messageData) : ClassSystem.learnBattleUnit(messageData);
+							if (
+								(obj.type === "battle_unit_fetched" ? (learnPlayerReflectionUnit(obj.unit || messageData.unit || {}), learnGuildReflectionState(obj.unit || messageData.unit || {})) : learnProfileReflectionEquipment(obj),
+								!isGuildBattle && !isInLabyrinth && !messageData.isGuildBattle && !obj.isGuildBattle && learned?.name)
+							) {
+								let fields = messageData.unit ?? messageData.battleUnit ?? messageData.combatUnit ?? messageData.profile ?? messageData.profileSharedData ?? messageData.profileData ?? messageData;
+								updateCredit(Session.getMeta().id, learned.name, fields, learned.classId);
+							}
+							learned && learned.name && learned.classId !== "unknown" && bus.dispatchEvent(new CustomEvent("classLearned", { detail: learned }));
+						}
+						if (obj.type === "battle_consumable_ability_updated" && !obj.isGuildBattle && !messageData.isGuildBattle && !isGuildBattle && !isInLabyrinth && messageData.ability) {
+							let { abilityHrid, level } = messageData.ability;
+							confirmCreditSkill(Session.getMeta().id, runtime.state.currentCharacterName, abilityHrid, level);
 						}
 						if (obj.type === "new_battle") processNewBattle(obj);
 						else if (obj.type === "battle_updated") processBattleUpdated(obj);
@@ -35942,7 +36113,7 @@ ${locks}`
 			return seconds >= 60 ? "-" + Math.round(seconds / 60) + (english ? "m" : "分") : "-" + Math.round(seconds) + (english ? "s" : "秒");
 		}
 		function render(rawPoints) {
-			let points = Array.isArray(rawPoints) ? rawPoints : [],
+			let points2 = Array.isArray(rawPoints) ? rawPoints : [],
 				english = Settings.getLanguage() === "en",
 				width = Math.max(240, Math.round(canvas.getBoundingClientRect().width || 320)),
 				height = 112,
@@ -35959,18 +36130,18 @@ ${locks}`
 				(ctx.fillStyle = "rgba(255,255,255,.72)"),
 				(ctx.textAlign = "left"),
 				ctx.fillText(english ? "TEAM DPS TREND" : "团队 DPS 趋势", 10, 13),
-				!points.length)
+				!points2.length)
 			) {
 				((ctx.fillStyle = "rgba(255,255,255,.34)"), (ctx.textAlign = "center"), (ctx.font = "10px 'Microsoft YaHei','Noto Sans SC',sans-serif"), ctx.fillText(english ? "Waiting for combat data" : "等待战斗数据", width / 2, 62));
 				return;
 			}
-			let smoothWindow = Math.max(2, Math.min(6, Math.round(points.length / 20) || 2)),
-				smoothed = points.map((point2, index) => {
+			let smoothWindow = Math.max(2, Math.min(6, Math.round(points2.length / 20) || 2)),
+				smoothed = points2.map((point2, index) => {
 					let weighted = 0,
 						weightTotal = 0;
 					for (let i = Math.max(0, index - smoothWindow + 1); i <= index; i++) {
 						let weight = i - (index - smoothWindow);
-						((weighted += (Number(points[i].dps) || 0) * weight), (weightTotal += weight));
+						((weighted += (Number(points2[i].dps) || 0) * weight), (weightTotal += weight));
 					}
 					return {
 						dps: weightTotal ? weighted / weightTotal : 0,
@@ -36279,15 +36450,15 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					background: `linear-gradient(90deg,${cls.color}d9,${cls.color}70)`,
 					boxShadow: `inset 0 0 5px ${cls.color}`,
 				});
-				if (r.bow?.bowAdded > 0 && r.value > 0) {
+				if (r.credit?.creditAdded > 0 && r.value > 0) {
 					let segment = el("div", {
 						position: "absolute",
 						inset: "0 0 0 auto",
-						width: Math.min(100, (100 * r.bow.bowAdded) / r.value).toFixed(2) + "%",
+						width: Math.min(100, (100 * r.credit.creditAdded) / r.value).toFixed(2) + "%",
 						background: "linear-gradient(90deg,#8d47d6,#c482ff)",
 						boxShadow: "inset 1px 0 #e9cbff",
 					});
-					((segment.dataset.bowAdded = String(r.bow.bowAdded)), bar.appendChild(segment));
+					((segment.dataset.creditAdded = String(r.credit.creditAdded)), bar.appendChild(segment));
 				}
 				let content = el("div", {
 						position: "absolute",
@@ -36334,7 +36505,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					textAlign: "right",
 				});
 				((stats.textContent = langText2(`${formatDamage(r.value)}（${formatRate(r.ps)} ${r.rateLabel || "DPS"}，${r.pct.toFixed(1)}%）`, `${formatDamage(r.value)} (${formatRate(r.ps)} ${r.rateLabel || "DPS"}, ${r.pct.toFixed(1)}%)`)),
-					(Array.isArray(r.breakdown) || r.bow) &&
+					(Array.isArray(r.breakdown) || r.credit) &&
 						((line.title = r.breakdownHover || (Settings.getLanguage() === "en" ? "Hover to view damage breakdown" : "悬停查看伤害构成")),
 						line.addEventListener("mouseenter", () => DamageBreakdownTooltip.show(line, r, container)),
 						line.addEventListener("mouseleave", DamageBreakdownTooltip.scheduleClose)),
@@ -36389,11 +36560,11 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						if (!popup || !anchor) return;
 						let rect = anchor.getBoundingClientRect(),
 							width = Math.min(340, window.innerWidth - 12),
-							left = rect.right + 6 + width <= window.innerWidth ? rect.right + 6 : Math.max(6, rect.left - width - 6),
-							height = popup.offsetHeight || 180,
+							left = rect.right + 6 + width <= window.innerWidth ? rect.right + 6 : Math.max(6, rect.left - width - 6);
+						popup.style.width = width + "px";
+						let height = popup.offsetHeight || 180,
 							top = Math.max(6, Math.min(rect.top, window.innerHeight - height - 6));
 						Object.assign(popup.style, {
-							width: width + "px",
 							left: left + "px",
 							top: top + "px",
 						});
@@ -36423,8 +36594,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							textOverflow: "ellipsis",
 							whiteSpace: "nowrap",
 						});
-						if (((headerText.textContent = row.name + " · " + (row.breakdownTitle || langText4("伤害构成", "Damage Breakdown"))), header.append(classIcon, headerText), popup.appendChild(header), row.bow)) {
-							let { rawDamage, bowAdded, bowGiven, bowLines } = row.bow,
+						if (((headerText.textContent = row.name + " · " + (row.breakdownTitle || langText4("伤害构成", "Damage Breakdown"))), header.append(classIcon, headerText), popup.appendChild(header), row.credit)) {
+							let { rawDamage, creditAdded, creditGiven, creditLines } = row.credit,
 								amount = (v) => Number(v.toFixed(2)).toLocaleString(),
 								summary = el("div", {
 									padding: "5px 8px",
@@ -36435,10 +36606,21 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 									overflowWrap: "anywhere",
 								}),
 								parts = [langText4("原始伤害 ", "Raw damage ") + amount(rawDamage)];
-							(bowAdded > 0 && parts.push(langText4("弓增伤 +", "Bow credit +") + amount(bowAdded)), bowGiven > 0 && parts.push(langText4("归给弓 −", "To bow −") + amount(bowGiven)), (summary.textContent = parts.join(" · ")));
-							for (let source of bowLines || []) {
-								let item = el("div", { color: "#c6aedf" });
-								((item.textContent = langText4("来自 ", "From ") + source.name + "  +" + amount(source.amount)), summary.appendChild(item));
+							(creditAdded > 0 && parts.push(langText4("增伤部分 +", "Damage boost +") + amount(creditAdded)),
+								creditGiven > 0 && parts.push(langText4("转出增伤 −", "Given −") + amount(creditGiven)),
+								Number.isFinite(row.credit.rawDps) && parts.push("DPS " + amount(row.credit.rawDps) + " → " + amount(row.credit.dps)),
+								(summary.textContent = parts.join(" · ")));
+							let lines = (creditLines || []).slice().sort((a, b) => b.amount - a.amount);
+							for (let source of lines) {
+								let item = el("div", {
+									color: source.amount > 0 ? "#d4b9ff" : "#b6c6db",
+									display: "flex",
+									justifyContent: "space-between",
+									gap: "6px",
+								});
+								item.textContent = (source.amount > 0 ? langText4("来自 ", "From ") : langText4("转给 ", "To ")) + source.name + (source.label ? " · " + source.label : "");
+								let value = el("span", { whiteSpace: "nowrap" });
+								((value.textContent = (source.amount > 0 ? " +" : " −") + amount(Math.abs(source.amount))), item.appendChild(value), summary.appendChild(item));
 							}
 							popup.appendChild(summary);
 						}
@@ -36459,7 +36641,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 										position: "absolute",
 										inset: "0 auto 0 0",
 										width: ((100 * (Number(item.value) || 0)) / max).toFixed(2) + "%",
-										background: `linear-gradient(90deg,${cls.color}c9,${cls.color}55)`,
+										background: item.source === "damage-credit" ? "linear-gradient(90deg,#7134ae,#995acd)" : `linear-gradient(90deg,${cls.color}c9,${cls.color}55)`,
 									}),
 									content = el("div", {
 										position: "absolute",
@@ -36478,14 +36660,23 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 									});
 								rank.textContent = String(index + 1) + ".";
 								let itemLabel = item.label || DamageSources.label(item.source),
-									icon = iconElement(item.icon || DamageSources.icon(item.source, row.name), itemLabel);
-								Object.assign(icon.style, {
-									width: "20px",
-									height: "20px",
-									objectFit: "contain",
-									flexShrink: "0",
-									filter: "drop-shadow(0 1px 1px #000)",
-								});
+									icon =
+										item.source === "damage-credit"
+											? el("span", {
+													fontSize: "16px",
+													fontWeight: "700",
+													textAlign: "center",
+													color: "#ebceff",
+												})
+											: iconElement(item.icon || DamageSources.icon(item.source, row.name), itemLabel);
+								(item.source === "damage-credit" && (icon.textContent = "+"),
+									Object.assign(icon.style, {
+										width: "20px",
+										height: "20px",
+										objectFit: "contain",
+										flexShrink: "0",
+										filter: "drop-shadow(0 1px 1px #000)",
+									}));
 								let label = el("span", {
 									flex: "1",
 									minWidth: "40px",
@@ -36544,7 +36735,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					function update(rows2) {
 						if (!popup) return !1;
 						let row = (rows2 || []).find((item) => item.name === playerName);
-						return (row && (Array.isArray(row.breakdown) || row.bow) ? render(row) : close(), !!popup);
+						return (row && (Array.isArray(row.breakdown) || row.credit) ? render(row) : close(), !!popup);
 					}
 					function isOpenFor(owner) {
 						return !!popup && container === owner;
@@ -36725,7 +36916,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 			"src/features/dps/60-main-panel.js"() {
 				init_bootstrap();
 				init_game_localization();
-				init_bow_credit();
+				init_damage_credit();
 				init_combat_sources();
 				init_history();
 				init_graph_components();
@@ -36793,9 +36984,9 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						mainGraphObj = null,
 						mainGraphWrap = null,
 						mainMode = Settings.getMainMode(),
-						useBowCredit = !0,
-						displayingBowCredit = !1,
-						bowControls;
+						useDamageCredit = !0,
+						displayingDamageCredit = !1,
+						creditControls;
 					mainMode === "debug" && !Settings.getDebugMode() && (mainMode = "dps");
 					let callbacks = {},
 						isMobileViewport = () => !!(window.matchMedia && window.matchMedia("(max-width:700px), (pointer:coarse)").matches),
@@ -37648,19 +37839,19 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							.sort((a, b) => b.value - a.value);
 						renderDetailsRows(playersListEl, rows2, () => renderPlayers(names, getDps, getDmg, getHps, getKills, getSharePct, getColor));
 					}
-					function bowRanking(view) {
-						let bow = mainMode === "dps" && view.current && view.type === "combat" ? getBowView(view, Settings.getLanguage() !== "en") : null,
-							ready2 = bow?.status === "ready",
-							adjusted = ready2 && useBowCredit;
+					function creditRanking(view) {
+						let credit = mainMode === "dps" && view.current && view.type === "combat" ? getCreditView(view, Settings.getLanguage() !== "en") : null,
+							ready2 = credit?.status === "ready",
+							adjusted = ready2 && useDamageCredit;
 						if (
-							(displayingBowCredit !== adjusted && DamageBreakdownTooltip.close(),
-							(displayingBowCredit = adjusted),
-							!!bow != !!bowControls?.isConnected && (playersListEl.style.marginBottom = playersListEl.style.paddingBottom = bow ? "0" : "8px"),
-							!bow)
+							(displayingDamageCredit !== adjusted && DamageBreakdownTooltip.close(),
+							(displayingDamageCredit = adjusted),
+							!!credit != !!creditControls?.isConnected && (playersListEl.style.marginBottom = playersListEl.style.paddingBottom = credit ? "0" : "8px"),
+							!credit)
 						)
-							return (bowControls?.remove(), null);
-						if (!bowControls) {
-							bowControls = el("div", {
+							return (creditControls?.remove(), null);
+						if (!creditControls) {
+							creditControls = el("div", {
 								display: "flex",
 								alignItems: "center",
 								gap: "6px",
@@ -37680,16 +37871,16 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								background: "rgba(152,91,218,.12)",
 							});
 							((button2.type = "button"),
-								(button2.dataset.bowCredit = "true"),
+								(button2.dataset.damageCredit = "true"),
 								button2.addEventListener("click", () => {
-									((useBowCredit = !useBowCredit), renderView(ViewData.get()));
+									((useDamageCredit = !useDamageCredit), renderView(ViewData.get()));
 								}),
-								bowControls.append(button2, el("span", { minWidth: "0", color: "#ccc6dc" })));
+								creditControls.append(button2, el("span", { minWidth: "0", color: "#ccc6dc" })));
 						}
-						bowControls.isConnected || playersListEl.before(bowControls);
-						let [button, note] = bowControls.children,
+						creditControls.isConnected || playersListEl.before(creditControls);
+						let [button, note] = creditControls.children,
 							raw = langText4("原始伤害", "Raw damage"),
-							estimate = langText4("弓增伤 · 估算", "Bow credit · Est.");
+							estimate = langText4("增伤部分 · 估算", "Damage boost · Est.");
 						((button.disabled = !ready2),
 							button.setAttribute("aria-pressed", String(adjusted)),
 							(button.style.color = adjusted ? "#e0bfff" : "#c6c9d0"),
@@ -37697,27 +37888,27 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							(button.textContent = adjusted ? estimate : raw));
 						let status = ready2
 							? adjusted
-								? langText4("紫色为弓增伤", "Purple = bow credit")
+								? langText4("紫色为增伤部分", "Purple = damage boost")
 								: langText4("点击查看估算", "Click for estimate")
-							: bow.status === "pending"
-								? langText4("正在估算弓增伤…", "Estimating bow credit…")
-								: bow.status === "missing"
-									? langText4("缺少弓增伤数据", "Bow data unavailable")
-									: langText4("弓增伤估算失败", "Bow estimate failed");
+							: credit.status === "pending"
+								? langText4("正在估算增伤…", "Estimating damage boost…")
+								: credit.status === "missing"
+									? langText4("缺少增伤数据", "Boost data unavailable")
+									: langText4("增伤估算失败", "Boost estimate failed");
 						return (
-							(note.textContent = bow.template && ready2 ? langText4("含职业模板 · ", "Class templates · ") + status : status),
-							(bowControls.title = ready2
+							(note.textContent = credit.template && ready2 ? langText4("含职业模板 · ", "Class templates · ") + status : status),
+							(creditControls.title = ready2
 								? langText4(
-										`点击切换到${adjusted ? raw : estimate}。同图同难度模拟 2 小时，按每人受诅咒影响的增伤比例折算。紫色是从队友归给弓的增量，队伍总伤害不变。`,
-										`Switch to ${adjusted ? raw : estimate}. A 2-hour simulation on the same map and tier estimates each ally’s damage gain from Curse. Purple shows damage credited to the bow. Team damage stays unchanged.`,
+										`点击切换到${adjusted ? raw : estimate}。同图同难度模拟 2 小时，按每人获得的直接增伤比例折算。紫色是提供者为队友增加的伤害，队伍总伤害不变。`,
+										`Switch to ${adjusted ? raw : estimate}. A 2-hour simulation on the same map and tier estimates each ally’s damage gain from direct buffs and vulnerability. Purple shows credit from allies. Team damage stays unchanged.`,
 									)
 								: status),
-							button.setAttribute("aria-description", bowControls.title),
-							adjusted ? bow.players : null
+							button.setAttribute("aria-description", creditControls.title),
+							adjusted ? credit.players : null
 						);
 					}
 					function renderView(view) {
-						let credited = bowRanking(view);
+						let credited = creditRanking(view);
 						if (
 							(refreshSegmentSelect(segmentSelect),
 							refreshModeTabs(),
@@ -37875,7 +38066,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								.map((p) => ({
 									name: p.name,
 									synthetic: p.synthetic,
-									bow: credited && (p.bowAdded > 0 || p.bowGiven > 0) ? p : null,
+									credit: credited && (p.creditAdded > 0 || p.creditGiven > 0) ? p : null,
 									value: mainMode === "hps" ? Number(p.healing) || 0 : mainMode === "taken" ? Number(p.taken) || 0 : Number(p.damage) || 0,
 									ps: mainMode === "hps" ? Number(p.hps) || 0 : mainMode === "taken" ? Number(p.takenPs) || 0 : Number(p.dps) || 0,
 									pct: total > 0 ? ((mainMode === "hps" ? Number(p.healing) || 0 : mainMode === "taken" ? Number(p.taken) || 0 : Number(p.damage) || 0) * 100) / total : 0,
