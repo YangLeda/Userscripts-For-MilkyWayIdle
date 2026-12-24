@@ -482,6 +482,16 @@ test("profile scores include tools and show unavailable values when hidden", asy
   assert.ok(chart.querySelector(".mwi-power-status"));
   const battleToggle = document.querySelector("#toggleScores_profile");
   const battleDetails = document.querySelector("#buildScores_profile");
+  const rows = (id) =>
+    [...document.querySelectorAll(`#${id} > p`)].map((p) =>
+      [...p.children].map((span) => span.textContent.trim()),
+    );
+  assert.deepEqual(rows("buildScores_profile"), [
+    ["房屋：", "7.0"],
+    ["技能：", "0.0"],
+    ["装备：", "40.0"],
+    ["战斗神龛：", "4.0"],
+  ]);
   const battleIcon = battleToggle.querySelector(".mwi-profile-toggle-icon");
   const battleText = battleToggle.textContent;
   assert.equal(battleIcon.textContent.trim(), "+");
@@ -514,6 +524,18 @@ test("profile scores include tools and show unavailable values when hidden", asy
   const hiddenRadar = document.querySelector("#combatPower_profile");
   assert.match(hiddenRadar.textContent, /装备已隐藏，无法模拟/);
   assert.equal(hiddenRadar.querySelector("svg"), null);
+  assert.deepEqual(rows("buildScores_profile"), [
+    ["房屋：", "7.0"],
+    ["技能：", "-"],
+    ["装备：", "-"],
+    ["战斗神龛：", "4.0"],
+  ]);
+  assert.deepEqual(rows("skillingScores_profile"), [
+    ["房屋：", "10.0"],
+    ["工具：", "-"],
+    ["装备：", "-"],
+    ["生活神龛：", "5.0"],
+  ]);
   assert.match(document.body.textContent, /战斗着装评分：\s*11\.0（装备隐藏）/);
   assert.match(document.body.textContent, /生活着装评分：\s*-（装备隐藏）/);
   assert.match(
@@ -534,6 +556,12 @@ test("profile scores include tools and show unavailable values when hidden", asy
 
   runtime.config.isZH = false;
   await runtime.api.showBuildScoreOnProfile(publicProfile);
+  assert.deepEqual(rows("skillingScores_profile"), [
+    ["House:", "10.0"],
+    ["Tools:", "49.0"],
+    ["Equipment:", "50.0"],
+    ["Skilling shrine:", "5.0"],
+  ]);
   assert.match(document.body.textContent, /Combat radar/);
   assert.match(document.body.textContent, /Combat Gear Score:\s*51\.0/);
   assert.match(document.body.textContent, /Skilling Gear Score:\s*114/);

@@ -1,5 +1,6 @@
 import { runtime } from "../core/runtime.js";
 import { getCombatPower } from "./combat-power/service.js";
+import { gearScoreRows } from "./gear-score-rows.js";
 import {
   combatPowerIcon,
   clearCombatPower,
@@ -341,6 +342,31 @@ function addInventorySummaryStyles() {
 
 function numberHtml(value) {
   return `<span class="mwi-number" title="${runtime.api.formatExactNumber(value, 0)}">${runtime.api.numberFormatter(value)}</span>`;
+}
+
+function inventoryScoreRow(label, value) {
+  return `<div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${label}</span><span class="mwi-summary-stat-value">${value}</span></div>`;
+}
+
+function inventoryScoreCard(scores, kind, title) {
+  const combat = kind === "battle";
+  const card = combat ? "combat" : "skilling";
+  const toggleId = combat ? "toggleScores" : "toggleSkillingScores";
+  const detailsId = combat ? "buildScores" : "skillingScores";
+  return `<section class="mwi-summary-card mwi-summary-card--${card}">
+            <button type="button" class="mwi-summary-toggle" id="${toggleId}" aria-expanded="false" aria-controls="${detailsId}">
+              <span class="mwi-summary-chevron" aria-hidden="true"></span>
+              <span class="mwi-summary-heading">
+                <span class="mwi-summary-label">${title}</span>
+                <span class="mwi-summary-value">${runtime.api.formatScore(scores[kind].total)}</span>
+              </span>
+            </button>
+            <div class="mwi-summary-details" id="${detailsId}" style="display: none;" hidden>
+              <div class="mwi-summary-stats">
+                ${gearScoreRows(scores, kind, inventoryScoreRow)}
+              </div>
+            </div>
+          </section>`;
 }
 
 function inventoryTodayProfitHtml(values) {
@@ -695,41 +721,8 @@ async function calculateNetworth(options = {}) {
             <div class="mwi-summary-details" id="inventoryCombatPower" style="display: none;" aria-live="polite" hidden></div>
           </section>
 
-          <section class="mwi-summary-card mwi-summary-card--combat">
-            <button type="button" class="mwi-summary-toggle" id="toggleScores" aria-expanded="false" aria-controls="buildScores">
-              <span class="mwi-summary-chevron" aria-hidden="true"></span>
-              <span class="mwi-summary-heading">
-                <span class="mwi-summary-label">${runtime.config.isZH ? "战斗资产：" : "Combat assets: "}</span>
-                <span class="mwi-summary-value">${runtime.api.formatScore(scores.battle.total)}</span>
-              </span>
-            </button>
-            <div class="mwi-summary-details" id="buildScores" style="display: none;" hidden>
-              <div class="mwi-summary-stats">
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "房屋：" : "House: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.house)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "技能：" : "Abilities: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.abilities)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "装备：" : "Equipment: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.equipment)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "战斗神龛：" : "Combat shrine: "}</span><span class="mwi-summary-stat-value">${Number.isFinite(scores.battle.shrine) ? runtime.api.formatScore(scores.battle.shrine) : "—"}</span></div>
-              </div>
-            </div>
-          </section>
-
-          <section class="mwi-summary-card mwi-summary-card--skilling">
-            <button type="button" class="mwi-summary-toggle" id="toggleSkillingScores" aria-expanded="false" aria-controls="skillingScores">
-              <span class="mwi-summary-chevron" aria-hidden="true"></span>
-              <span class="mwi-summary-heading">
-                <span class="mwi-summary-label">${runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: "}</span>
-                <span class="mwi-summary-value">${runtime.api.formatScore(scores.skilling.total)}</span>
-              </span>
-            </button>
-            <div class="mwi-summary-details" id="skillingScores" style="display: none;" hidden>
-              <div class="mwi-summary-stats">
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "房屋：" : "House: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.house)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "工具：" : "Tools: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.tools)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "装备：" : "Equipment: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.equipment)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "生活神龛：" : "Skilling shrine: "}</span><span class="mwi-summary-stat-value">${Number.isFinite(scores.skilling.shrine) ? runtime.api.formatScore(scores.skilling.shrine) : "—"}</span></div>
-              </div>
-            </div>
-          </section>
+          ${inventoryScoreCard(scores, "battle", runtime.config.isZH ? "战斗资产：" : "Combat assets: ")}
+          ${inventoryScoreCard(scores, "skilling", runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: ")}
 
           <section class="mwi-summary-card mwi-summary-card--assets">
             <button type="button" class="mwi-summary-toggle" id="toggleNetWorth" aria-expanded="false" aria-controls="netWorthDetails">

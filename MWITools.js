@@ -9261,6 +9261,25 @@
 			},
 		});
 
+	// src/features/gear-score-rows.js
+	function gearScoreRows(scores, kind, renderRow, hidden = !1) {
+		let combat = kind === "battle",
+			values = scores[kind],
+			zh = runtime.config.isZH,
+			format = runtime.api.formatScore,
+			visible2 = (value) => (hidden ? "-" : format(value)),
+			secondary = combat ? [zh ? "技能：" : "Abilities: ", visible2(values.abilities)] : [zh ? "工具：" : "Tools: ", visible2(values.tools)],
+			shrine = combat ? (zh ? "战斗神龛：" : "Combat shrine: ") : zh ? "生活神龛：" : "Skilling shrine: ";
+		return [[zh ? "房屋：" : "House: ", format(values.house)], secondary, [zh ? "装备：" : "Equipment: ", visible2(values.equipment)], [shrine, Number.isFinite(values.shrine) ? format(values.shrine) : "—"]]
+			.map(([label, value]) => renderRow(label, value))
+			.join("");
+	}
+	var init_gear_score_rows = __esm({
+		"src/features/gear-score-rows.js"() {
+			init_runtime();
+		},
+	});
+
 	// src/features/combat-power/character.js
 	function roleFor(weapon) {
 		let stats = weapon.combatStats,
@@ -10230,15 +10249,30 @@
 			(price /= 1e6)
 		);
 	}
+	function profileScoreRow(label, value) {
+		return `<p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
+                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${label}</span>
+                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${value}</span>
+                    </p>`;
+	}
 	async function showBuildScoreOnProfile(profile_shared_obj) {
 		let request2 = ++profileScoreRequest;
 		if ((document.getElementById("script_profile_gear_scores")?.remove(), !profile_shared_obj?.profile)) return;
 		let scores = await getBuildScoreByProfile(profile_shared_obj);
 		if (request2 !== profileScoreRequest) return;
-		let hiddenText = scores.equipmentHidden ? (runtime.config.isZH ? "（装备隐藏）" : " (Equipment hidden)") : "",
-			hiddenValue = scores.equipmentHidden ? "-" : null,
-			optionalScore = (value) => (Number.isFinite(value) ? runtime.api.formatScore(value) : "—"),
-			panel = await getInfoPanel();
+		let hiddenText = scores.equipmentHidden ? (runtime.config.isZH ? "（装备隐藏）" : " (Equipment hidden)") : "";
+		function scoreSection(kind, toggleId, detailsId, title) {
+			let total = kind === "skilling" && scores.equipmentHidden ? "-" : runtime.api.formatScore(scores[kind].total);
+			return `<p id="${toggleId}" style="display: block !important; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font-weight: 650 !important; text-align: left !important; width: fit-content !important; float: none !important;">
+                    <span class="mwi-profile-toggle-icon" style="display: inline !important; font-weight: bold !important; margin-right: 4px !important; float: none !important;">+</span>
+                    <span style="display: inline !important; float: none !important;">${title}</span>
+                    <span style="display: inline !important; font-weight: 700 !important; color: #ffffff !important; margin-left: 2px !important; float: none !important;">${total}${hiddenText}</span>
+            </p>
+            <section id="${detailsId}" style="display: none; width: fit-content !important; text-align: left !important; margin-left: 18px !important; margin-top: 3px !important; margin-bottom: 6px !important; font-size: 0.75rem !important;">
+                    ${gearScoreRows(scores, kind, profileScoreRow, scores.equipmentHidden)}
+            </section>`;
+		}
+		let panel = await getInfoPanel();
 		if (!panel?.isConnected || request2 !== profileScoreRequest) return;
 		((panel.style.height = "auto"),
 			panel.querySelector("#script_profile_gear_scores")?.remove(),
@@ -10251,52 +10285,8 @@
                     ${combatPowerIcon}
             </button>
             <section id="combatPower_profile" aria-live="polite" style="display:none; width:345px !important; max-width:100% !important; box-sizing:border-box; text-align:left !important;"></section>
-            <p id="toggleScores_profile" style="display: block !important; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font-weight: 650 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                    <span class="mwi-profile-toggle-icon" style="display: inline !important; font-weight: bold !important; margin-right: 4px !important; float: none !important;">+</span>
-                    <span style="display: inline !important; float: none !important;">${runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: "}</span>
-                    <span style="display: inline !important; font-weight: 700 !important; color: #ffffff !important; margin-left: 2px !important; float: none !important;">${runtime.api.formatScore(scores.battle.total)}${hiddenText}</span>
-            </p>
-            <section id="buildScores_profile" style="display: none; width: fit-content !important; text-align: left !important; margin-left: 18px !important; margin-top: 3px !important; margin-bottom: 6px !important; font-size: 0.75rem !important;">
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "房屋：" : "House: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${runtime.api.formatScore(scores.battle.house)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "技能：" : "Abilities: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.battle.abilities)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "装备：" : "Equipment: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.battle.equipment)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "战斗神龛：" : "Combat shrine: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${optionalScore(scores.battle.shrine)}</span>
-                    </p>
-            </section>
-            <p id="toggleSkillingScores_profile" style="display: block !important; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font-weight: 650 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                    <span class="mwi-profile-toggle-icon" style="display: inline !important; font-weight: bold !important; margin-right: 4px !important; float: none !important;">+</span>
-                    <span style="display: inline !important; float: none !important;">${runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: "}</span>
-                    <span style="display: inline !important; font-weight: 700 !important; color: #ffffff !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.skilling.total)}${hiddenText}</span>
-            </p>
-            <section id="skillingScores_profile" style="display: none; width: fit-content !important; text-align: left !important; margin-left: 18px !important; margin-top: 3px !important; margin-bottom: 6px !important; font-size: 0.75rem !important;">
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "房屋：" : "House: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${runtime.api.formatScore(scores.skilling.house)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "工具：" : "Tools: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.skilling.tools)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "装备：" : "Equipment: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${hiddenValue ?? runtime.api.formatScore(scores.skilling.equipment)}</span>
-                    </p>
-                    <p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
-                            <span style="display: inline !important; color: var(--color-text-secondary, #9da6b2) !important; float: none !important;">${runtime.config.isZH ? "生活神龛：" : "Skilling shrine: "}</span>
-                            <span style="display: inline !important; font-weight: 600 !important; color: #f3f5f7 !important; margin-left: 2px !important; float: none !important;">${optionalScore(scores.skilling.shrine)}</span>
-                    </p>
-            </section>
+            ${scoreSection("battle", "toggleScores_profile", "buildScores_profile", runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: ")}
+            ${scoreSection("skilling", "toggleSkillingScores_profile", "skillingScores_profile", runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: ")}
         </section>`,
 			));
 		let bindToggle = (toggleId, detailsId, onOpen) => {
@@ -10383,6 +10373,7 @@
 			"src/features/build-score.js"() {
 				init_runtime();
 				init_profile_panel();
+				init_gear_score_rows();
 				init_service();
 				init_view();
 				SCORE_UNIT = 1e6;
@@ -16372,6 +16363,29 @@ ${preview}`,
 	function numberHtml(value) {
 		return `<span class="mwi-number" title="${runtime.api.formatExactNumber(value, 0)}">${runtime.api.numberFormatter(value)}</span>`;
 	}
+	function inventoryScoreRow(label, value) {
+		return `<div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${label}</span><span class="mwi-summary-stat-value">${value}</span></div>`;
+	}
+	function inventoryScoreCard(scores, kind, title) {
+		let combat = kind === "battle",
+			card = combat ? "combat" : "skilling",
+			toggleId = combat ? "toggleScores" : "toggleSkillingScores",
+			detailsId = combat ? "buildScores" : "skillingScores";
+		return `<section class="mwi-summary-card mwi-summary-card--${card}">
+            <button type="button" class="mwi-summary-toggle" id="${toggleId}" aria-expanded="false" aria-controls="${detailsId}">
+              <span class="mwi-summary-chevron" aria-hidden="true"></span>
+              <span class="mwi-summary-heading">
+                <span class="mwi-summary-label">${title}</span>
+                <span class="mwi-summary-value">${runtime.api.formatScore(scores[kind].total)}</span>
+              </span>
+            </button>
+            <div class="mwi-summary-details" id="${detailsId}" style="display: none;" hidden>
+              <div class="mwi-summary-stats">
+                ${gearScoreRows(scores, kind, inventoryScoreRow)}
+              </div>
+            </div>
+          </section>`;
+	}
 	function inventoryTodayProfitHtml(values) {
 		let comparison = runtime.api.assetHistory?.getComparison?.(),
 			previous = comparison?.record?.values;
@@ -16566,41 +16580,8 @@ ${preview}`,
             <div class="mwi-summary-details" id="inventoryCombatPower" style="display: none;" aria-live="polite" hidden></div>
           </section>
 
-          <section class="mwi-summary-card mwi-summary-card--combat">
-            <button type="button" class="mwi-summary-toggle" id="toggleScores" aria-expanded="false" aria-controls="buildScores">
-              <span class="mwi-summary-chevron" aria-hidden="true"></span>
-              <span class="mwi-summary-heading">
-                <span class="mwi-summary-label">${runtime.config.isZH ? "战斗资产：" : "Combat assets: "}</span>
-                <span class="mwi-summary-value">${runtime.api.formatScore(scores.battle.total)}</span>
-              </span>
-            </button>
-            <div class="mwi-summary-details" id="buildScores" style="display: none;" hidden>
-              <div class="mwi-summary-stats">
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "房屋：" : "House: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.house)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "技能：" : "Abilities: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.abilities)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "装备：" : "Equipment: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.battle.equipment)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "战斗神龛：" : "Combat shrine: "}</span><span class="mwi-summary-stat-value">${Number.isFinite(scores.battle.shrine) ? runtime.api.formatScore(scores.battle.shrine) : "—"}</span></div>
-              </div>
-            </div>
-          </section>
-
-          <section class="mwi-summary-card mwi-summary-card--skilling">
-            <button type="button" class="mwi-summary-toggle" id="toggleSkillingScores" aria-expanded="false" aria-controls="skillingScores">
-              <span class="mwi-summary-chevron" aria-hidden="true"></span>
-              <span class="mwi-summary-heading">
-                <span class="mwi-summary-label">${runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: "}</span>
-                <span class="mwi-summary-value">${runtime.api.formatScore(scores.skilling.total)}</span>
-              </span>
-            </button>
-            <div class="mwi-summary-details" id="skillingScores" style="display: none;" hidden>
-              <div class="mwi-summary-stats">
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "房屋：" : "House: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.house)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "工具：" : "Tools: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.tools)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "装备：" : "Equipment: "}</span><span class="mwi-summary-stat-value">${runtime.api.formatScore(scores.skilling.equipment)}</span></div>
-                <div class="mwi-summary-stat"><span class="mwi-summary-stat-label">${runtime.config.isZH ? "生活神龛：" : "Skilling shrine: "}</span><span class="mwi-summary-stat-value">${Number.isFinite(scores.skilling.shrine) ? runtime.api.formatScore(scores.skilling.shrine) : "—"}</span></div>
-              </div>
-            </div>
-          </section>
+          ${inventoryScoreCard(scores, "battle", runtime.config.isZH ? "战斗资产：" : "Combat assets: ")}
+          ${inventoryScoreCard(scores, "skilling", runtime.config.isZH ? "生活着装评分：" : "Skilling Gear Score: ")}
 
           <section class="mwi-summary-card mwi-summary-card--assets">
             <button type="button" class="mwi-summary-toggle" id="toggleNetWorth" aria-expanded="false" aria-controls="netWorthDetails">
@@ -17059,6 +17040,7 @@ ${preview}`,
 			"src/features/inventory.js"() {
 				init_runtime();
 				init_service();
+				init_gear_score_rows();
 				init_view();
 				init_game_localization();
 				init_panel();
