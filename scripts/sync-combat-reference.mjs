@@ -200,7 +200,7 @@ const snapshot =
     scenarios: pack(JSON.stringify(payload)),
   }) + "\n";
 await writeFile(file, snapshot);
-console.log(
+globalThis.console.log(
   "Snapshot SHA-256",
   createHash("sha256").update(snapshot).digest("base64"),
 );

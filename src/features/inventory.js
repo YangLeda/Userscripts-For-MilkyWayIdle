@@ -1,4 +1,10 @@
 import { runtime } from "../core/runtime.js";
+import { getCombatPower } from "./combat-power/service.js";
+import {
+  combatPowerIcon,
+  clearCombatPower,
+  mountCombatPower,
+} from "./combat-power/view.js";
 import {
   getLocalizedEntityName,
   resolveEntityFromElement,
@@ -15,6 +21,7 @@ const frozenInventoryDisplays = new Map();
 const frozenInventoryDisplayPromises = new Map();
 const INVENTORY_SUMMARY_STYLE_ID = "mwitools-inventory-summary-style";
 const INVENTORY_SUMMARY_SETTINGS = [
+  ["power", "showInventoryCombatPower"],
   ["combat", "showInventoryCombatScore"],
   ["skilling", "showInventorySkillingScore"],
   ["assets", "showInventoryTotalAssets"],
@@ -79,6 +86,16 @@ function addInventorySummaryStyles() {
       border-radius: 0;
       background: transparent;
     }
+    .mwi-summary-card--power { --mwi-summary-accent: 105, 234, 214; }
+    .mwi-summary-card--power .mwi-summary-label {
+      flex: 0 1 auto;
+      min-width: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .mwi-summary-card--power .mwi-summary-heading { align-items: center; }
+    .mwi-summary-card--combat .mwi-summary-heading { flex-wrap: wrap; }
+    #inventoryCombatPower { margin-inline: .5rem; }
     .mwi-summary-card--combat { --mwi-summary-accent: 238, 115, 103; }
     .mwi-summary-card--skilling { --mwi-summary-accent: 90, 200, 149; }
     .mwi-summary-card--assets { --mwi-summary-accent: 230, 181, 79; }
@@ -574,6 +591,32 @@ function inventoryNeedsCompleteSnapshot() {
   );
 }
 
+function showInventoryCombatPower(panel, refresh = false) {
+  if (
+    panel.closest("[hidden]") ||
+    !runtime.settings.settingsMap.invWorth.isTrue ||
+    runtime.settings.get?.("showInventoryCombatPower") === false
+  ) {
+    if (refresh) clearCombatPower(panel);
+    return;
+  }
+  return mountCombatPower(panel, null, {
+    load: getCombatPower,
+    isZH: runtime.config.isZH,
+    key: inventoryDisplayKey(),
+    refresh,
+  });
+}
+
+// Combat follows the current equipment, independently of the frozen asset snapshot.
+function refreshCombatPower() {
+  for (const panel of document.querySelectorAll(
+    "#script_inventory_summary #inventoryCombatPower",
+  )) {
+    showInventoryCombatPower(panel, true);
+  }
+}
+
 async function getFrozenInventoryDisplay(force = false) {
   const key = inventoryDisplayKey();
   if (!key) return null;
@@ -622,6 +665,10 @@ async function calculateNetworth(options = {}) {
     const previousSummary = invElem.parentElement?.querySelector(
       "#script_inventory_summary",
     );
+    const previousPower = previousSummary?.querySelector(
+      "#inventoryCombatPower",
+    );
+    const wasPowerOpen = previousPower?.style.display === "block";
     const wasCombatScoreOpen =
       previousSummary?.querySelector("#buildScores")?.style.display === "block";
     const wasSkillingScoreOpen =
@@ -637,11 +684,22 @@ async function calculateNetworth(options = {}) {
     );
     const summaryHTML = `<div id="script_inventory_summary">
         <div class="mwi-inventory-summary-grid">
+          <section class="mwi-summary-card mwi-summary-card--power">
+            <button type="button" class="mwi-summary-toggle" id="toggleCombatPower" aria-expanded="false" aria-controls="inventoryCombatPower">
+              <span class="mwi-summary-chevron" aria-hidden="true"></span>
+              <span class="mwi-summary-heading">
+                <span class="mwi-summary-label">${runtime.config.isZH ? "战斗分" : "Combat score"}</span>
+                <span class="mwi-summary-value">${combatPowerIcon}</span>
+              </span>
+            </button>
+            <div class="mwi-summary-details" id="inventoryCombatPower" style="display: none;" aria-live="polite" hidden></div>
+          </section>
+
           <section class="mwi-summary-card mwi-summary-card--combat">
             <button type="button" class="mwi-summary-toggle" id="toggleScores" aria-expanded="false" aria-controls="buildScores">
               <span class="mwi-summary-chevron" aria-hidden="true"></span>
               <span class="mwi-summary-heading">
-                <span class="mwi-summary-label">${runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: "}</span>
+                <span class="mwi-summary-label">${runtime.config.isZH ? "战斗资产：" : "Combat assets: "}</span>
                 <span class="mwi-summary-value">${runtime.api.formatScore(scores.battle.total)}</span>
               </span>
             </button>
@@ -726,7 +784,14 @@ async function calculateNetworth(options = {}) {
       ),
     );
     const toggleScores = summary.querySelector("#toggleScores");
-    const ScoreDetails = summary.querySelector("#buildScores");
+    const combatDetails = summary.querySelector("#buildScores");
+    const togglePower = summary.querySelector("#toggleCombatPower");
+    let powerDetails = summary.querySelector("#inventoryCombatPower");
+    // Asset history may rebuild the whole summary independently of combat changes.
+    if (wasPowerOpen && !powerDetails.closest(".mwi-summary-card").hidden) {
+      powerDetails.replaceWith(previousPower);
+      powerDetails = previousPower;
+    }
     const toggleSkillingScores = summary.querySelector("#toggleSkillingScores");
     const skillingScoreDetails = summary.querySelector("#skillingScores");
     const toggleButton = summary.querySelector("#toggleNetWorth");
@@ -750,15 +815,24 @@ async function calculateNetworth(options = {}) {
       setExpanded(toggleNonCurrentAssets, nonCurrentAssets, true);
     }
     if (wasCombatScoreOpen) {
-      setExpanded(toggleScores, ScoreDetails, true);
+      setExpanded(toggleScores, combatDetails, true);
+    }
+    if (wasPowerOpen) {
+      setExpanded(togglePower, powerDetails, true);
+      showInventoryCombatPower(powerDetails);
     }
     if (wasSkillingScoreOpen) {
       setExpanded(toggleSkillingScores, skillingScoreDetails, true);
     }
 
     toggleScores.addEventListener("click", () => {
-      const isCollapsed = ScoreDetails.style.display === "none";
-      setExpanded(toggleScores, ScoreDetails, isCollapsed);
+      const isCollapsed = combatDetails.hidden;
+      setExpanded(toggleScores, combatDetails, isCollapsed);
+    });
+    togglePower.addEventListener("click", () => {
+      const isCollapsed = powerDetails.hidden;
+      setExpanded(togglePower, powerDetails, isCollapsed);
+      if (isCollapsed) showInventoryCombatPower(powerDetails);
     });
 
     toggleSkillingScores.addEventListener("click", () => {
@@ -1438,6 +1512,7 @@ async function addGuildCreditConversionsSortButton() {
 
 Object.assign(runtime.api, {
   calculateNetworth,
+  refreshCombatPower,
   calculateInventoryCategoryValues,
   scheduleNetworthRefresh,
   inventoryNeedsCompleteSnapshot,

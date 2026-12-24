@@ -1,5 +1,7 @@
 import { runtime } from "../core/runtime.js";
 import { waitForProfilePanel } from "./profile-panel.js";
+import { getCombatPower } from "./combat-power/service.js";
+import { combatPowerIcon, mountCombatPower } from "./combat-power/view.js";
 
 const SCORE_UNIT = 1000000;
 
@@ -290,6 +292,7 @@ async function calculateAbilityScore(isAll = false) {
   // 技能净值
   let price = 0;
   abilities.forEach((item) => {
+    if (!item?.abilityHrid) return;
     let numBooks = 0;
     if (exp_50_skill.some((skill) => item.abilityHrid.includes(skill))) {
       numBooks = getNeedBooksToLevel(item.level, 50);
@@ -314,6 +317,9 @@ let profileScoreRequest = 0;
 
 async function showBuildScoreOnProfile(profile_shared_obj) {
   const request = ++profileScoreRequest;
+  // Never leave a previous character's chart visible while a new profile loads.
+  document.getElementById("script_profile_gear_scores")?.remove();
+  if (!profile_shared_obj?.profile) return;
   const scores = await getBuildScoreByProfile(profile_shared_obj);
   if (request !== profileScoreRequest) return;
   const hiddenText = scores.equipmentHidden
@@ -331,7 +337,13 @@ async function showBuildScoreOnProfile(profile_shared_obj) {
   panel.querySelector("#script_profile_gear_scores")?.remove();
   panel.insertAdjacentHTML(
     "beforeend",
-    `<section id="script_profile_gear_scores" style="display: block !important; width: fit-content !important; max-width: 100% !important; text-align: left !important; color: ${runtime.config.SCRIPT_COLOR_MAIN} !important; font-size: 0.8125rem !important; margin-top: 8px !important; border-left: 2px solid ${runtime.config.SCRIPT_COLOR_MAIN} !important; padding-left: 8px !important;">
+    `<section id="script_profile_gear_scores" style="display: block !important; box-sizing: border-box !important; min-width: 0 !important; width: fit-content !important; max-width: 100% !important; text-align: left !important; color: ${runtime.config.SCRIPT_COLOR_MAIN} !important; font-size: 0.8125rem !important; margin-top: 8px !important; border-left: 2px solid ${runtime.config.SCRIPT_COLOR_MAIN} !important; padding-left: 8px !important;">
+            <button type="button" id="toggleCombatPower_profile" aria-expanded="false" aria-controls="combatPower_profile" style="display: flex !important; align-items: center; gap: 4px; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font: inherit; font-weight: 650 !important; background: transparent; color: inherit; border: 0; max-width: 100% !important; white-space: normal !important; overflow-wrap: anywhere; text-align: left !important; width: fit-content !important; float: none !important;">
+                    <span class="mwi-profile-toggle-icon" aria-hidden="true" style="font-weight:bold;float:none !important">+</span>
+                    ${runtime.config.isZH ? "五维战力" : "Combat radar"}${hiddenText}
+                    ${combatPowerIcon}
+            </button>
+            <section id="combatPower_profile" aria-live="polite" style="display:none; width:345px !important; max-width:100% !important; box-sizing:border-box; text-align:left !important;"></section>
             <p id="toggleScores_profile" style="display: block !important; margin: 4px 0 !important; padding: 4px 0 !important; cursor: pointer !important; font-weight: 650 !important; text-align: left !important; width: fit-content !important; float: none !important;">
                     <span class="mwi-profile-toggle-icon" style="display: inline !important; font-weight: bold !important; margin-right: 4px !important; float: none !important;">+</span>
                     <span style="display: inline !important; float: none !important;">${runtime.config.isZH ? "战斗着装评分：" : "Combat Gear Score: "}</span>
@@ -381,19 +393,27 @@ async function showBuildScoreOnProfile(profile_shared_obj) {
         </section>`,
   );
 
-  const bindToggle = (toggleId, detailsId) => {
-    const toggle = document.getElementById(toggleId);
-    const details = document.getElementById(detailsId);
+  const bindToggle = (toggleId, detailsId, onOpen) => {
+    const toggle = panel.querySelector(`#${toggleId}`);
+    const details = panel.querySelector(`#${detailsId}`);
     if (!toggle || !details) return;
     const icon = toggle.querySelector(".mwi-profile-toggle-icon");
     toggle.addEventListener("click", () => {
       const isCollapsed = details.style.display === "none";
       details.style.display = isCollapsed ? "block" : "none";
+      toggle.setAttribute("aria-expanded", String(isCollapsed));
+      if (isCollapsed) onOpen?.(details);
       if (icon) {
         icon.textContent = isCollapsed ? "↓" : "+";
       }
     });
   };
+  bindToggle("toggleCombatPower_profile", "combatPower_profile", (details) =>
+    mountCombatPower(details, profile_shared_obj.profile, {
+      load: getCombatPower,
+      isZH: runtime.config.isZH,
+    }),
+  );
   bindToggle("toggleScores_profile", "buildScores_profile");
   bindToggle("toggleSkillingScores_profile", "skillingScores_profile");
 }

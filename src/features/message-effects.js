@@ -128,3 +128,28 @@ Object.assign(runtime.api, {
       : battleStorage.setItem("new_battle", JSON.stringify(value)),
   getBattleStorageStatus: () => battleStorage.status(),
 });
+
+// Inventory value remains a frozen price snapshot. Only the combat chart
+// observes loadout changes, and it does no simulation while collapsed.
+let combatRefresh;
+for (const type of [
+  "init_character_data",
+  "items_updated",
+  "abilities_updated",
+  "character_abilities_updated",
+  "skills_updated",
+  "talismans_updated",
+  "achievements_updated",
+  "achievement_buffs_updated",
+  "house_rooms_updated",
+  "guild_buffs_updated",
+  "guild_updated",
+  "equipment_buffs_updated",
+  "action_completed",
+]) {
+  runtime.onMessage(type, () => {
+    if (!runtime.api.refreshCombatPower) return;
+    clearTimeout(combatRefresh);
+    combatRefresh = setTimeout(() => runtime.api.refreshCombatPower?.(), 180);
+  });
+}

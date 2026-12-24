@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -19,6 +20,8 @@ export async function getProductionBanner() {
 
 export async function getDevelopmentBanner() {
   return (await getProductionBanner())
+    .replace(/^\/\/ @resource\s+mwiCombat .*\n/m, "")
+    .replace(/^\/\/ @grant\s+GM_getResourceText\n/m, "")
     .replace(/^\/\/ @name\s+MWITools$/m, "// @name         MWITools (dev)")
     .replace(
       /^\/\/ @namespace\s+.*$/m,
@@ -50,6 +53,38 @@ function compressedMarketBackupPlugin() {
   };
 }
 
+// Avoid putting the engine in the size-limited installer. Only replace the
+// local JSON if the metadata pins the exact same content and revision.
+function combatSnapshotPlugin(banner) {
+  return {
+    name: "combat-snapshot",
+    setup(context) {
+      const asset = banner.match(
+        /^\/\/ @resource\s+mwiCombat (\S+)#sha256-(\S+)$/m,
+      );
+      if (!asset) return;
+      context.onLoad(
+        { filter: /[\\/]combat-power[\\/]snapshot\.json$/ },
+        async ({ path: file }) => {
+          const hash = createHash("sha256")
+            .update(await readFile(file))
+            .digest("base64");
+          if (
+            hash !== asset[2] ||
+            !/\/[0-9a-f]{40}\/src\/features\/combat-power\/snapshot\.json$/.test(
+              asset[1],
+            )
+          )
+            throw Error(
+              "Pin the current mwiCombat snapshot revision and SHA-256 in userscript-banner.txt",
+            );
+          return { contents: JSON.stringify({ hash }), loader: "json" };
+        },
+      );
+    },
+  };
+}
+
 export async function buildUserscript({ banner, outfile }) {
   await build({
     absWorkingDir: projectRoot,
@@ -65,7 +100,7 @@ export async function buildUserscript({ banner, outfile }) {
     sourcemap: false,
     legalComments: "inline",
     treeShaking: true,
-    plugins: [compressedMarketBackupPlugin()],
+    plugins: [compressedMarketBackupPlugin(), combatSnapshotPlugin(banner)],
     loader: { ".png": "dataurl" },
     banner: { js: banner },
   });
@@ -76,7 +111,7 @@ export async function buildUserscript({ banner, outfile }) {
     await format(await readFile(outfile, "utf8"), {
       parser: "babel",
       useTabs: true,
-      printWidth: 120,
+      printWidth: banner.includes("@resource") ? 240 : 120,
     }),
   );
 }

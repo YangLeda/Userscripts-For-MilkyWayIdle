@@ -471,6 +471,15 @@ test("profile scores include tools and show unavailable values when hidden", asy
   assert.match(document.body.textContent, /工具：\s*49\.0/);
   assert.match(document.body.textContent, /战斗神龛：\s*4\.0/);
   assert.match(document.body.textContent, /生活神龛：\s*5\.0/);
+  const radar = document.querySelector("#toggleCombatPower_profile");
+  const chart = document.querySelector("#combatPower_profile");
+  assert.match(radar.textContent, /五维战力/);
+  assert.equal(radar.getAttribute("aria-expanded"), "false");
+  assert.equal(chart.childElementCount, 0);
+  radar.click();
+  assert.equal(chart.style.display, "block");
+  assert.equal(radar.getAttribute("aria-expanded"), "true");
+  assert.ok(chart.querySelector(".mwi-power-status"));
   const battleToggle = document.querySelector("#toggleScores_profile");
   const battleDetails = document.querySelector("#buildScores_profile");
   const battleIcon = battleToggle.querySelector(".mwi-profile-toggle-icon");
@@ -479,6 +488,10 @@ test("profile scores include tools and show unavailable values when hidden", asy
   battleToggle.click();
   assert.equal(battleDetails.style.display, "block");
   assert.equal(battleIcon.textContent, "↓");
+  assert.equal(chart.style.display, "block");
+  radar.click();
+  assert.equal(battleDetails.style.display, "block");
+  assert.equal(radar.getAttribute("aria-expanded"), "false");
   assert.equal(battleToggle.textContent.replace("↓", "+"), battleText);
   battleToggle.click();
   assert.equal(battleDetails.style.display, "none");
@@ -497,6 +510,10 @@ test("profile scores include tools and show unavailable values when hidden", asy
     document.querySelectorAll("#script_profile_gear_scores").length,
     1,
   );
+  document.querySelector("#toggleCombatPower_profile").click();
+  const hiddenRadar = document.querySelector("#combatPower_profile");
+  assert.match(hiddenRadar.textContent, /装备已隐藏，无法模拟/);
+  assert.equal(hiddenRadar.querySelector("svg"), null);
   assert.match(document.body.textContent, /战斗着装评分：\s*11\.0（装备隐藏）/);
   assert.match(document.body.textContent, /生活着装评分：\s*-（装备隐藏）/);
   assert.match(
@@ -517,6 +534,7 @@ test("profile scores include tools and show unavailable values when hidden", asy
 
   runtime.config.isZH = false;
   await runtime.api.showBuildScoreOnProfile(publicProfile);
+  assert.match(document.body.textContent, /Combat radar/);
   assert.match(document.body.textContent, /Combat Gear Score:\s*51\.0/);
   assert.match(document.body.textContent, /Skilling Gear Score:\s*114/);
   assert.match(document.body.textContent, /House:\s*7\.0/);

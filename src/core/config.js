@@ -115,15 +115,18 @@ let settingsMap = {
   invWorth: {
     id: "invWorth",
     desc: isZH
-      ? "库存搜索栏下方显示：库存和着装评分总结"
-      : "Below inventory search bar: Inventory and gear score summary.",
+      ? "在库存搜索栏下方显示战斗分、战斗资产、生活评分和总资产。"
+      : "Show combat score, combat assets, skilling score and total assets below inventory search.",
+    isTrue: true,
+  },
+  showInventoryCombatPower: {
+    id: "showInventoryCombatPower",
+    desc: isZH ? "库存显示战斗分" : "Show combat score in Inventory.",
     isTrue: true,
   },
   showInventoryCombatScore: {
     id: "showInventoryCombatScore",
-    desc: isZH
-      ? "库存显示战斗着装评分"
-      : "Show combat gear score in Inventory.",
+    desc: isZH ? "库存显示战斗资产" : "Show combat assets in Inventory.",
     isTrue: true,
   },
   showInventorySkillingScore: {
@@ -179,8 +182,8 @@ let settingsMap = {
   profileBuildScore: {
     id: "profileBuildScore",
     desc: isZH
-      ? "人物面板显示：战斗和生活着装评分"
-      : "Profile panel: Combat and skilling gear scores.",
+      ? "人物面板显示五维战力图、战斗着装评分和生活着装评分"
+      : "Show the combat radar and both gear scores on profiles.",
     isTrue: true,
   },
   itemTooltip_prices: {
@@ -786,18 +789,26 @@ const catalogRows = [
   [
     "invWorth",
     "inventory",
-    "总资产与着装评分",
-    "Assets & gear scores",
-    "在库存上方显示战斗评分、生活评分以及流动和固定资产明细。",
-    "Show combat and skilling scores plus current and fixed asset details above inventory.",
+    "资产与能力概览",
+    "Assets and scores",
+    "在库存上方显示战斗分、战斗资产、生活评分和总资产明细。",
+    "Show combat score, combat assets, skilling score and total assets above inventory.",
+  ],
+  [
+    "showInventoryCombatPower",
+    "inventory",
+    "库存战斗分",
+    "Inventory combat score",
+    "展开后模拟攻击、防御、治疗、进攻辅助和防御辅助。",
+    "Expand to simulate attack, defense, healing, offensive support and defensive support.",
   ],
   [
     "showInventoryCombatScore",
     "inventory",
-    "库存战斗评分",
-    "Inventory combat score",
-    "独立显示或隐藏库存上方的战斗评分，不改变评分计算。",
-    "Show or hide Inventory combat scores without changing the calculation.",
+    "库存战斗资产",
+    "Inventory combat assets",
+    "查看战斗房屋、已装备技能、装备和战斗神龛的估值明细。",
+    "Show the value of combat housing, equipped abilities, gear and combat shrines.",
   ],
   [
     "showInventorySkillingScore",
@@ -858,10 +869,10 @@ const catalogRows = [
   [
     "profileBuildScore",
     "inventory",
-    "人物着装评分",
-    "Profile gear scores",
-    "查看自己或他人的战斗与生活着装评分。",
-    "Show combat and skilling gear scores on character profiles.",
+    "人物战力与着装评分",
+    "Profile combat and skilling",
+    "查看自己或他人的五维战力图、战斗着装评分和生活着装评分。装备隐藏时无法模拟。",
+    "Show combat radar and both gear scores on profiles. Hidden equipment prevents simulation.",
   ],
   [
     "itemIconLevel",

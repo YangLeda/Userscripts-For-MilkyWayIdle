@@ -176,9 +176,15 @@ function applyCharacterData(payload) {
   runtime.state.initData_actionTypeDrinkSlotsMap =
     payload.actionTypeDrinkSlotsMap;
   runtime.state.initData_characterAbilities = payload.characterAbilities;
+  runtime.state.initData_characterAchievements =
+    payload.characterAchievements ?? [];
+  runtime.state.initData_characterTalismans = payload.characterTalismans ?? [];
+  runtime.state.initData_talismanCombatStats = payload.talismanCombatStats;
+  runtime.state.initData_characterGuildBuffMap = payload.characterGuildBuffMap;
+  runtime.state.initData_guildBuildingLevelMap = payload.guildBuildingLevelMap;
   runtime.state.initData_myMarketListings = payload.myMarketListings ?? [];
   runtime.state.initData_combatAbilities =
-    payload.combatUnit?.combatAbilities ?? [];
+    payload.combatUnit?.combatAbilities ?? payload.equippedAbilities ?? null;
   runtime.state.currentActionsHridList = normalizeActionList(
     payload.characterActions ?? [],
   );
@@ -428,6 +434,15 @@ function applyItemsUpdated(payload) {
       runtime.state.initData_characterItems?.push(item);
     }
     if (item.itemLocationHrid === "/item_locations/inventory") continue;
+    // A swap can list the new item before removal of the old one.
+    const worn = runtime.state.currentEquipmentMap[item.itemLocationHrid];
+    if (
+      item.count === 0 &&
+      worn &&
+      (worn.itemHrid !== item.itemHrid ||
+        (worn.id != null && item.id != null && worn.id !== item.id))
+    )
+      continue;
     runtime.state.currentEquipmentMap[item.itemLocationHrid] =
       item.count === 0 ? null : item;
   }
@@ -444,8 +459,10 @@ function applyCharacterAbilitiesUpdated(payload) {
     const id = update.id ?? update.characterAbilityID ?? update.abilityHrid;
     const index = current.findIndex(
       (ability) =>
-        (ability.id ?? ability.characterAbilityID ?? ability.abilityHrid) ===
-        id,
+        (update.abilityHrid && ability.abilityHrid === update.abilityHrid) ||
+        (id != null &&
+          (ability.id ?? ability.characterAbilityID ?? ability.abilityHrid) ===
+            id),
     );
     if (update.isDeleted || update.deleted) {
       if (index >= 0) current.splice(index, 1);
@@ -453,6 +470,34 @@ function applyCharacterAbilitiesUpdated(payload) {
     else current.push(update);
   }
   runtime.state.initData_characterAbilities = current;
+}
+
+function applyTalismansUpdated(payload) {
+  const byId = new Map(
+    (runtime.state.initData_characterTalismans ?? []).map((item) => [
+      item.id,
+      item,
+    ]),
+  );
+  for (const id of payload.deletedTalismanIds ?? []) byId.delete(id);
+  for (const item of payload.endCharacterTalismans ?? [])
+    byId.set(item.id, item);
+  runtime.state.initData_characterTalismans = [...byId.values()];
+  runtime.state.initData_talismanCombatStats = undefined;
+}
+
+function applyAchievementsUpdated(payload) {
+  if (!payload.achievements?.length) return;
+  const current = runtime.state.initData_characterAchievements ?? [];
+  const byHrid = Object.fromEntries(
+    Object.entries(current).map(([key, entry]) => [
+      entry.achievementHrid ?? key,
+      entry,
+    ]),
+  );
+  for (const entry of payload.achievements)
+    byHrid[entry.achievementHrid] = entry;
+  runtime.state.initData_characterAchievements = byHrid;
 }
 
 /** Apply only shared game state; UI and persistence are feature effects. */
@@ -498,6 +543,18 @@ function applyGameMessage(payload) {
     case "guild_updated":
       applyGuildData(payload, true);
       applyGuildSnapshot(payload);
+      if (
+        Object.hasOwn(payload, "guildBuildingLevelMap") ||
+        payload.guild === null
+      )
+        runtime.state.initData_guildBuildingLevelMap =
+          payload.guildBuildingLevelMap;
+      if (
+        Object.hasOwn(payload, "characterGuildBuffMap") ||
+        payload.guild === null
+      )
+        runtime.state.initData_characterGuildBuffMap =
+          payload.characterGuildBuffMap ?? {};
       break;
     case "house_rooms_updated":
       runtime.state.initData_characterHouseRoomMap =
@@ -509,6 +566,18 @@ function applyGameMessage(payload) {
     case "character_abilities_updated":
       applyCharacterAbilitiesUpdated(payload);
       break;
+    case "talismans_updated":
+      applyTalismansUpdated(payload);
+      break;
+    case "achievements_updated":
+      applyAchievementsUpdated(payload);
+      break;
+    case "guild_buffs_updated":
+      if (Object.hasOwn(payload, "characterGuildBuffMap"))
+        runtime.state.initData_characterGuildBuffMap =
+          payload.characterGuildBuffMap ?? {};
+      applyActionTypeBuffs(payload);
+      break;
     case "achievement_buffs_updated":
     case "moo_pass_buffs_updated":
     case "community_buffs_updated":
@@ -516,7 +585,6 @@ function applyGameMessage(payload) {
     case "action_type_consumable_slots_updated":
     case "equipment_buffs_updated":
     case "personal_buffs_updated":
-    case "guild_buffs_updated":
       applyActionTypeBuffs(payload);
       break;
     case "guild_characters_updated":
