@@ -571,6 +571,72 @@ test("profile scores include tools and show unavailable values when hidden", asy
   assert.match(document.body.textContent, /Skilling shrine:\s*5\.0/);
 });
 
+test("book valuation preserves each source, book XP, rounding and malformed-profile behavior", async (t) => {
+  const state = runtime.state;
+  const saved = {
+    initData_combatAbilities: state.initData_combatAbilities,
+    initData_characterAbilities: state.initData_characterAbilities,
+    initData_levelExperienceTable: state.initData_levelExperienceTable,
+  };
+  t.after(() => Object.assign(state, saved));
+  const book = (name, level = 1) => ({
+    abilityHrid: `/abilities/${name}`,
+    level,
+  });
+  const profile = (equippedAbilities) =>
+    runtime.api.calculateSkill({ profile: { equippedAbilities } });
+  const ready = t.mock.method(
+    runtime.api,
+    "ensureMarketValueSource",
+    async () => true,
+  );
+  t.mock.method(runtime.api, "getFairValue", (hrid) =>
+    hrid === "/items/smoke_burst"
+      ? 2_000_000
+      : hrid === "/items/free"
+        ? -1
+        : 1_000_000,
+  );
+  state.initData_levelExperienceTable = [0, 124, null, "124"];
+  const basic = [
+    "poke",
+    "scratch",
+    "smack",
+    "quick_shot",
+    "water_strike",
+    "fireball",
+    "entangle",
+    "minor_heal",
+  ].map((name) => book(name));
+  const ordinary = book("smoke_burst");
+  state.initData_combatAbilities = [null, basic[0], ordinary, book("free")];
+  state.initData_characterAbilities = [...basic, ordinary];
+  // 124 XP rounds to 3.5 basic books or 1.2 regular books before pricing.
+  assert.equal(await runtime.api.calculateAbilityScore(), 5.9);
+  assert.equal(await runtime.api.calculateAbilityScore(true), 30.4);
+  assert.equal(await profile(basic), 28);
+  assert.equal(await profile([ordinary]), 2.4);
+  assert.equal(await profile([book("strong_fireball")]), 3.5);
+  state.initData_combatAbilities = [
+    null,
+    {},
+    book("poke", 2),
+    book("poke", 3),
+    book("poke", 100),
+  ];
+  assert.equal(await runtime.api.calculateAbilityScore(), 0);
+  assert.equal(await profile([book("poke", 2)]), 1);
+  assert.equal(await profile([book("poke", 3)]), 3.5);
+  assert.ok(Number.isNaN(await profile([book("poke", 100)])));
+  await assert.rejects(profile([ordinary, null]), TypeError);
+  await assert.rejects(profile([{}]), TypeError);
+  state.initData_levelExperienceTable = null;
+  assert.equal(await runtime.api.calculateAbilityScore(true), 0);
+  await assert.rejects(profile([ordinary]), TypeError);
+  ready.mock.mockImplementation(async () => false);
+  assert.equal(await profile([ordinary]), 0);
+});
+
 test("score formatting keeps one decimal through 100 and groups larger integers", () => {
   assert.equal(runtime.api.formatScore(99.94), "99.9");
   assert.equal(runtime.api.formatScore(100), "100.0");

@@ -264,51 +264,49 @@ function getWeightedMarketPrice(marketPrices, ratio = 0.5) {
   return weightedPrice;
 }
 
-// 技能价格计算
+const BASIC_BOOK_KEYS = [
+  "poke",
+  "scratch",
+  "smack",
+  "quick_shot",
+  "water_strike",
+  "fireball",
+  "entangle",
+  "minor_heal",
+];
+
+function priceAbilityBooks(abilities, experienceTable, sharedProfile) {
+  let price = 0;
+  abilities.forEach((item) => {
+    // Local slots may be empty. Shared profiles use the original coercion
+    // rules and their caller handles malformed entries for the whole list.
+    if (!sharedProfile && !item?.abilityHrid) return;
+    const { abilityHrid, level } = item;
+    const experiencePerBook = BASIC_BOOK_KEYS.some((key) =>
+      abilityHrid.includes(key),
+    )
+      ? 50
+      : 500;
+    const experience = experienceTable[level];
+    const books =
+      !sharedProfile && !Number.isFinite(experience)
+        ? 0
+        : Number((experience / experiencePerBook + 1).toFixed(1));
+    const itemHrid = abilityHrid.replace("/abilities/", "/items/");
+    const fairValue = runtime.api.getFairValue(itemHrid, 0);
+    if (fairValue > 0) price += books * fairValue;
+  });
+  return price / SCORE_UNIT;
+}
+
 async function calculateAbilityScore(isAll = false) {
   const levelExperienceTable = runtime.state.initData_levelExperienceTable;
   const abilities = isAll
     ? runtime.state.initData_characterAbilities
     : runtime.state.initData_combatAbilities;
   if (!levelExperienceTable || !Array.isArray(abilities)) return 0;
-
   if (!(await runtime.api.ensureMarketValueSource())) return 0;
-  let exp_50_skill = [
-    "poke",
-    "scratch",
-    "smack",
-    "quick_shot",
-    "water_strike",
-    "fireball",
-    "entangle",
-    "minor_heal",
-  ];
-  const getNeedBooksToLevel = (targetLevel, abilityPerBookExp) => {
-    const needExp = levelExperienceTable[targetLevel];
-    if (!Number.isFinite(needExp)) return 0;
-    let needBooks = needExp / abilityPerBookExp;
-    needBooks += 1;
-    return needBooks.toFixed(1);
-  };
-  // 技能净值
-  let price = 0;
-  abilities.forEach((item) => {
-    if (!item?.abilityHrid) return;
-    let numBooks = 0;
-    if (exp_50_skill.some((skill) => item.abilityHrid.includes(skill))) {
-      numBooks = getNeedBooksToLevel(item.level, 50);
-    } else {
-      numBooks = getNeedBooksToLevel(item.level, 500);
-    }
-    const itemHrid = item.abilityHrid.replace("/abilities/", "/items/");
-    const fairValue = runtime.api.getFairValue(itemHrid, 0);
-    if (fairValue > 0) {
-      price += numBooks * fairValue;
-    }
-    // console.log(`技能:${itemHrid},价值${numBooks * (marketPrices[0].b > 0 ? marketPrices[0].b : 0)}`)
-  });
-
-  return (price /= 1000000);
+  return priceAbilityBooks(abilities, levelExperienceTable, false);
 }
 
 /* 查看人物面板显示打造分 */
@@ -449,44 +447,13 @@ async function getBuildScoreByProfile(profile_shared_obj) {
   });
 }
 
-// 技能价格计算
 async function calculateSkill(profile_shared_obj) {
   if (!(await runtime.api.ensureMarketValueSource())) return 0;
-  let obj = profile_shared_obj.profile;
-  let exp_50_skill = [
-    "poke",
-    "scratch",
-    "smack",
-    "quick_shot",
-    "water_strike",
-    "fireball",
-    "entangle",
-    "minor_heal",
-  ];
-  const getNeedBooksToLevel = (targetLevel, abilityPerBookExp) => {
-    const needExp = runtime.state.initData_levelExperienceTable[targetLevel];
-    let needBooks = needExp / abilityPerBookExp;
-    needBooks += 1;
-    return needBooks.toFixed(1);
-  };
-  // 技能净值
-  let price = 0;
-  obj.equippedAbilities.forEach((item) => {
-    let numBooks = 0;
-    if (exp_50_skill.some((skill) => item.abilityHrid.includes(skill))) {
-      numBooks = getNeedBooksToLevel(item.level, 50);
-    } else {
-      numBooks = getNeedBooksToLevel(item.level, 500);
-    }
-    const itemHrid = item.abilityHrid.replace("/abilities/", "/items/");
-    const fairValue = runtime.api.getFairValue(itemHrid, 0);
-    if (fairValue > 0) {
-      price += numBooks * fairValue;
-    }
-    // console.log(`技能:${itemHrid},价值${numBooks * (marketPrices[0].b > 0 ? marketPrices[0].b : 0)}`)
-  });
-
-  return (price /= 1000000);
+  return priceAbilityBooks(
+    profile_shared_obj.profile.equippedAbilities,
+    runtime.state.initData_levelExperienceTable,
+    true,
+  );
 }
 
 // 装备价格和战斗/生活分类计算

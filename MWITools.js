@@ -10225,29 +10225,26 @@
 			bid = marketPrices[0].b;
 		return (ask > 0 && bid < 0 && (bid = ask), bid > 0 && ask < 0 && (ask = bid), ask * ratio + bid * (1 - ratio));
 	}
+	function priceAbilityBooks(abilities, experienceTable, sharedProfile) {
+		let price = 0;
+		return (
+			abilities.forEach((item) => {
+				if (!sharedProfile && !item?.abilityHrid) return;
+				let { abilityHrid, level } = item,
+					experiencePerBook = BASIC_BOOK_KEYS.some((key) => abilityHrid.includes(key)) ? 50 : 500,
+					experience = experienceTable[level],
+					books = !sharedProfile && !Number.isFinite(experience) ? 0 : Number((experience / experiencePerBook + 1).toFixed(1)),
+					itemHrid = abilityHrid.replace("/abilities/", "/items/"),
+					fairValue = runtime.api.getFairValue(itemHrid, 0);
+				fairValue > 0 && (price += books * fairValue);
+			}),
+			price / SCORE_UNIT
+		);
+	}
 	async function calculateAbilityScore(isAll = !1) {
 		let levelExperienceTable = runtime.state.initData_levelExperienceTable,
 			abilities = isAll ? runtime.state.initData_characterAbilities : runtime.state.initData_combatAbilities;
-		if (!levelExperienceTable || !Array.isArray(abilities) || !(await runtime.api.ensureMarketValueSource())) return 0;
-		let exp_50_skill = ["poke", "scratch", "smack", "quick_shot", "water_strike", "fireball", "entangle", "minor_heal"],
-			getNeedBooksToLevel = (targetLevel, abilityPerBookExp) => {
-				let needExp = levelExperienceTable[targetLevel];
-				if (!Number.isFinite(needExp)) return 0;
-				let needBooks = needExp / abilityPerBookExp;
-				return ((needBooks += 1), needBooks.toFixed(1));
-			},
-			price = 0;
-		return (
-			abilities.forEach((item) => {
-				if (!item?.abilityHrid) return;
-				let numBooks = 0;
-				exp_50_skill.some((skill) => item.abilityHrid.includes(skill)) ? (numBooks = getNeedBooksToLevel(item.level, 50)) : (numBooks = getNeedBooksToLevel(item.level, 500));
-				let itemHrid = item.abilityHrid.replace("/abilities/", "/items/"),
-					fairValue = runtime.api.getFairValue(itemHrid, 0);
-				fairValue > 0 && (price += numBooks * fairValue);
-			}),
-			(price /= 1e6)
-		);
+		return !levelExperienceTable || !Array.isArray(abilities) || !(await runtime.api.ensureMarketValueSource()) ? 0 : priceAbilityBooks(abilities, levelExperienceTable, !1);
 	}
 	function profileScoreRow(label, value) {
 		return `<p style="display: block !important; margin: 2px 0 !important; padding: 3px 0 !important; text-align: left !important; width: fit-content !important; float: none !important;">
@@ -10344,29 +10341,13 @@
 		});
 	}
 	async function calculateSkill(profile_shared_obj) {
-		if (!(await runtime.api.ensureMarketValueSource())) return 0;
-		let obj = profile_shared_obj.profile,
-			exp_50_skill = ["poke", "scratch", "smack", "quick_shot", "water_strike", "fireball", "entangle", "minor_heal"],
-			getNeedBooksToLevel = (targetLevel, abilityPerBookExp) => {
-				let needBooks = runtime.state.initData_levelExperienceTable[targetLevel] / abilityPerBookExp;
-				return ((needBooks += 1), needBooks.toFixed(1));
-			},
-			price = 0;
-		return (
-			obj.equippedAbilities.forEach((item) => {
-				let numBooks = 0;
-				exp_50_skill.some((skill) => item.abilityHrid.includes(skill)) ? (numBooks = getNeedBooksToLevel(item.level, 50)) : (numBooks = getNeedBooksToLevel(item.level, 500));
-				let itemHrid = item.abilityHrid.replace("/abilities/", "/items/"),
-					fairValue = runtime.api.getFairValue(itemHrid, 0);
-				fairValue > 0 && (price += numBooks * fairValue);
-			}),
-			(price /= 1e6)
-		);
+		return (await runtime.api.ensureMarketValueSource()) ? priceAbilityBooks(profile_shared_obj.profile.equippedAbilities, runtime.state.initData_levelExperienceTable, !0) : 0;
 	}
 	async function calculateEquipment(profile_shared_obj) {
 		return (await runtime.api.ensureMarketValueSource()) ? calculateGearScores(Object.values(profile_shared_obj.profile.wearableItemMap ?? {})) : createEmptyGearScores();
 	}
 	var SCORE_UNIT,
+		BASIC_BOOK_KEYS,
 		getInfoPanel,
 		profileScoreRequest,
 		init_build_score = __esm({
@@ -10377,6 +10358,7 @@
 				init_service();
 				init_view();
 				SCORE_UNIT = 1e6;
+				BASIC_BOOK_KEYS = ["poke", "scratch", "smack", "quick_shot", "water_strike", "fireball", "entangle", "minor_heal"];
 				((getInfoPanel = waitForProfilePanel), (profileScoreRequest = 0));
 				Object.assign(runtime.api, {
 					getSelfBuildScores,
