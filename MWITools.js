@@ -1045,9 +1045,9 @@
 		"src/core/retired-guild-storage.js"() {},
 	});
 
-	// ../../mwi-boost-settings/clean/node_modules/lz-string/libs/lz-string.js
+	// node_modules/lz-string/libs/lz-string.js
 	var require_lz_string = __commonJS({
-		"../../mwi-boost-settings/clean/node_modules/lz-string/libs/lz-string.js"(exports, module) {
+		"node_modules/lz-string/libs/lz-string.js"(exports, module) {
 			var LZString4 = (function () {
 				var f = String.fromCharCode,
 					keyStrBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=",
