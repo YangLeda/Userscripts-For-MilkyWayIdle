@@ -101,6 +101,7 @@ const Settings = (() => {
     mainMode: "dps",
     showHealing: true,
     showGraph: false,
+    damageCredit: true,
     autoReset: true,
     language: defaultLanguage,
     panelOpacity: 100,
@@ -158,6 +159,11 @@ const Settings = (() => {
     getShowHealing: () => state.showHealing,
     setShowHealing: (v) => {
       state.showHealing = v;
+      save();
+    },
+    getDamageCredit: () => state.damageCredit !== false,
+    setDamageCredit: (enabled) => {
+      state.damageCredit = Boolean(enabled);
       save();
     },
     getShowGraph: () => state.showGraph,

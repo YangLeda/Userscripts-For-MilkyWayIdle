@@ -2342,7 +2342,7 @@ const SocketHook = (() => {
         },
       }),
     );
-    if (!parallelGuildBattle && !isInLabyrinth)
+    if (Settings.getDamageCredit() && !parallelGuildBattle && !isInLabyrinth)
       startCredit(
         Session.getMeta().id,
         p,
@@ -2403,6 +2403,7 @@ const SocketHook = (() => {
           counterDeltas[k] = nextCounter - previousCounter;
           completedActions[k] = completed;
           if (
+            Settings.getDamageCredit() &&
             !isInLabyrinth &&
             preparingLevels[i] &&
             nextCounter === previousCounter + 1
@@ -2896,6 +2897,7 @@ const SocketHook = (() => {
         learnGuildReflectionState(obj.unit || messageData.unit || {});
       } else learnProfileReflectionEquipment(obj);
       if (
+        Settings.getDamageCredit() &&
         !isGuildBattle &&
         !isInLabyrinth &&
         !messageData.isGuildBattle &&
@@ -2923,6 +2925,7 @@ const SocketHook = (() => {
     }
     if (
       obj.type === "battle_consumable_ability_updated" &&
+      Settings.getDamageCredit() &&
       !obj.isGuildBattle &&
       !messageData.isGuildBattle &&
       !isGuildBattle &&
@@ -2935,6 +2938,7 @@ const SocketHook = (() => {
         runtime.state.currentCharacterName,
         abilityHrid,
         level,
+        messageData.ability.slotNumber,
       );
     }
     if (obj.type === "new_battle") processNewBattle(obj);

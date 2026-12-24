@@ -1,5 +1,26 @@
 [
   {
+    "id": "26.4.27",
+    "version": "26.4.27",
+    "publishedAt": "2026-12-24",
+    "title": {
+      "zh": "26.4.27 更新公告",
+      "en": "Version 26.4.27 update"
+    },
+    "body": {
+      "zh": [
+        "库存和资料页的战斗分改用三角图和两条辅助条。悬停或点按任意分数，可同时查看同职业五项「头部参考」。战斗着装评分继续保留。",
+        "组队 DPS 默认开启增伤归因。两小时预模拟只分配诅咒、血刃斩和碎裂冲击给队友带来的增伤。紫色表示转入，斜纹表示转出，悬停可查看每位队友和技能的明细。可在 DPS 设置中关闭。",
+        "修复窄处的排行榜徽章换行问题。M 导航中的战斗模拟器入口已更新为 Layu。"
+      ],
+      "en": [
+        "Inventory and profiles now show a combat triangle and two support bars. Hover or tap any score to compare all five with the top reference for your class. Combat Gear Score is still available.",
+        "Party DPS attribution is on by default. A two-hour simulation estimates extra damage from Curse, Maim and Fracturing Impact. Purple shows incoming credit and stripes show outgoing credit. Hover for a breakdown by teammate and effect, or turn attribution off in DPS settings.",
+        "Leaderboard badges stay together in narrow name rows. The M menu now links to the Layu combat simulator."
+      ]
+    }
+  },
+  {
     "id": "26.4.26",
     "version": "26.4.26",
     "publishedAt": "2026-12-24",

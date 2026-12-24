@@ -87,7 +87,7 @@ test("details refresh preserves scroll while viewing the fifth player", async (t
   assert.equal(container.lastElementChild.dataset.player, "Player 5");
 });
 
-test("damage boost only affects current combat DPS rows and can return to raw damage", async (t) => {
+test("damage attribution is on by default and only configurable via persistent settings", async (t) => {
   const dom = new JSDOM("<!doctype html><body></body>", {
     url: "https://www.milkywayidle.com/",
   });
@@ -106,24 +106,49 @@ test("damage boost only affects current combat DPS rows and can return to raw da
       resolveDir: import.meta.dirname,
       contents: `export {KikiMeter} from "../src/features/dps/60-main-panel.js";
         export {Settings} from "../src/features/dps/00-bootstrap.js";
-        export {ViewData} from "../src/features/dps/30-history.js";`,
+        export {ViewData} from "../src/features/dps/30-history.js";
+        export {SocketHook} from "../src/features/dps/40-socket-parser.js";
+        export {calls} from "../src/features/dps/damage-credit.js";`,
     },
     plugins: [
       {
         name: "credit-fixture",
         setup(builder) {
           builder.onLoad({ filter: /damage-credit\.js$/ }, () => ({
-            contents:
-              "export const getCreditView = (view) => view.creditFixture()",
+            contents: `export const getCreditView = (view) => view.creditFixture?.();
+               export const calls = [];
+               export const resetCredit = () => calls.push("reset");
+               export const startCredit = () => calls.push("start");
+               export const confirmCreditSkill = (...args) => calls.push(args.slice(2));
+               export const updateCredit = () => calls.push("update");`,
           }));
         },
       },
     ],
   });
-  const { KikiMeter, Settings, ViewData } = await import(
+  const moduleUrl =
     "data:text/javascript;base64," +
-      Buffer.from(bundled.outputFiles[0].text).toString("base64")
+    Buffer.from(bundled.outputFiles[0].text).toString("base64");
+  const { KikiMeter, Settings, ViewData, SocketHook, calls } = await import(
+    moduleUrl
   );
+  assert.equal(Settings.getDamageCredit(), true);
+  const wave = () => {
+    SocketHook.handleMessage({
+      type: "new_battle",
+      combatStartTime: "fixture",
+      players: ["Bow", "Mage"].map((name) => ({
+        name,
+        currentHitpoints: 100,
+        currentManapoints: 100,
+      })),
+      monsters: [{ name: "Rat", currentHitpoints: 100 }],
+    });
+    SocketHook.handleMessage({
+      type: "battle_consumable_ability_updated",
+      ability: { abilityHrid: "/abilities/maim", level: 75, slotNumber: 4 },
+    });
+  };
   const players = [
     { name: "Bow", damage: 80, dps: 8, healing: 10, hps: 1, breakdown: [] },
     { name: "Mage", damage: 120, dps: 12, healing: 30, hps: 3, breakdown: [] },
@@ -135,15 +160,25 @@ test("damage boost only affects current combat DPS rows and can return to raw da
       dps: 12,
       rawDamage: 80,
       creditAdded: 40,
-      creditLines: [{ name: "Mage", amount: 40 }],
+      rawDps: 8,
+      creditLines: [{ name: "Mage", label: "诅咒", amount: 40 }],
     },
-    { ...players[1], damage: 80, dps: 8, rawDamage: 120, creditGiven: 40 },
+    {
+      ...players[1],
+      damage: 80,
+      dps: 8,
+      rawDamage: 120,
+      rawDps: 12,
+      creditGiven: 40,
+      creditLines: [{ name: "Bow", label: "诅咒", amount: -40 }],
+    },
   ];
   const ready = { status: "ready", template: true, players: adjusted };
   const view = {
     current: true,
     type: "combat",
     teamDamage: 200,
+    elapsed: 10,
     players,
     creditFixture: () => ready,
   };
@@ -154,7 +189,8 @@ test("damage boost only affects current combat DPS rows and can return to raw da
     KikiMeter.destroy();
     dom.window.close();
   });
-  const control = () => document.querySelector("[data-damage-credit]");
+  const statusLine = () => document.querySelector("[data-credit-status]");
+  const control = () => document.querySelector("[data-damage-credit-setting]");
   const first = () => document.querySelector("#kikimeter-panel [data-player]");
   const segment = () => document.querySelector("[data-credit-added]");
   const hover = (name) =>
@@ -165,8 +201,18 @@ test("damage boost only affects current combat DPS rows and can return to raw da
   assert.equal(first().dataset.player, "Bow");
   assert.match(first().textContent, /120.*12\.0 DPS.*60\.0%/);
   assert.equal(segment().style.width, "33.33%");
-  assert.match(control().parentNode.textContent, /增伤部分.*估算.*含职业模板/);
-  assert.match(control().parentNode.title, /2 小时.*直接增伤.*队伍总伤害不变/);
+  assert.equal(document.querySelector("[data-damage-credit]"), null);
+  assert.equal(
+    document.querySelector("[data-credit-given]").style.width,
+    "33.33%",
+  );
+  assert.equal(statusLine().getAttribute("role"), "status");
+  assert.match(statusLine().textContent, /增伤估算.*含预设配装/);
+  assert.match(statusLine().title, /2 小时.*直接增伤.*队伍总伤害不变/);
+  assert.equal(control(), null);
+  document.querySelector('#kikimeter-panel button[title="设置"]').click();
+  assert.equal(control().checked, true);
+  assert.equal(control().closest("#kikimeter-panel"), null);
   hover("Bow");
   assert.match(
     document.body.textContent,
@@ -175,33 +221,44 @@ test("damage boost only affects current combat DPS rows and can return to raw da
   hover("Mage");
   assert.match(document.body.textContent, /原始伤害 120.*转出增伤 −40/);
   control().click();
-  assert.equal(control().textContent, "原始伤害");
+  assert.equal(control().checked, false);
+  assert.equal(statusLine(), null);
+  assert.equal(document.querySelector("[data-credit-given]"), null);
+  assert.equal(
+    (await import(moduleUrl + "#reload")).Settings.getDamageCredit(),
+    false,
+  );
+  assert.equal(calls.at(-1), "reset");
+  calls.length = 0;
+  wave();
+  assert.deepEqual(calls, []);
   assert.equal(segment(), null);
   assert.equal(first().dataset.player, "Mage");
   assert.doesNotMatch(document.body.textContent, /转出增伤 −40/);
   Settings.setLanguage("en");
   control().click();
-  assert.match(
-    control().parentNode.textContent,
-    /Damage boost.*Class templates/,
-  );
+  assert.equal(Settings.getDamageCredit(), true);
+  assert.deepEqual(calls, []);
+  wave();
+  assert.deepEqual(calls, ["start", ["/abilities/maim", 75, 4]]);
+  assert.match(statusLine().textContent, /Est. boost.*presets/);
   hover("Bow");
   assert.match(document.body.textContent, /Raw damage 80.*From Mage/);
   for (const status of ["pending", "failed", "missing"]) {
     KikiMeter.renderView({ ...view, creditFixture: () => ({ status }) });
-    assert.equal(control().disabled, true);
-    assert.equal(control().textContent, "Raw damage");
+    assert.equal(statusLine().getAttribute("role"), "status");
+    assert.match(statusLine().textContent, /raw damage/i);
     assert.equal(first().dataset.player, "Mage");
     assert.equal(segment(), null);
   }
   KikiMeter.renderView({ ...view, creditFixture: () => null });
-  assert.equal(control(), null);
+  assert.equal(statusLine(), null);
   view.creditFixture = () =>
     assert.fail("history, trials and HPS must not request damage boost");
   KikiMeter.renderView({ ...view, current: false });
   KikiMeter.renderView({ ...view, type: "trial" });
   KikiMeter.togglePrimaryMode();
-  assert.equal(control(), null);
+  assert.equal(statusLine(), null);
   assert.match(first().textContent, /30.*3\.0 HPS/);
   assert.deepEqual(
     players.map((p) => p.damage),
@@ -290,6 +347,14 @@ test("DPS feature reuses settings and cleans repeated enable-disable cycles", as
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   const dpsPanel = document.querySelector("#kikimeter-panel");
+  const gear = dpsPanel.querySelector('button[title="Settings"]');
+  gear.click();
+  assert.equal(
+    document.querySelector("[data-damage-credit-setting]").checked,
+    true,
+    "existing settings without the new field opt in",
+  );
+  gear.click();
   const expectedToolbarIcons = [
     ["Damage Done (DPS)", "attack"],
     ["Healing (HPS)", "stamina"],

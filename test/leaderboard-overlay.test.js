@@ -240,12 +240,71 @@ test("places guild and friend badges immediately after names", async () => {
       ["6", "7", "14"],
     );
   }
-  assert.match(
-    document.getElementById("mwi-leaderboard-overlay-style").textContent,
-    /placement="guild"[^}]*display:inline-flex[^}]*width:auto[^}]*flex-wrap:nowrap/,
-  );
+  for (const group of [guildBadges, friendBadges]) {
+    const style = dom.window.getComputedStyle(group);
+    assert.equal(style.display, "inline-flex");
+    assert.equal(style.flexWrap, "nowrap");
+  }
 
   overlay.destroy();
+});
+
+test("two top-five badges stay together in narrow name rows, with or without glints", async () => {
+  const placements = [
+    "ChatMessage_name",
+    "SocialPanel_characterName",
+    "GuildPanel_characterName",
+    "SettingsPanel_nameColor",
+  ];
+  document.body.innerHTML = placements
+    .map(
+      (name) => `
+    <div class="${name}__test">
+      <div class="CharacterName_characterName__test" style="display:flex">
+        <span data-name="Ranked" class="CharacterName_name__test">Ranked</span>
+      </div>
+    </div>`,
+    )
+    .join("");
+  const overlay = create({ document });
+  try {
+    overlay.setRankings({
+      defense: { rows: [{ characterName: "Ranked", rank: 1 }] },
+      fame_points: { rows: [{ characterName: "Ranked", rank: 5 }] },
+    });
+    for (const effects of [true, false]) {
+      overlay.setDisplay({ effects });
+      await waitFor(
+        () =>
+          document.querySelectorAll(".mwi-lb-badge").length === 8 &&
+          document.querySelectorAll(".mwi-lb-badge--top-five").length ===
+            (effects ? 8 : 0),
+      );
+      const groups = [
+        ...document.querySelectorAll("[data-mwi-leaderboard-badges]"),
+      ];
+      assert.deepEqual(
+        groups.map((el) => el.dataset.mwiLeaderboardPlacement),
+        ["inline", "friend", "guild", "settings"],
+      );
+      for (const group of groups) {
+        const style = dom.window.getComputedStyle(group);
+        assert.equal(style.flexWrap, "nowrap");
+        assert.equal(style.overflowX, "auto");
+        assert.equal(style.minWidth, "0px");
+        assert.deepEqual(
+          [...group.children].map((el) => el.textContent),
+          ["1", "5"],
+        );
+        for (const badge of group.children) {
+          assert.equal(dom.window.getComputedStyle(badge).flexShrink, "0");
+          assert.ok(badge.title.includes(badge.textContent));
+        }
+      }
+    }
+  } finally {
+    overlay.destroy();
+  }
 });
 
 test("renders fame with the game XP-buff icon and reads value1", async () => {
@@ -335,12 +394,12 @@ test("unrelated DOM mutations do not rescan character names", async () => {
     if (selector === '[class*="CharacterName_name"][data-name]') nameScans += 1;
     return querySelectorAll(selector);
   };
+  const overlay = create({ document });
   try {
-    const overlay = create({ document });
     overlay.setRankings({
       milking: { rows: [{ characterName: "Alice", rank: 4 }] },
     });
-    await settle();
+    await waitFor(() => document.querySelector(".mwi-lb-badge"));
     const settledScans = nameScans;
     const unrelated = document.createElement("div");
     unrelated.className = "ActionProgress_animation__test";
@@ -352,11 +411,10 @@ test("unrelated DOM mutations do not rescan character names", async () => {
     host.innerHTML =
       '<span class="CharacterName_name__test" data-name="Alice">Alice</span>';
     document.body.append(host);
-    await settle();
+    await waitFor(() => host.querySelector(".mwi-lb-badge"));
     assert.ok(nameScans > settledScans);
-    assert.ok(host.querySelector(".mwi-lb-badge"));
-    overlay.destroy();
   } finally {
+    overlay.destroy();
     document.querySelectorAll = querySelectorAll;
   }
 });
@@ -448,6 +506,9 @@ test("profile names show every badge on an independent second row", async () => 
   );
   assert.ok(badges);
   assert.equal(badges.dataset.mwiLeaderboardPlacement, "profile");
+  const profileStyle = dom.window.getComputedStyle(badges);
+  assert.equal(profileStyle.flexBasis, "100%");
+  assert.equal(profileStyle.flexWrap, "wrap");
   assert.equal(
     badges.previousElementSibling,
     nameRow.querySelector(".CharacterName_characterName__test"),

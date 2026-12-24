@@ -429,8 +429,26 @@ test("the shared Ctrl tooltip announcement is red, bold, and underlined", () => 
   scope.cleanup();
 });
 
-test("26.4.26 announces the combat radar and estimated damage boosts in both languages", () => {
+test("26.4.27 announces class comparisons and how party damage attribution works", () => {
   const release = ANNOUNCEMENTS[0];
+  assert.equal(release.version, "26.4.27");
+  assert.equal(release.publishedAt, "2026-12-24");
+  assert.equal(release.body.zh.length, release.body.en.length);
+  assert.match(release.body.zh[0], /头部参考.*战斗着装评分/);
+  assert.match(release.body.en[0], /top reference.*Combat Gear Score/);
+  assert.match(
+    release.body.zh[1],
+    /默认开启.*诅咒、血刃斩和碎裂冲击.*斜纹.*设置/,
+  );
+  assert.match(
+    release.body.en[1],
+    /on by default.*Curse, Maim and Fracturing Impact.*stripes.*settings/,
+  );
+  for (const body of Object.values(release.body)) assert.match(body[2], /Layu/);
+});
+
+test("26.4.26 announces the combat radar and estimated damage boosts in both languages", () => {
+  const release = ANNOUNCEMENTS.find(({ version }) => version === "26.4.26");
   assert.equal(release.version, "26.4.26");
   assert.equal(release.publishedAt, "2026-12-24");
   assert.equal(release.body.zh.length, release.body.en.length);
@@ -478,7 +496,7 @@ test("26.4.23 announces memory fixes as an important update", () => {
   assert.match(release.body.en.join("\n"), /Background combat.*backlog/);
 });
 
-test("announcement history preserves each release separately through 26.4.26", () => {
+test("announcement history preserves each release separately through 26.4.27", () => {
   const history = ANNOUNCEMENTS.slice(
     ANNOUNCEMENTS.findIndex(({ version }) => version === "26.4.23"),
   );
@@ -512,6 +530,7 @@ test("announcement history preserves each release separately through 26.4.26", (
   assert.deepEqual(
     ANNOUNCEMENTS.map(({ version }) => version),
     [
+      "26.4.27",
       "26.4.26",
       "26.4.25",
       "26.4.24",

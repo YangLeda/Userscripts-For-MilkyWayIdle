@@ -22,9 +22,9 @@ export const THIRD_PARTY_LINKS = [
     url: "https://shykai.github.io/MWICombatSimulatorTest/dist/",
   },
   {
-    zh: "新战斗模拟 Stella",
-    en: "New combat sim Stella",
-    url: "https://mwisim.org/combat/setup",
+    zh: "战斗模拟器（Layu）",
+    en: "Combat simulator (Layu)",
+    url: "https://layu.love/#simulator",
   },
   {
     zh: "战斗榜 socko",

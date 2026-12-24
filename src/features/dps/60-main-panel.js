@@ -15,7 +15,7 @@ import {
   isSelectedTrialTabBar,
 } from "./00-bootstrap.js";
 import { getGameTranslation } from "../../core/game-localization.js";
-import { getCreditView } from "./damage-credit.js";
+import { getCreditView, resetCredit } from "./damage-credit.js";
 import { ClassDebug, ClassProbe, ClassSystem } from "./10-combat-sources.js";
 import {
   HistoryStore,
@@ -103,9 +103,8 @@ const KikiMeter = (() => {
   let mainGraphObj = null,
     mainGraphWrap = null;
   let mainMode = Settings.getMainMode();
-  let useDamageCredit = true,
-    displayingDamageCredit = false,
-    creditControls;
+  let displayingDamageCredit = false,
+    creditStatus;
   if (mainMode === "debug" && !Settings.getDebugMode()) mainMode = "dps";
   let callbacks = {};
 
@@ -316,8 +315,16 @@ const KikiMeter = (() => {
     refreshLanguageSwitch();
     return button;
   }
+  function dismissSettings(event) {
+    if (
+      !settingsMenu?.contains(event.target) &&
+      !settingsTab?.contains(event.target)
+    )
+      closeSettingsMenu();
+  }
   function closeSettingsMenu() {
     if (settingsMenu) {
+      document.removeEventListener("pointerdown", dismissSettings);
       settingsMenu.remove();
       settingsMenu = null;
     }
@@ -381,25 +388,38 @@ const KikiMeter = (() => {
       applyPanelOpacity();
     });
     opacityRow.append(opacityLabel, range, value);
-    const debugRow = el("label", {
-      display: "flex",
-      alignItems: "center",
-      gap: "7px",
-      cursor: "pointer",
+    const creditRow = buildToggle(
+      langText("增伤归因", "Damage attribution"),
+      Settings.getDamageCredit(),
+      (enabled) => {
+        Settings.setDamageCredit(enabled);
+        // Restart on the next new_battle, never backfill a previous loadout.
+        if (!enabled) resetCredit();
+        renderView(ViewData.get());
+      },
+    );
+    creditRow.querySelector("input").dataset.damageCreditSetting = "true";
+    const help = el("div", {
+      color: "#bdbcc9",
+      margin: "2px 0 10px 22px",
+      fontSize: "10px",
+      lineHeight: "1.45",
+      whiteSpace: "normal",
     });
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = Settings.getDebugMode();
-    checkbox.style.accentColor = ACCENT;
-    const debugLabel = el("span");
-    debugLabel.textContent = english ? "Enable Debug mode" : "启用 Debug 模式";
-    checkbox.addEventListener("change", () => {
-      Settings.setDebugMode(checkbox.checked);
-      refreshModeTabs();
-      if (!checkbox.checked && mainMode === "debug") setMainMode("dps");
-    });
-    debugRow.append(checkbox, debugLabel);
-    menu.append(heading, opacityRow, debugRow);
+    help.textContent = langText(
+      "只分配诅咒、血刃斩和碎裂冲击带来的队友增伤。关闭立即生效，重新开启从下一波开始。",
+      "Credits Curse, Maim and Fracturing Impact. Disabling takes effect immediately. Re-enabling starts next wave.",
+    );
+    const debugRow = buildToggle(
+      langText("启用 Debug 模式", "Enable Debug mode"),
+      Settings.getDebugMode(),
+      (enabled) => {
+        Settings.setDebugMode(enabled);
+        refreshModeTabs();
+        if (!enabled && mainMode === "debug") setMainMode("dps");
+      },
+    );
+    menu.append(heading, opacityRow, creditRow, help, debugRow);
     document.body.appendChild(menu);
     settingsMenu = menu;
     const rect = anchor.getBoundingClientRect(),
@@ -414,23 +434,7 @@ const KikiMeter = (() => {
         ? rect.bottom + 4
         : Math.max(5, rect.top - height - 4);
     Object.assign(menu.style, { left: left + "px", top: top + "px" });
-    setTimeout(
-      () =>
-        document.addEventListener("pointerdown", function outside(event) {
-          if (!settingsMenu) {
-            document.removeEventListener("pointerdown", outside);
-            return;
-          }
-          if (
-            !settingsMenu.contains(event.target) &&
-            event.target !== settingsTab
-          ) {
-            closeSettingsMenu();
-            document.removeEventListener("pointerdown", outside);
-          }
-        }),
-      0,
-    );
+    document.addEventListener("pointerdown", dismissSettings);
   }
 
   function buildPanel() {
@@ -909,7 +913,8 @@ const KikiMeter = (() => {
   }
 
   function buildToggle(label, initial, onChange) {
-    const row = el("div", {
+    const row = el("label", {
+      cursor: "pointer",
       display: "flex",
       alignItems: "center",
       gap: "6px",
@@ -1247,6 +1252,7 @@ const KikiMeter = (() => {
   }
 
   function destroy() {
+    resetCredit();
     close();
     if (throttleTimer) {
       clearTimeout(throttleTimer);
@@ -1306,83 +1312,65 @@ const KikiMeter = (() => {
 
   function creditRanking(view) {
     const credit =
-      mainMode === "dps" && view.current && view.type === "combat"
+      Settings.getDamageCredit() &&
+      mainMode === "dps" &&
+      view.current &&
+      view.type === "combat"
         ? getCreditView(view, Settings.getLanguage() !== "en")
         : null;
     const ready = credit?.status === "ready";
-    const adjusted = ready && useDamageCredit;
-    if (displayingDamageCredit !== adjusted) DamageBreakdownTooltip.close();
-    displayingDamageCredit = adjusted;
-    // Use the list's spare bottom gap so the fifth row still fits at default height.
-    if (Boolean(credit) !== Boolean(creditControls?.isConnected)) {
+    if (displayingDamageCredit !== ready) DamageBreakdownTooltip.close();
+    displayingDamageCredit = ready;
+    // Reclaim the list's spare gap so the fifth row still fits.
+    if (Boolean(credit) !== Boolean(creditStatus?.isConnected)) {
       playersListEl.style.marginBottom = playersListEl.style.paddingBottom =
         credit ? "0" : "8px";
     }
     if (!credit) {
-      creditControls?.remove();
+      creditStatus?.remove();
       return null;
     }
-    if (!creditControls) {
-      creditControls = el("div", {
-        display: "flex",
-        alignItems: "center",
-        gap: "6px",
+    if (!creditStatus) {
+      creditStatus = el("div", {
         marginBottom: "3px",
         fontSize: "10px",
-        lineHeight: "1.2",
+        lineHeight: "13px",
         flexShrink: "0",
-      });
-      const button = el("button", {
-        font: "inherit",
-        fontWeight: "600",
-        lineHeight: "16px",
-        padding: "0 5px",
-        borderRadius: "5px",
-        border: "1px solid",
+        color: "#ccc6dc",
         whiteSpace: "nowrap",
-        background: "rgba(152,91,218,.12)",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
       });
-      button.type = "button";
-      button.dataset.damageCredit = "true";
-      button.addEventListener("click", () => {
-        useDamageCredit = !useDamageCredit;
-        renderView(ViewData.get());
-      });
-      creditControls.append(
-        button,
-        el("span", { minWidth: "0", color: "#ccc6dc" }),
-      );
+      creditStatus.dataset.creditStatus = "true";
+      creditStatus.setAttribute("role", "status");
     }
-    if (!creditControls.isConnected) playersListEl.before(creditControls);
-    const [button, note] = creditControls.children;
-    const raw = langText("原始伤害", "Raw damage");
-    const estimate = langText("增伤部分 · 估算", "Damage boost · Est.");
-    button.disabled = !ready;
-    button.setAttribute("aria-pressed", String(adjusted));
-    button.style.color = adjusted ? "#e0bfff" : "#c6c9d0";
-    button.style.cursor = ready ? "pointer" : "default";
-    button.textContent = adjusted ? estimate : raw;
-    const status = ready
-      ? adjusted
-        ? langText("紫色为增伤部分", "Purple = damage boost")
-        : langText("点击查看估算", "Click for estimate")
-      : credit.status === "pending"
-        ? langText("正在估算增伤…", "Estimating damage boost…")
-        : credit.status === "missing"
-          ? langText("缺少增伤数据", "Boost data unavailable")
-          : langText("增伤估算失败", "Boost estimate failed");
-    note.textContent =
-      credit.template && ready
-        ? langText("含职业模板 · ", "Class templates · ") + status
-        : status;
-    creditControls.title = ready
+    if (!creditStatus.isConnected) playersListEl.before(creditStatus);
+    const message = ready
       ? langText(
-          `点击切换到${adjusted ? raw : estimate}。同图同难度模拟 2 小时，按每人获得的直接增伤比例折算。紫色是提供者为队友增加的伤害，队伍总伤害不变。`,
-          `Switch to ${adjusted ? raw : estimate}. A 2-hour simulation on the same map and tier estimates each ally’s damage gain from direct buffs and vulnerability. Purple shows credit from allies. Team damage stays unchanged.`,
-        )
-      : status;
-    button.setAttribute("aria-description", creditControls.title);
-    return adjusted ? credit.players : null;
+          "增伤估算 · 紫色转入，斜纹转出",
+          "Est. boost · purple in, stripes out",
+        ) + (credit.template ? langText(" · 含预设配装", " · presets") : "")
+      : credit.status === "pending"
+        ? langText(
+            "正在估算增伤，暂显原始伤害",
+            "Estimating boost · raw damage",
+          )
+        : credit.status === "missing"
+          ? langText("增伤数据不足，显示原始伤害", "Missing data · raw damage")
+          : langText(
+              "增伤估算失败，显示原始伤害",
+              "Estimate failed · raw damage",
+            );
+    if (creditStatus.textContent !== message) {
+      creditStatus.textContent = message;
+      creditStatus.title = ready
+        ? langText(
+            "同图同难度模拟 2 小时，按队友和来源分配直接增伤。紫色为转入，斜纹为转出，队伍总伤害不变。",
+            "A 2-hour simulation on this map and tier estimates each ally’s contribution by source. Purple is received credit, stripes are transferred credit. Team damage stays unchanged.",
+          )
+        : message;
+    }
+    return ready ? credit.players : null;
   }
 
   function renderView(view) {
@@ -1596,6 +1584,7 @@ const KikiMeter = (() => {
       .map((p) => ({
         name: p.name,
         synthetic: p.synthetic,
+        elapsed: view.elapsed,
         credit: credited && (p.creditAdded > 0 || p.creditGiven > 0) ? p : null,
         value:
           mainMode === "hps"
@@ -1647,7 +1636,7 @@ const KikiMeter = (() => {
               : "暂无承伤来源"
             : undefined,
       }))
-      .filter((r) => r.value > 0)
+      .filter((r) => r.value > 0 || r.credit?.rawDamage > 0)
       .sort((a, b) => b.value - a.value);
     renderDetailsRows(playersListEl, rows, () => renderView(ViewData.get()));
   }
