@@ -19,6 +19,7 @@ await import("../src/core/state.js");
 await import("../src/core/market.js");
 await import("../src/core/action-projection.js");
 await import("../src/core/procurement.js");
+await import("../src/core/messages.js");
 
 const procurement = runtime.api.procurement;
 
@@ -640,7 +641,8 @@ test("confirmed purchases suppress the matching inventory delta only once", () =
       count: 6,
     },
   ]);
-  assert.equal(procurement.getCartItem("/items/board").quantity, 4);
+  // A positive delta without a purchase must not consume manual requests.
+  assert.equal(procurement.getCartItem("/items/board").quantity, 6);
 });
 
 test("only completed production releases a project's actual inventory reservation", () => {
@@ -739,6 +741,7 @@ test("full inventory refresh expands project cart shortages without changing man
     total: 6,
     manual: 4,
     planning: 0,
+    reserve: 0,
     project: 2,
     projects: { [plan.id]: 2 },
   });
@@ -755,11 +758,12 @@ test("full inventory refresh expands project cart shortages without changing man
   assert.equal(result.changedItemCount, 1);
   assert.equal(procurement.getInventoryCount("/items/log"), 3);
   assert.deepEqual(procurement.getCartAllocationSummary("/items/log"), {
-    total: 9,
+    total: 13,
     manual: 4,
     planning: 0,
-    project: 5,
-    projects: { [plan.id]: 5 },
+    reserve: 0,
+    project: 9,
+    projects: { [plan.id]: 9 },
   });
 
   runtime.state.initData_characterItems = [
@@ -839,7 +843,7 @@ test("cart order is validated, persisted, and keeps omitted or new items", () =>
   procurement.loadCharacterData("character-a");
 });
 
-test("v1 shopping data migrates project claims in creation order", () => {
+test("v1 shopping data clears previous quantities and rebuilds project claims", () => {
   localStorage.setItem(
     "MWITools_procurement_v1:production:legacy-character",
     JSON.stringify({
@@ -865,9 +869,10 @@ test("v1 shopping data migrates project claims in creation order", () => {
   );
   procurement.loadCharacterData("legacy-character");
   assert.deepEqual(procurement.getCartAllocationSummary("/items/log"), {
-    total: 10,
-    manual: 7,
+    total: 3,
+    manual: 0,
     planning: 0,
+    reserve: 0,
     project: 3,
     projects: { "legacy-project": 3 },
   });
@@ -877,11 +882,11 @@ test("v1 shopping data migrates project claims in creation order", () => {
         "MWITools_procurement_v1:production:legacy-character",
       ),
     ).version,
-    3,
+    4,
   );
 });
 
-test("v2 planning policies migrate to per-goal v3 strategies", () => {
+test("v2 planning policies migrate to per-goal strategies", () => {
   localStorage.setItem(
     "MWITools_procurement_v1:production:legacy-planning-character",
     JSON.stringify({
@@ -923,11 +928,11 @@ test("v2 planning policies migrate to per-goal v3 strategies", () => {
         "MWITools_procurement_v1:production:legacy-planning-character",
       ),
     ).version,
-    3,
+    4,
   );
 });
 
-test("two demands of 80 and 70 share 100 inventory and 20 manual purchases", () => {
+test("two demands of 80 and 70 share 100 inventory with 20 additional manual purchases", () => {
   runtime.state.initData_characterItems = [
     {
       id: "shared-logs",
@@ -953,16 +958,595 @@ test("two demands of 80 and 70 share 100 inventory and 20 manual purchases", () 
   assert.equal(procurement.getCartItem("/items/log").quantity, 20);
   assert.equal(procurement.getProjectReservedInventory("/items/log"), 100);
   procurement.addProjectRequirementsToCart(two.id);
-  assert.equal(procurement.getCartItem("/items/log").quantity, 50);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 70);
   assert.equal(procurement.getCartAllocationSummary("/items/log").manual, 20);
-  assert.equal(procurement.getCartAllocationSummary("/items/log").project, 30);
+  assert.equal(procurement.getCartAllocationSummary("/items/log").project, 50);
   assert.deepEqual(
     procurement.getCartAllocationSummary("/items/log").projects,
-    { [two.id]: 30 },
+    { [two.id]: 50 },
   );
   procurement.addProjectRequirementsToCart(two.id);
-  assert.equal(procurement.getCartItem("/items/log").quantity, 50);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 70);
   procurement.removePlan(two.id);
   assert.equal(procurement.getCartItem("/items/log").quantity, 20);
   assert.equal(procurement.getProjectReservedInventory("/items/log"), 80);
+});
+
+const logHrid = "/items/log";
+const logStack = (count) => ({
+  id: "arrival-stack",
+  itemHrid: logHrid,
+  itemLocationHrid: "/item_locations/inventory",
+  count,
+});
+
+function startOrder(characterId) {
+  procurement.loadCharacterData(characterId, []);
+  procurement.syncPlanningRequirements([
+    {
+      itemHrid: logHrid,
+      remainingShortage: 50,
+      reserveShortage: 10,
+      purchasable: true,
+    },
+  ]);
+  procurement.addToCart({ itemHrid: logHrid, quantity: 20 });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 70);
+}
+
+function fill(count, transactionId) {
+  return {
+    type: "info",
+    message: "infoNotification.buyOrderCompleted",
+    transactionId,
+    variables: [
+      { name: "itemHrid", data: logHrid },
+      { name: "count", data: count },
+      { name: "enhancementLevel", data: 0 },
+    ],
+  };
+}
+
+test("a synchronised cart replaces only automatic shares and isolates enhancements", () => {
+  startOrder("cart-shares");
+  const demand = [
+    {
+      itemHrid: logHrid,
+      remainingShortage: 50,
+      reserveShortage: 10,
+      purchasable: true,
+    },
+    { itemHrid: "/items/coin", remainingShortage: 100, purchasable: true },
+    {
+      itemHrid: "/items/soulbound",
+      remainingShortage: 100,
+      purchasable: false,
+    },
+  ];
+  assert.equal(procurement.syncPlanningRequirements(demand).changed, false);
+  assert.deepEqual(procurement.getCartAllocationSummary(logHrid), {
+    project: 0,
+    projects: {},
+    planning: 40,
+    reserve: 10,
+    manual: 20,
+    total: 70,
+  });
+  assert.equal(procurement.getCartItems().length, 1);
+  procurement.setManualQuantity(logHrid, 8, 5);
+  procurement.setManualQuantity(logHrid, 3);
+  assert.equal(procurement.getCartItem(logHrid, 5).quantity, 8);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 53);
+  procurement.syncPlanningRequirements([]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 3);
+  procurement.setManualQuantity(logHrid, 0);
+  assert.equal(procurement.getCartItem(logHrid), null);
+  assert.equal(procurement.getCartItem(logHrid, 5).quantity, 8);
+});
+
+test("inventory gains from actions, drops or unknown sources never consume a manual request", () => {
+  startOrder("cart-production");
+  runtime.dispatchMessage({
+    type: "action_completed",
+    endCharacterAction: {
+      actionHrid: "/actions/gathering/log",
+      currentCount: 1,
+    },
+    endCharacterItems: [logStack(60)],
+  });
+  assert.equal(procurement.getCartAllocationSummary(logHrid).total, 20);
+  procurement.applyInventoryUpdates([logStack(120)]);
+  assert.equal(procurement.getCartAllocationSummary(logHrid).manual, 20);
+  procurement.replaceInventorySnapshot([logStack(160)]);
+  assert.equal(procurement.getCartAllocationSummary(logHrid).manual, 20);
+});
+
+test("inventory before or after a receipt fulfils exactly one 60-unit fill, even when replayed", () => {
+  for (const inventoryFirst of [false, true]) {
+    startOrder("receipt-" + inventoryFirst);
+    const arrive = () =>
+      runtime.dispatchMessage({
+        type: "items_updated",
+        endCharacterItems: [logStack(60)],
+      });
+    if (inventoryFirst) {
+      arrive();
+      assert.equal(procurement.getCartItem(logHrid).quantity, 20);
+    }
+    runtime.dispatchMessage(fill(60, "first"));
+    assert.equal(procurement.getProjectedInventoryCount(logHrid), 60);
+    assert.equal(procurement.getCartItem(logHrid).quantity, 10);
+    if (!inventoryFirst) arrive();
+    runtime.dispatchMessage(fill(60, "first"));
+    arrive();
+    assert.equal(procurement.getCartItem(logHrid).quantity, 10);
+    assert.equal(procurement.getProjectedInventoryCount(logHrid), 60);
+    assert.equal(procurement.getInventoryCount(logHrid), 60);
+  }
+});
+
+test("equal partial fills are distinct while repeated notifications and open orders have no effect", () => {
+  startOrder("cart-partials");
+  runtime.dispatchMessage({
+    ...fill(60, "order"),
+    message: "infoNotification.buyOrderCreated",
+  });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 70);
+  runtime.dispatchMessage(fill(30, "fill-a"));
+  procurement.applyInventoryUpdates([logStack(30)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 40);
+  procurement.applyInventoryUpdates([logStack(60)]);
+  runtime.dispatchMessage(fill(30, "fill-a"));
+  assert.equal(procurement.getCartItem(logHrid).quantity, 20);
+  runtime.dispatchMessage(fill(30, "fill-b"));
+  assert.equal(procurement.getCartItem(logHrid).quantity, 10);
+  assert.equal(procurement.getProjectedInventoryCount(logHrid), 60);
+  runtime.dispatchMessage(fill(10, "fill-c"));
+  assert.equal(procurement.getCartItem(logHrid), null);
+});
+
+test("mixed production and purchases consume a manual request only after all automatic demand", () => {
+  startOrder("cart-mixed");
+  runtime.dispatchMessage({
+    type: "action_completed",
+    endCharacterAction: {
+      actionHrid: "/actions/gathering/log",
+      currentCount: 1,
+    },
+    endCharacterItems: [logStack(30)],
+  });
+  runtime.dispatchMessage(fill(25, "fill"));
+  assert.equal(procurement.getCartItem(logHrid).quantity, 15);
+  procurement.applyInventoryUpdates([logStack(55)]);
+  assert.equal(procurement.getCartAllocationSummary(logHrid).manual, 15);
+});
+
+test("inventory arriving against old projects cannot cover a unified plan twice", () => {
+  procurement.loadCharacterData("pending-project", [logStack(10)]);
+  const project = procurement.createPlan("/actions/crafting/board", 20, [
+    { itemHrid: logHrid, suggested: 30, purchasable: true },
+  ]);
+  procurement.addProjectRequirementsToCart(project.id);
+  procurement.syncPlanningRequirements([
+    { itemHrid: logHrid, remainingShortage: 40, purchasable: true },
+  ]);
+  procurement.addToCart({ itemHrid: logHrid, quantity: 20 });
+  procurement.confirmMarketPurchase(logHrid, 35);
+  assert.equal(procurement.getProjectedInventoryCount(logHrid), 25);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 45);
+  procurement.applyInventoryUpdates([logStack(45)]);
+  assert.equal(procurement.getProjectReservedInventory(logHrid), 30);
+  assert.equal(procurement.getProjectedInventoryCount(logHrid), 45);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 45);
+  procurement.updatePlan(project.id, { enabled: false });
+  assert.equal(procurement.getProjectReservedInventory(logHrid), 0);
+});
+
+test("independent reserve settings retain manual quantities and follow project consumption", () => {
+  procurement.loadCharacterData("reserve-project", [logStack(100)]);
+  procurement.updateCartItem(logHrid, 0, { threshold: 50 });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 0);
+  const project = procurement.createPlan("/actions/crafting/board", 10, [
+    { itemHrid: logHrid, suggested: 80, purchasable: true },
+  ]);
+  procurement.addProjectRequirementsToCart(project.id);
+  procurement.addToCart({ itemHrid: logHrid, quantity: 20 });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 50);
+  procurement.setSetting("autoRestockEnabled", false);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 20);
+  procurement.setSetting("autoRestockEnabled", true);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 50);
+  procurement.updateCartItem(logHrid, 0, { threshold: 60 });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 60);
+  procurement.removePlan(project.id);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 20);
+  procurement.updateCartItem(logHrid, 0, { starred: false });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 20);
+});
+
+function legacyOrder(characterId) {
+  const key = "MWITools_procurement_v1:production:" + characterId;
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      version: 3,
+      cart: [
+        {
+          itemHrid: logHrid,
+          starred: true,
+          quantity: 20,
+          threshold: 10,
+          allocations: { manual: 12, planning: 4, projects: { a: 4 } },
+        },
+        { itemHrid: "/items/board", quantity: 10 },
+        { itemHrid: "/items/nail", starred: true, quantity: 6 },
+      ],
+      plans: [
+        {
+          id: "a",
+          actionHrid: "/actions/crafting/board",
+          targetCount: 10,
+          progress: 4,
+          onlineProgress: 4,
+          status: "active",
+          cartManaged: true,
+          materials: { "/items/log#0": 100 },
+        },
+      ],
+      planning: {
+        goals: [
+          {
+            kind: "house",
+            targetHrid: "/house_rooms/workshop",
+            target: 2,
+            enabled: false,
+          },
+        ],
+        overrides: { a: { "/items/log": "buy" } },
+      },
+    }),
+  );
+  return key;
+}
+
+test("version 3 quantities are discarded once; projects, progress, settings and favourites survive across characters", () => {
+  const id = "migration-reload";
+  const key = legacyOrder(id);
+  procurement.loadCharacterData(id, [logStack(20)]);
+  assert.equal(JSON.parse(localStorage.getItem(key)).version, 4);
+  assert.deepEqual(procurement.getCartAllocationSummary(logHrid), {
+    total: 50,
+    manual: 0,
+    planning: 0,
+    reserve: 10,
+    project: 40,
+    projects: { a: 40 },
+  });
+  assert.equal(procurement.getCartItem(logHrid).threshold, 10);
+  assert.equal(procurement.getCartItem(logHrid).starred, true);
+  assert.equal(procurement.getCartItem("/items/nail").quantity, 0);
+  assert.equal(procurement.getCartItem("/items/board"), null);
+  assert.equal(procurement.getPlans()[0].progress, 4);
+  assert.equal(procurement.getPlanningData().goals[0].enabled, false);
+  assert.equal(procurement.getPlanningData().overrides.a[logHrid], "buy");
+  procurement.addToCart({ itemHrid: logHrid, quantity: 20 });
+  procurement.loadCharacterData("new-empty-character", []);
+  assert.equal(procurement.getCartItems().length, 0);
+  procurement.loadCharacterData(id, [logStack(20)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 70);
+});
+
+test("migration waits for a full inventory and retries a failed save from the original snapshot", (t) => {
+  const id = "migration-retry";
+  const key = legacyOrder(id);
+  const original = localStorage.getItem(key);
+  procurement.loadCharacterData(id, null);
+  assert.equal(procurement.ready, false);
+  assert.equal(localStorage.getItem(key), original);
+  const storage = t.mock.method(dom.window.Storage.prototype, "setItem", () => {
+    throw new Error("Quota exceeded");
+  });
+  assert.throws(
+    () => procurement.replaceInventorySnapshot([logStack(20)]),
+    /Quota exceeded/,
+  );
+  storage.mock.restore();
+  assert.equal(localStorage.getItem(key), original);
+  procurement.loadCharacterData(id, [logStack(20)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 50);
+  assert.equal(JSON.parse(localStorage.getItem(key)).version, 4);
+});
+
+test("quick material requests neither spend manual allocations nor duplicate on re-add", () => {
+  procurement.loadCharacterData("isolated-ad-hoc", []);
+  runtime.api.getTeaBuffsByActionHrid = () => ({});
+  procurement.setManualQuantity(logHrid, 4);
+  const add = () =>
+    procurement.addRequirementsToCart(
+      procurement.calculateRequirements("/actions/crafting/board", 5).materials,
+      "train",
+    );
+  assert.equal(add().added, 1);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 14);
+  assert.equal(procurement.getCartItem(logHrid).source, "train");
+  procurement.syncPlanningRequirements([]);
+  assert.equal(add().added, 0);
+  assert.equal(procurement.getRequirementCartCount(logHrid), 10);
+  procurement.applyInventoryUpdates([logStack(14)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 4);
+  assert.equal(procurement.getCartAllocationSummary(logHrid).manual, 4);
+});
+
+test("anonymous receipt replay needs a second delivery before it can consume more manual quantity", () => {
+  startOrder("anonymous-replay");
+  runtime.dispatchMessage(fill(60));
+  procurement.applyInventoryUpdates([logStack(60)]);
+  runtime.dispatchMessage(fill(60));
+  assert.equal(procurement.getCartItem(logHrid).quantity, 10);
+  runtime.dispatchMessage({
+    type: "action_completed",
+    endCharacterAction: {
+      actionHrid: "/actions/gathering/log",
+      currentCount: 1,
+    },
+    endCharacterItems: [logStack(120)],
+  });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 10);
+
+  startOrder("anonymous-separate-fills");
+  runtime.dispatchMessage(fill(30));
+  runtime.dispatchMessage(fill(30));
+  assert.equal(procurement.getCartItem(logHrid).quantity, 40);
+  procurement.applyInventoryUpdates([logStack(60)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 10);
+});
+
+test("clearing mixed shopping rows keeps calculated quantities, thresholds and project ownership separate", () => {
+  startOrder("mixed-row-clear");
+  procurement.updateCartItem(logHrid, 0, { starred: true, threshold: 10 });
+  const project = procurement.createPlan("/actions/crafting/board", 2);
+  procurement.addProjectRequirementsToCart(project.id);
+  procurement.addRequirementsToCart(
+    [{ itemHrid: logHrid, purchasable: true, addableShortage: 3 }],
+    "train",
+  );
+  assert.equal(procurement.getCartItem(logHrid).quantity, 77);
+  procurement.clearCart({ preservePlanning: true });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 77);
+  assert.equal(
+    procurement.removeFromCart(logHrid, 0, { preservePlanning: true }).ok,
+    true,
+  );
+  assert.deepEqual(procurement.getCartAllocationSummary(logHrid), {
+    total: 50,
+    manual: 0,
+    reserve: 10,
+    planning: 40,
+    project: 0,
+    projects: {},
+  });
+  assert.equal(procurement.getCartItem(logHrid).starred, true);
+  assert.equal(procurement.getCartItem(logHrid).threshold, 10);
+  assert.equal(procurement.getPlans()[0].cartManaged, false);
+  procurement.setManualQuantity(logHrid, 4);
+  procurement.setManualQuantity("/items/nail", 7);
+  procurement.clearCart({ includeStarred: true, preservePlanning: true });
+  assert.equal(procurement.getCartItem(logHrid).quantity, 50);
+  assert.equal(procurement.getCartItem("/items/nail"), null);
+  procurement.clearCart({ includeStarred: true });
+  assert.equal(procurement.getCartItem(logHrid), null);
+});
+
+async function setupIntegratedPlanner() {
+  await import("../src/core/planning.js");
+  await import("../src/core/train-planning.js");
+  runtime.state.initData_itemDetailMap[logHrid].isTradable = true;
+  runtime.state.initData_itemDetailMap["/items/board"].isTradable = true;
+  runtime.state.initData_characterSkills = [];
+  runtime.state.initData_actionTypeDrinkSlotsMap = {};
+  runtime.state.currentEquipmentMap = {};
+  runtime.state.actionTypeBuffSources = {};
+  runtime.state.initData_shopItemDetailMap = {};
+  runtime.api.getToolsSpeedBuffByActionHrid = () => 0;
+  runtime.api.getTotalEffiPercentage = () => 0;
+  runtime.api.getTeaBuffsByActionHrid = () => ({});
+  return runtime.api.planning;
+}
+
+test("old projects, new craft goals and reserve use one stock pool after migration and one action delta", async () => {
+  const planning = await setupIntegratedPlanner();
+  const actionHrid = "/actions/crafting/board";
+  const id = "shared-migration";
+  const key = "MWITools_procurement_v1:production:" + id;
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      version: 3,
+      // Holding 30 covers the first 30 of the 40 to retain after crafting.
+      cart: [{ itemHrid: logHrid, quantity: 81, starred: true, threshold: 40 }],
+      plans: [
+        {
+          id: "old",
+          actionHrid,
+          targetCount: 5,
+          progress: 4,
+          onlineProgress: 4,
+          cartManaged: true,
+          status: "active",
+          materials: { "/items/log#0": 10 },
+        },
+      ],
+      planning: {
+        goals: [
+          {
+            id: "holding",
+            kind: "item",
+            targetHrid: logHrid,
+            target: 30,
+            policy: "buy",
+          },
+        ],
+      },
+    }),
+  );
+  procurement.loadCharacterData(id, [logStack(12)]);
+  assert.equal(procurement.getProjectReservedInventory(logHrid), 2);
+  assert.equal(procurement.getCartAllocationSummary(logHrid).reserve, 10);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 30);
+  const custom = planning.addCraftGoal(actionHrid, 10);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 50);
+  procurement.setManualQuantity(logHrid, 20);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 70);
+  procurement.loadCharacterData(id, [logStack(12)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 70);
+  runtime.state.initData_characterItems = [logStack(12)];
+  runtime.state.currentActionsHridList = [
+    { id: 14, actionHrid, currentCount: 0 },
+  ];
+  const frame = {
+    type: "action_completed",
+    endCharacterAction: { id: 14, actionHrid, currentCount: 2 },
+    endCharacterItems: [
+      logStack(8),
+      {
+        id: "created",
+        itemLocationHrid: "/item_locations/inventory",
+        itemHrid: "/items/board",
+        count: 2,
+      },
+    ],
+  };
+  runtime.api.applyGameMessage(frame);
+  runtime.dispatchMessage(frame);
+  assert.equal(procurement.getPlans()[0].status, "completed");
+  assert.equal(planning.getGoals().find((g) => g.id === custom.id).progress, 1);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 70);
+  runtime.dispatchMessage(fill(60, "merged"));
+  planning.recalculate();
+  assert.equal(procurement.getCartItem(logHrid).quantity, 10);
+  procurement.applyInventoryUpdates([logStack(68)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 10);
+});
+
+test("initialization distinguishes a missing inventory frame from an explicit empty snapshot", async () => {
+  await setupIntegratedPlanner();
+  const id = "init-without-inventory";
+  const key = legacyOrder(id);
+  const original = localStorage.getItem(key);
+  const init = {
+    type: "init_character_data",
+    character: { id },
+    characterSkills: [],
+    actionTypeDrinkSlotsMap: {},
+  };
+  runtime.api.handleMessage(JSON.stringify(init));
+  assert.equal(procurement.ready, false);
+  runtime.api.handleMessage(
+    JSON.stringify({
+      type: "items_updated",
+      endCharacterItems: [logStack(5)],
+    }),
+  );
+  assert.equal(procurement.getInventoryCount(logHrid), 0);
+  assert.equal(procurement.replaceInventorySnapshot(null), null);
+  assert.equal(procurement.ready, false);
+  assert.equal(localStorage.getItem(key), original);
+  runtime.api.handleMessage(
+    JSON.stringify({ ...init, characterItems: [logStack(20)] }),
+  );
+  assert.equal(procurement.ready, true);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 50);
+  const migrated = localStorage.getItem(key);
+  assert.equal(JSON.parse(migrated).version, 4);
+
+  runtime.api.handleMessage(JSON.stringify(init));
+  assert.equal(procurement.ready, false);
+  assert.equal(localStorage.getItem(key), migrated);
+  procurement.replaceInventorySnapshot([logStack(20)]);
+  assert.equal(procurement.ready, true);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 50);
+
+  const empty = "init-with-empty-inventory";
+  const emptyKey = legacyOrder(empty);
+  runtime.api.handleMessage(
+    JSON.stringify({ ...init, character: { id: empty }, characterItems: [] }),
+  );
+  assert.equal(procurement.ready, true);
+  assert.equal(JSON.parse(localStorage.getItem(emptyKey)).version, 4);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 70);
+});
+
+test("late client data rebuilds a migrated character's goals and shopping requirements", async () => {
+  const planning = await setupIntegratedPlanner();
+  const id = "late-catalog";
+  const key = "MWITools_procurement_v1:production:" + id;
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      version: 3,
+      cart: [{ itemHrid: logHrid, quantity: 99 }],
+      planning: {
+        goals: [
+          {
+            id: "boards",
+            kind: "item",
+            targetHrid: "/items/board",
+            target: 10,
+            policy: "chain",
+          },
+        ],
+      },
+    }),
+  );
+  const client = {
+    type: "init_client_data",
+    itemDetailMap: runtime.state.initData_itemDetailMap,
+    actionDetailMap: runtime.state.initData_actionDetailMap,
+    shopItemDetailMap: {},
+  };
+  runtime.state.initData_actionDetailMap = null;
+  runtime.state.initData_itemDetailMap = null;
+  runtime.api.handleMessage(
+    JSON.stringify({
+      type: "init_character_data",
+      character: { id },
+      characterItems: [logStack(2)],
+      characterSkills: [],
+      actionTypeDrinkSlotsMap: {},
+    }),
+  );
+  runtime.api.handleMessage(JSON.stringify(client));
+  assert.equal(planning.calculate().steps[0]?.actionCount, 10);
+  assert.equal(procurement.getCartAllocationSummary(logHrid).planning, 18);
+  assert.equal(JSON.parse(localStorage.getItem(key)).cart[0]?.quantity, 18);
+});
+
+test("one delivery cannot cover both a reserve and a quick shopping request", async () => {
+  const planning = await setupIntegratedPlanner();
+  const action = "/actions/crafting/board";
+  procurement.loadCharacterData("quick-with-reserve", []);
+  procurement.updateCartItem(logHrid, 0, { threshold: 10, starred: true });
+  procurement.addRequirementsToCart(
+    procurement.calculateRequirements(action, 5).materials,
+    "production",
+  );
+  procurement.setManualQuantity(logHrid, 2);
+  planning.addCraftGoal(action, 5);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 32);
+  procurement.confirmMarketPurchase(logHrid, 20);
+  assert.deepEqual(procurement.getCartAllocationSummary(logHrid), {
+    total: 12,
+    manual: 2,
+    planning: 0,
+    reserve: 0,
+    direct: 10,
+    project: 0,
+    projects: {},
+  });
+  procurement.applyInventoryUpdates([logStack(20)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 12);
+  procurement.applyInventoryUpdates([logStack(30)]);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 2);
+  procurement.confirmMarketPurchase(logHrid, 10);
+  assert.equal(procurement.getCartItem(logHrid).quantity, 2);
 });

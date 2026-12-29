@@ -1,3 +1,9 @@
+import {
+  createItemPicker,
+  editManualItem,
+  pickerStyles,
+} from "./procurement-picker.js";
+import { panelStyles } from "./procurement-panel.css.js";
 import { runtime } from "../core/runtime.js";
 import { parseCompactNumber } from "../core/market.js";
 import { createFrameScheduler } from "../core/frame-scheduler.js";
@@ -17,6 +23,9 @@ let shell = null;
 let shadow = null;
 let drawerOpen = false;
 let activeTab = "cart";
+let wideRequested = false;
+let marketVisible = false;
+let picker = null;
 let currentMarketTarget = "";
 let fulfilledNextKey = "";
 let marketSessionDone = new Map();
@@ -31,7 +40,6 @@ let marketNavigationRevision = 0;
 let lastProductionSignature = "";
 let activeHoldRepeatStop = null;
 let activeCartDrag = null;
-const cartScrollStates = new Map();
 
 const MARKET_SESSION_OPEN_GRACE_MS = 2_500;
 
@@ -137,7 +145,7 @@ function shellStyles() {
     ::-webkit-scrollbar{width:7px}::-webkit-scrollbar-thumb{border-radius:4px;background:color-mix(in srgb,var(--muted) 28%,transparent)}
     .handle{position:fixed;right:0;z-index:1002;display:flex;width:32px;height:62px;align-items:center;justify-content:center;border-radius:9px 0 0 9px;background:var(--panel);color:var(--text);box-shadow:-2px 2px 10px rgba(0,0,0,.3);cursor:pointer;opacity:.86;pointer-events:auto;touch-action:none;user-select:none;transition:opacity .15s}
     .handle:hover{opacity:1}.handle .icon{width:16px;height:16px}.handle[data-has-items="true"]{box-shadow:-2px 2px 10px rgba(0,0,0,.3),inset 2px 0 0 var(--gold)}
-    .handle-badge{position:absolute;top:9px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px var(--panel)}
+    .handle-badge{position:absolute;top:3px;right:3px;min-width:16px;padding-inline:3px;border-radius:9px;line-height:16px;font-size:10px;text-align:center;font-weight:700;background:var(--gold);color:var(--panel);box-shadow:0 0 0 2px var(--panel)}
     .handle-badge::after{content:"";position:absolute;inset:-3px;border:1.5px solid var(--gold);border-radius:50%;opacity:.6;animation:badge-pulse 1.6s ease-out infinite}@keyframes badge-pulse{0%{transform:scale(.7);opacity:.7}100%{transform:scale(1.9);opacity:0}}
     .drawer{position:fixed;top:56px;right:10px;z-index:1001;display:flex;width:var(--drawer-width,360px);max-width:calc(100vw - 26px);min-height:320px;max-height:calc(100vh - 96px);flex-direction:column;border-radius:10px;background:var(--panel);color:var(--text);box-shadow:0 10px 32px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--line) 70%,transparent);pointer-events:auto;transform:translateX(calc(100% + 18px));transition:transform .2s ease}
     .drawer[data-open="true"]{transform:translateX(0)}.resize{position:absolute;left:-3px;top:0;bottom:0;width:7px;border-radius:10px 0 0 10px;cursor:ew-resize;touch-action:none}.resize:hover{background:color-mix(in srgb,var(--accent) 25%,transparent)}
@@ -238,13 +246,29 @@ function restoreCartScroll(body, state) {
   body.scrollTop = Math.max(0, (body.scrollTop || 0) + delta);
 }
 
-function rememberBodyScroll(body, tab = body?.dataset.tab) {
-  if (!body || !tab) return;
-  const state =
-    tab === "cart"
-      ? captureCartScroll(body)
-      : { scrollTop: body.scrollTop || 0 };
-  cartScrollStates.set(tab, state);
+function openUnifiedPanel(tab = "plans", expanded = true) {
+  if (!shadow) return false;
+  activeTab = tab;
+  wideRequested = expanded;
+  drawerOpen = true;
+  renderShell();
+  return true;
+}
+
+function pickManualItem() {
+  picker.open({
+    filter: (id) =>
+      id !== "/items/coin" &&
+      runtime.state.initData_itemDetailMap?.[id]?.isTradable === true,
+    onSelect: (id) => {
+      activeTab = "cart";
+      renderShell();
+      editManualItem(shadow.querySelector(".manual-mount"), id, {
+        t,
+        renderItemIcon,
+      });
+    },
+  });
 }
 
 function renderShell() {
@@ -264,31 +288,80 @@ function renderShell() {
   drawer.dataset.open = String(drawerOpen);
   handle.dataset.hasItems = String(activeCount > 0);
   handle.setAttribute("aria-expanded", String(drawerOpen));
-  handle.querySelector(".handle-badge").hidden = activeCount === 0;
-  shadow.querySelector(".head-count").textContent = activeCount
-    ? t(`缺 ${activeCount} 项`, `${activeCount} missing`)
-    : t("无缺料", "All set");
+  const badge = handle.querySelector(".handle-badge");
+  badge.hidden = activeCount === 0;
+  badge.textContent =
+    activeCount > 99 ? "99+" : activeCount ? String(activeCount) : "";
+  const countLabel = activeCount
+    ? t(`待买 ${activeCount} 种`, `${activeCount} pending`)
+    : t("无需采购", "All set");
+  shadow.querySelector(".head-count").textContent = countLabel;
+  handle.title = `${t("购物车（可拖动）", "Shopping cart (drag to move)")} · ${countLabel}`;
+  handle.setAttribute("aria-label", handle.title);
+  const expanded = wideRequested && window.innerWidth > 760;
+  const settingsMode = activeTab === "settings";
+  drawer.dataset.expanded = String(expanded);
+  drawer.dataset.tall = String(wideRequested);
+  drawer.dataset.market = String(marketVisible || marketSessionActive);
+  drawer.dataset.settings = String(settingsMode);
+  drawer.inert = !drawerOpen;
+  const toggle = shadow.querySelector(".expand");
+  toggle.textContent = wideRequested
+    ? t("收窄", "Compact")
+    : t("展开", "Expand");
+  toggle.setAttribute("aria-pressed", String(wideRequested));
+  shadow
+    .querySelector(".settings-toggle")
+    .setAttribute("aria-pressed", String(settingsMode));
+  shadow.querySelector(".workspace").dataset.settings = String(settingsMode);
   for (const button of shadow.querySelectorAll(".tab")) {
     button.dataset.active = String(button.dataset.tab === activeTab);
+    button.setAttribute("aria-pressed", button.dataset.active);
   }
-  const body = shadow.querySelector(".body");
-  let scrollState = null;
-  if (body.dataset.tab !== activeTab) {
-    rememberBodyScroll(body);
-    abandonCartDrag();
-    body.replaceChildren();
-    body.dataset.tab = activeTab;
-    body.scrollTop = cartScrollStates.get(activeTab)?.scrollTop ?? 0;
-    scrollState = cartScrollStates.get(activeTab) ?? null;
-  } else if (activeTab === "cart") {
-    scrollState = captureCartScroll(body);
+  const cart = shadow.querySelector(".cart-pane");
+  const goals = shadow.querySelector(".goal-pane");
+  const train = shadow.querySelector(".train-pane");
+  const options = shadow.querySelector(".settings-pane");
+  cart.hidden = settingsMode || (!expanded && activeTab !== "cart");
+  goals.hidden = settingsMode || (!expanded && activeTab !== "plans");
+  train.hidden = settingsMode || (!expanded && activeTab !== "train");
+  options.hidden = !settingsMode;
+  if (cart.hidden) abandonCartDrag();
+  if (settingsMode) {
+    renderProcurementSettings(options);
+    return;
   }
-  if (activeTab === "plans") renderPlans(body);
-  else if (activeTab === "settings") renderProcurementSettings(body);
-  else renderCart(body, scrollState);
-  if (activeTab === "cart") {
-    cartScrollStates.set("cart", captureCartScroll(body));
+  if (options.childElementCount) options.replaceChildren();
+  if (!goals.hidden) {
+    if (drawerOpen)
+      runtime.api.renderUnifiedGoals?.(goals.querySelector(".unified-goals"));
+    renderPlans(goals.querySelector(".legacy-plans"));
   }
+  if (!train.hidden && drawerOpen) runtime.api.renderUnifiedTrain?.(train);
+  if (!cart.hidden) renderCart(shadow.querySelector(".body"));
+  else {
+    const footer = prepareFooter("summary");
+    const text = footerSummary();
+    if (footer.textContent !== text) footer.textContent = text;
+  }
+}
+
+function footerSummary() {
+  const steps = runtime.api.planning?.getResult?.()?.steps?.length ?? 0;
+  const pending = pendingItems();
+  const first = pending[0];
+  const label = first
+    ? `${first.name}${first.enhancementLevel ? ` +${first.enhancementLevel}` : ""}`
+    : "";
+  const buying =
+    pending.length === 1
+      ? `${t("待买", "Buy")} ${label} ×${exactNumber(first.quantity)}`
+      : pending.length
+        ? t(`待买 ${pending.length} 种`, `${pending.length} pending`)
+        : t("无需采购", "All set");
+  return steps
+    ? `${t(`制作 ${steps} 站`, `${steps} ${steps === 1 ? "stop" : "stops"}`)} · ${buying}`
+    : buying;
 }
 
 function prepareFooter(mode) {
@@ -364,13 +437,19 @@ function createCartRow(key, body) {
     <button class="star">${STAR_ICON}</button>
     <button class="item-icon"></button>
     <button class="item-name"></button>
-    <div class="row-controls"><button class="step" data-step="-1">−</button><input class="qty" inputmode="numeric" aria-label="${t("待购数量", "Quantity")}"><button class="step" data-step="1">＋</button></div>
+    <strong class="cart-total"></strong>
     <button class="delete" title="${t("删除", "Remove")}">×</button>
-    <div class="row-bottom"><span class="owned"></span><span class="price"></span><label class="threshold-wrap">${t("常备", "Min")}<input class="threshold" inputmode="numeric" placeholder="0"></label></div>`;
+    <div class="row-bottom"><span class="owned"></span><span class="price"></span><label class="threshold-wrap">${t("常备", "Min")}<input class="threshold" inputmode="numeric" placeholder="0"></label></div>
+    <span class="projection" hidden></span>
+    <div class="cart-details">
+      <span class="cart-breakdown"></span>
+      <div class="row-controls"><span class="manual-label">${t("额外", "Extra")}</span><button class="step" data-step="-1" aria-label="${t("减少手动数量", "Decrease extra quantity")}">−</button><input class="qty" inputmode="numeric" aria-label="${t("手动购买量", "Extra quantity")}"><button class="step" data-step="1" aria-label="${t("增加手动数量", "Increase extra quantity")}">＋</button></div>
+      <button class="manual-done" type="button">${t("额外已买", "Mark bought")}</button>
+    </div>`;
   const setQuantity = (quantity) => {
     const item = latestCartItem(row);
-    if (item)
-      procurement.setCartItemQuantity(
+    if (item && Number.isSafeInteger(quantity) && quantity >= 0)
+      procurement.setManualQuantity(
         item.itemHrid,
         quantity,
         item.enhancementLevel,
@@ -397,25 +476,32 @@ function createCartRow(key, body) {
   });
   const quantityInput = row.querySelector(".qty");
   quantityInput.addEventListener("change", () => {
-    setQuantity(runtime.api.parseCompactNumber?.(quantityInput.value));
+    setQuantity(parseCompactNumber(quantityInput.value));
+    quantityInput.value = latestCartItem(row)?.allocations?.manual ?? 0;
   });
+  row.querySelector(".manual-done").onclick = () => setQuantity(0);
   for (const step of row.querySelectorAll(".step")) {
     const update = () => {
       const item = latestCartItem(row);
       if (!item) return stopActiveHoldRepeat();
-      setQuantity(item.quantity + Number(step.dataset.step));
+      setQuantity((item.allocations?.manual ?? 0) + Number(step.dataset.step));
     };
     step.addEventListener("click", update);
     installHoldRepeat(step, update);
   }
   row.querySelector(".threshold").addEventListener("change", (event) => {
     const item = latestCartItem(row);
-    if (item)
-      procurement.updateCartItem(item.itemHrid, item.enhancementLevel, {
-        threshold: event.target.value
-          ? runtime.api.parseCompactNumber?.(event.target.value)
-          : null,
-      });
+    if (!item) return;
+    const threshold = event.target.value.trim()
+      ? parseCompactNumber(event.target.value)
+      : 0;
+    if (!Number.isSafeInteger(threshold) || threshold < 0) {
+      event.target.value = item.threshold ?? "";
+      return;
+    }
+    procurement.updateCartItem(item.itemHrid, item.enhancementLevel, {
+      threshold: threshold || null,
+    });
   });
   const dragHandle = row.querySelector(".cart-drag");
   dragHandle.addEventListener("pointerdown", (event) => {
@@ -431,13 +517,40 @@ function createCartRow(key, body) {
   return row;
 }
 
-function updateCartRow(row, item, { marketEnabled, pricesEnabled, price }) {
+function hasPlanningShare(item) {
+  return (item.allocations?.planning ?? 0) > 0;
+}
+
+// Checked goals drive automatic purchases. They can only be removed by editing
+// the plan, whereas other shares can be cleared without changing any goal.
+function canRemoveCartItem(item) {
+  if (!hasPlanningShare(item)) return true;
+  return (
+    item.quantity > item.allocations.planning + (item.allocations.reserve ?? 0)
+  );
+}
+
+function updateCartRow(
+  row,
+  item,
+  { marketEnabled, pricesEnabled, price, material },
+) {
   row.dataset.cartKey = procurement.itemKey(
     item.itemHrid,
     item.enhancementLevel,
   );
+  const remove = row.querySelector(".delete");
+  remove.hidden = !canRemoveCartItem(item);
+  remove.title = hasPlanningShare(item)
+    ? t(
+        "清除额外和临时采购，保留计划及补货",
+        "Clear extras, keep planned purchases and reserves",
+      )
+    : t("删除", "Remove");
+  remove.setAttribute("aria-label", remove.title);
   const star = row.querySelector(".star");
   star.dataset.active = String(Boolean(item.starred));
+  star.setAttribute("aria-pressed", star.dataset.active);
   star.title = t(
     "收藏：买齐后保留并监控常备数量",
     "Favorite: keep and restock",
@@ -456,7 +569,32 @@ function updateCartRow(row, item, { marketEnabled, pricesEnabled, price }) {
   name.textContent = `${item.name}${item.enhancementLevel ? ` +${item.enhancementLevel}` : ""}`;
   const quantity = row.querySelector(".qty");
   const activeElement = row.getRootNode()?.activeElement;
-  if (activeElement !== quantity) quantity.value = item.quantity;
+  const manual = item.allocations?.manual ?? 0;
+  const reserve = item.allocations?.reserve ?? 0;
+  const shortfall = Math.max(0, item.quantity - manual - reserve);
+  if (activeElement !== quantity) quantity.value = manual;
+  row.querySelector(".cart-total").textContent =
+    `${t("待买", "Buy")} ${exactNumber(item.quantity)}`;
+  row.querySelector(".cart-breakdown").textContent =
+    `${t("备料", "Plan")} ${exactNumber(shortfall)} · ${t("补货", "Reserve")} ${exactNumber(reserve)}`;
+  row.querySelector(".cart-breakdown").title = hasPlanningShare(item)
+    ? t(
+        "取消勾选相应计划即可移除其备料需求",
+        "Uncheck the related goal to remove its materials",
+      )
+    : "";
+  const projection = row.querySelector(".projection");
+  projection.hidden = !(
+    material?.required > 0 && Number.isFinite(material.projectedStock)
+  );
+  if (!projection.hidden) {
+    const required = Math.ceil(material.required - 1e-9);
+    const remaining =
+      Math.floor(material.projectedStock + 1e-9) + manual + reserve;
+    projection.textContent = `${t("计划用量", "Plan needs")} ${exactNumber(required)} · ${t("预计剩余", "After production")} ${exactNumber(remaining)}`;
+  }
+  row.querySelector(".manual-done").hidden = !manual;
+  row.querySelector('[data-step="-1"]').disabled = !manual;
   const owned = procurement.getInventoryCount(
     item.itemHrid,
     item.enhancementLevel,
@@ -472,13 +610,23 @@ function updateCartRow(row, item, { marketEnabled, pricesEnabled, price }) {
       ? `${formatNumber(price)} · ${t("计", "total")} ${formatNumber(price * item.quantity)}`
       : "—";
   const thresholdWrap = row.querySelector(".threshold-wrap");
-  thresholdWrap.hidden = !item.starred;
+  thresholdWrap.title = t(
+    "全部计划完成后保留的最低库存",
+    "Minimum inventory after completing the plan",
+  );
   const threshold = row.querySelector(".threshold");
   if (activeElement !== threshold) threshold.value = item.threshold ?? "";
 }
 
 function renderCartFooter({ marketEnabled, settings, total, unpriced }) {
   const footer = prepareFooter("cart");
+  let summary = footer.querySelector(".footer-summary");
+  if (!summary) {
+    summary = document.createElement("span");
+    summary.className = "footer-summary";
+    footer.append(summary);
+  }
+  summary.textContent = footerSummary();
   let totalNode = footer.querySelector(".footer-total");
   let clear = footer.querySelector(".clear");
   if (!totalNode) {
@@ -492,7 +640,7 @@ function renderCartFooter({ marketEnabled, settings, total, unpriced }) {
     clear.className = "clear";
     clear.addEventListener("click", () => {
       stopActiveHoldRepeat();
-      procurement.clearCart();
+      procurement.clearCart({ preservePlanning: true });
     });
     footer.append(clear);
   }
@@ -508,7 +656,17 @@ function renderCartFooter({ marketEnabled, settings, total, unpriced }) {
   small.textContent = unpriced
     ? `${unpriced} ${t("项未估价", "unpriced")}`
     : "";
-  clear.textContent = t("清空未收藏", "Clear");
+  const items = procurement.getCartItems();
+  clear.hidden = !items.some(
+    (item) => !item.starred && canRemoveCartItem(item),
+  );
+  clear.textContent = items.some(hasPlanningShare)
+    ? t("清除临时采购", "Clear extras")
+    : t("清空未收藏", "Clear");
+  clear.title = t(
+    "保留已勾选计划的备料、收藏和最低备货",
+    "Keep planned purchases, favorites and minimum stock",
+  );
 }
 
 function renderCart(body, scrollState = captureCartScroll(body)) {
@@ -519,11 +677,11 @@ function renderCart(body, scrollState = captureCartScroll(body)) {
     const empty = document.createElement("div");
     empty.className = "empty";
     empty.textContent = t(
-      "购物清单还是空的。打开生产或房屋界面，把缺少的材料加入这里。",
-      "Your shopping list is empty. Add missing materials from a production or housing panel.",
+      "暂无待购物品。添加物品，或从计划中汇总缺料。",
+      "No pending items. Add an item or plan a production goal.",
     );
     body.append(empty);
-    prepareFooter("empty");
+    prepareFooter("empty").textContent = footerSummary();
     return;
   }
   body.querySelector(".empty")?.remove();
@@ -538,6 +696,12 @@ function renderCart(body, scrollState = captureCartScroll(body)) {
   );
   const wantedKeys = new Set();
   const desiredRows = [];
+  const materials = new Map(
+    (runtime.api.planning?.getResult?.()?.materials ?? []).map((m) => [
+      m.itemHrid,
+      m,
+    ]),
+  );
   let total = 0;
   let unpriced = 0;
   for (const item of items) {
@@ -553,7 +717,10 @@ function renderCart(body, scrollState = captureCartScroll(body)) {
       if (price > 0) total += price * item.quantity;
       else unpriced += 1;
     }
-    updateCartRow(row, item, { marketEnabled, pricesEnabled, price });
+    const material = item.enhancementLevel
+      ? null
+      : materials.get(item.itemHrid);
+    updateCartRow(row, item, { marketEnabled, pricesEnabled, price, material });
     desiredRows.push(row);
   }
   for (const [key, row] of currentRows) {
@@ -649,18 +816,13 @@ const PLAN_FOOTER_HTML = '<span></span><button class="clear"></button>';
 
 function renderPlans(body) {
   const plans = sortProductionPlans(procurement.getPlans());
-  const footer = prepareFooter(plans.length ? "plans" : "empty");
+  const footer = shadow.querySelector(".legacy-footer");
+  footer.hidden = !plans.length;
   if (!plans.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty";
-    empty.textContent = t(
-      "还没有生产项目。把生产缺料加入购物车时可以同时创建。",
-      "No production projects yet. Create one when adding production materials.",
-    );
-    body.replaceChildren(empty);
+    body.replaceChildren();
+    footer.replaceChildren();
     return;
   }
-  body.querySelector(".empty")?.remove();
   // An inventory or progress update can land between pointerdown and click.
   const rows = new Map(
     [...body.children].map((row) => [row.dataset.planId, row]),
@@ -718,7 +880,7 @@ function renderPlans(body) {
     });
   }
   footer.querySelector("span").textContent =
-    `${t("生产项目", "Projects")} ${plans.length}`;
+    `${t("原有项目", "Existing projects")} ${plans.length}`;
   footer.querySelector(".clear").textContent = t("清空项目", "Clear projects");
 }
 
@@ -730,8 +892,8 @@ const SETTING_SECTIONS = [
       ["upgradeChainEnabled", "升级链材料", "Upgrade-chain materials", "bool"],
       [
         "createPlansByDefault",
-        "默认建立生产项目",
-        "Create projects by default",
+        "制作页默认加入计划",
+        "Add craft goals by default",
         "bool",
       ],
       ["inventorySyncEnabled", "精确库存同步", "Exact inventory sync", "bool"],
@@ -808,16 +970,16 @@ const SETTING_DESCRIPTIONS = {
     "Show materials through upgrade chains",
   ],
   createPlansByDefault: [
-    "加购缺料时同时锁定制作材料",
-    "Create and lock a plan when adding materials",
+    "关闭后仅加购当前材料缺口",
+    "When disabled, add only this recipe’s missing materials",
   ],
   inventorySyncEnabled: [
-    "按服务器库存变化自动扣减清单",
-    "Update the list from live inventory changes",
+    "同步材料缺口，确认购买后才扣减手动加购",
+    "Sync shortages. Only confirmed purchases reduce extras.",
   ],
   autoRestockEnabled: [
-    "收藏物品低于常备数量时自动补单",
-    "Restock favorites below their minimum",
+    "制作后仍需保留的库存，提前加入购物车",
+    "Keep at least this much stock after production.",
   ],
   locateEnabled: [
     "从清单打开市场并定位对应物品",
@@ -1055,14 +1217,29 @@ function createShell(scope) {
   shell.id = HOST_ID;
   shadow = shell.attachShadow({ mode: "open" });
   const style = document.createElement("style");
-  style.textContent = shellStyles();
+  style.textContent = shellStyles() + panelStyles + pickerStyles;
   shadow.innerHTML = `
     <button class="handle" aria-label="${t("购物车（可拖动）", "Shopping cart (drag to move)")}" aria-expanded="false">${CART_ICON}<span class="handle-badge"></span></button>
-    <aside class="drawer" data-open="false" aria-label="${t("购物车", "Shopping cart")}">
+    <aside class="drawer" data-open="false" aria-label="${t("制作与采购", "Production and shopping")}">
       <div class="resize"></div>
-      <header class="header"><div class="title">${t("购物车", "Shopping Cart")}</div><span class="head-count"></span><button class="pin" aria-label="${t("固定展开购物车", "Keep shopping cart open")}" aria-pressed="false">📌</button><button class="close" aria-label="${t("收起", "Collapse")}">»</button></header>
-      <nav class="tabs"><button class="tab" data-tab="cart">${t("清单", "Cart")}</button><button class="tab" data-tab="plans">${t("项目", "Projects")}</button><button class="tab" data-tab="settings">${t("设置", "Settings")}</button></nav>
-      <main class="body"></main>
+      <header class="header">
+        <div class="title">${t("制作与采购", "Production & Shopping")}</div><span class="head-count"></span>
+        <button class="expand"></button>
+        <button class="settings-toggle" aria-label="${t("设置", "Settings")}" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg></button>
+        <button class="pin" aria-label="${t("固定展开购物车", "Keep shopping cart open")}" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7"/></svg></button>
+        <button class="close" aria-label="${t("收起", "Collapse")}">×</button>
+      </header>
+      <nav class="tabs"><button class="tab" data-tab="plans">${t("计划", "Plan")}</button><button class="tab" data-tab="cart">${t("购物车", "Cart")}</button><button class="tab" data-tab="train">${t("火车制作", "Train")}</button></nav>
+      <main class="workspace">
+        <section class="goal-pane"><div class="unified-goals"></div><div class="legacy-footer" hidden></div><div class="legacy-plans"></div></section>
+        <section class="cart-pane">
+          <div class="cart-toolbar"><span>${t("购物车", "Shopping cart")}</span><button class="add-manual" type="button">＋ ${t("添加物品", "Add item")}</button></div>
+          <div class="manual-mount"></div>
+          <div class="body"></div>
+        </section>
+        <section class="train-pane"></section>
+        <section class="settings-pane" hidden></section>
+      </main>
       <footer class="panel-footer"></footer>
     </aside>`;
   shadow.prepend(style);
@@ -1070,6 +1247,26 @@ function createShell(scope) {
   const handle = shadow.querySelector(".handle");
   const drawer = shadow.querySelector(".drawer");
   drawerOpen = Boolean(procurement.getSettings().pinDrawerEnabled);
+  wideRequested = false;
+  activeTab = "cart";
+  marketVisible = false;
+  picker = createItemPicker(shadow, { t, renderItemIcon });
+  runtime.api.pickUnifiedItem = picker.open;
+  runtime.api.openUnifiedPanel = openUnifiedPanel;
+  shadow.querySelector(".add-manual").onclick = pickManualItem;
+  shadow.querySelector(".expand").onclick = () => {
+    wideRequested = !wideRequested;
+    renderShell();
+  };
+  let previousTab = "cart";
+  shadow.querySelector(".settings-toggle").onclick = () => {
+    if (activeTab === "settings") activeTab = previousTab;
+    else {
+      previousTab = activeTab;
+      activeTab = "settings";
+    }
+    renderShell();
+  };
   shadow.querySelector(".pin").addEventListener("click", () => {
     const pinned = !procurement.getSettings().pinDrawerEnabled;
     if (pinned) drawerOpen = true;
@@ -1100,11 +1297,13 @@ function createShell(scope) {
     procurement.setSetting("handleY", parseFloat(handle.style.top));
     if (!moved) {
       if (drawerOpen) closeDrawer();
-      else {
-        drawerOpen = true;
-        renderShell();
-      }
+      else openUnifiedPanel("cart", false);
     }
+  });
+  handle.addEventListener("click", (event) => {
+    if (event.detail !== 0) return;
+    if (drawerOpen) closeDrawer();
+    else openUnifiedPanel("cart", false);
   });
   shadow.querySelector(".close").addEventListener("click", closeDrawer);
   for (const tab of shadow.querySelectorAll(".tab")) {
@@ -1137,6 +1336,11 @@ function createShell(scope) {
   });
   scope.event(window, "resize", renderShell);
   scope.event(document, "keydown", (event) => {
+    if (event.key === "Escape" && shadow?.querySelector(".item-picker")?.open) {
+      event.preventDefault();
+      picker.close();
+      return;
+    }
     if (event.key === "Escape" && drawerOpen) {
       closeDrawer();
     }
@@ -1154,7 +1358,10 @@ function createShell(scope) {
   });
   scope.add(() => {
     abandonCartDrag();
-    cartScrollStates.clear();
+    picker?.close();
+    picker = null;
+    runtime.api.openUnifiedPanel = null;
+    runtime.api.pickUnifiedItem = null;
     shell?.remove();
     shell = null;
     shadow = null;
@@ -1340,8 +1547,10 @@ function calculateEnhancingRequirements(context) {
       enhancementLevel,
     );
     const effectiveOwned = Math.max(0, owned - lockedDetails.total);
-    const cartQuantity =
-      procurement.getCartItem(itemHrid, enhancementLevel)?.quantity ?? 0;
+    const cartQuantity = procurement.getRequirementCartCount(
+      itemHrid,
+      enhancementLevel,
+    );
     return {
       itemHrid,
       enhancementLevel,
@@ -1769,11 +1978,13 @@ function renderProductionProcurement() {
   root.id = PRODUCTION_ID;
   root.dataset.mwitoolsProductionExtension = "true";
   const hasSelectableChain = (chain?.stages?.length ?? 0) > 1;
-  const previousStepMaterials = hasSelectableChain
-    ? procurement.selectUpgradeChainMaterials(chain, [
-        chain.stages[0].actionHrid,
-      ])
-    : materials;
+  const createGoal =
+    !isEnhancing &&
+    settings.createPlansByDefault &&
+    Boolean(
+      runtime.api.planning?.addCraftGoal &&
+      runtime.api.getExpectedOutputs?.(direct.detail)?.length,
+    );
   let stageInputs = [];
   const summary = document.createElement("div");
   summary.className = "mwi-procurement-summary-line";
@@ -1799,7 +2010,7 @@ function renderProductionProcurement() {
   add.type = "button";
   const selectedMaterials = () => {
     if (!hasSelectableChain || !chainModeInput?.checked) {
-      return previousStepMaterials;
+      return materials;
     }
     return procurement.selectUpgradeChainMaterials(
       chain,
@@ -1819,53 +2030,67 @@ function renderProductionProcurement() {
     summaryState.innerHTML = missing.length
       ? `${t("缺少", "Missing")} <strong>${missing.length}</strong> ${materialNoun(missing.length)} · ${t("建议准备已包含安全余量", "Suggested amounts include a safety margin")}`
       : t("材料充足", "Materials ready");
-    const canCreateProject =
-      !isEnhancing &&
-      settings.createPlansByDefault &&
-      scopedMaterials.some(
-        (material) => material.purchasable && material.suggested > 0,
-      ) &&
-      !procurement.hasMatchingPlan(
-        context.actionHrid,
-        context.count,
-        scopedMaterials,
-      );
     root.hidden = Boolean(
       !missing.length && runtime.settings.get("hideReadyProductionShortage"),
     );
-    add.disabled = !canCreateProject && addable.length === 0;
-    add.textContent = addable.length
-      ? t("加入购物清单", "Add to shopping list")
-      : canCreateProject
-        ? t("建立制作项目", "Create production project")
+    if (createGoal) {
+      add.disabled = Boolean(
+        chainModeInput?.checked && !stageInputs.some((input) => input.checked),
+      );
+      add.textContent = t("加入计划", "Add to plan");
+    } else {
+      add.disabled = !addable.length;
+      add.textContent = addable.length
+        ? t("加入购物清单", "Add to shopping list")
         : t("已在清单中", "Already listed");
+    }
   };
   chainModeInput?.addEventListener("change", updateSummary);
   add.addEventListener("click", () => {
     const scopedMaterials = selectedMaterials();
-    const project =
-      !isEnhancing && settings.createPlansByDefault
-        ? procurement.createPlan(
-            context.actionHrid,
-            context.count,
-            scopedMaterials,
-          )
-        : null;
-    const result = project
-      ? procurement.addProjectRequirementsToCart(project.id)
-      : procurement.addRequirementsToCart(
-          scopedMaterials,
-          isEnhancing ? "enhancing" : "production",
+    if (createGoal) {
+      const first = chainModeInput?.checked
+        ? stageInputs.findIndex((input) => input.checked)
+        : 0;
+      if (first < 0) return;
+      const stage = chain?.stages?.[first];
+      const goal = runtime.api.planning.addCraftGoal(
+        stage?.actionHrid ?? context.actionHrid,
+        stage?.count ?? context.count,
+      );
+      if (!goal) {
+        showToast(
+          t("暂时无法建立制作目标", "Could not create a production goal"),
         );
+        return;
+      }
+      if (chainModeInput?.checked) {
+        for (const input of stageInputs.slice(first + 1)) {
+          const detail =
+            runtime.state.initData_actionDetailMap?.[input.dataset.action];
+          const id = runtime.api.getExpectedOutputs?.(detail)?.[0]?.itemHrid;
+          if (id)
+            runtime.api.planning.setNodePolicy(
+              goal.id,
+              id,
+              input.checked ? "train" : "buy",
+            );
+        }
+      }
+      openUnifiedPanel("plans", true);
+      return;
+    }
+    const result = procurement.addRequirementsToCart(
+      scopedMaterials,
+      isEnhancing ? "enhancing" : "production",
+    );
     showToast(
       result.added
         ? t(
             `已加入 ${result.added} 种材料`,
             `Added ${result.added} ${materialNoun(result.added)}`,
           )
-        : project && !project.reused
-          ? t("已建立制作项目", "Production project created")
-          : t("没有新的缺料", "No new shortages"),
+        : t("没有新的缺料", "No new shortages"),
     );
   });
   summary.append(add);
@@ -2095,6 +2320,53 @@ function extractHouseRequirementsFromFiber(modal) {
     : null;
 }
 
+function resolveHouseTarget(modal, requirements) {
+  const rooms = runtime.state.initData_houseRoomDetailMap;
+  if (!rooms) return null;
+  const owned = runtime.state.initData_characterHouseRoomMap ?? {};
+  const levelFor = (id) =>
+    Number(
+      owned[id]?.level ??
+        Object.values(owned).find((room) => room.houseRoomHrid === id)?.level ??
+        0,
+    ) + 1;
+  // Match the actual next upgrade cost, not just the shared icon or material.
+  const candidates = Object.keys(rooms).filter((id) => {
+    const costs = rooms[id]?.upgradeCostsMap?.[levelFor(id)];
+    if (!costs) return false;
+    const entries = Object.values(costs);
+    return (
+      entries.length === requirements.length &&
+      requirements.every((input) =>
+        entries.some(
+          (cost) =>
+            cost.itemHrid === input.itemHrid &&
+            Number(cost.count) === Number(input.count),
+        ),
+      )
+    );
+  });
+  let targetHrid = candidates.length === 1 ? candidates[0] : null;
+  if (!targetHrid) {
+    let fiber = findReactFiber(modal);
+    for (
+      let depth = 0;
+      fiber && depth < 12 && !targetHrid;
+      depth++, fiber = fiber.return
+    ) {
+      const props = fiber.memoizedProps;
+      const id =
+        props?.houseRoomHrid ??
+        props?.houseRoomDetail?.hrid ??
+        fiber.memoizedState?.houseRoomHrid;
+      if (candidates.includes(id)) targetHrid = id;
+    }
+  }
+  return targetHrid
+    ? { kind: "house", targetHrid, target: levelFor(targetHrid) }
+    : null;
+}
+
 function renderHouseProcurement(modal = findActiveHouseModal()) {
   if (!modal) return;
   const requirements =
@@ -2111,9 +2383,10 @@ function renderHouseProcurement(modal = findActiveHouseModal()) {
       input.enhancementLevel,
     );
     const suggested = Math.ceil(Number(input.count) || 0);
-    const cartQuantity =
-      procurement.getCartItem(input.itemHrid, input.enhancementLevel)
-        ?.quantity ?? 0;
+    const cartQuantity = procurement.getRequirementCartCount(
+      input.itemHrid,
+      input.enhancementLevel,
+    );
     return {
       itemHrid: procurement.normalizeItemHrid(input.itemHrid),
       enhancementLevel: Number(input.enhancementLevel) || 0,
@@ -2126,8 +2399,20 @@ function renderHouseProcurement(modal = findActiveHouseModal()) {
         procurement.normalizeItemHrid(input.itemHrid) !== "/items/coin",
     };
   });
+  const houseGoal = resolveHouseTarget(modal, requirements);
+  const existingGoal =
+    houseGoal &&
+    runtime.api.planning
+      ?.getGoals()
+      .find(
+        (goal) =>
+          goal.kind === "house" && goal.targetHrid === houseGoal.targetHrid,
+      );
   const signature = JSON.stringify([
     "housing",
+    houseGoal,
+    existingGoal?.enabled,
+    existingGoal?.target,
     runtime.config.isZH,
     materials.map((material) => [
       material.itemHrid,
@@ -2162,7 +2447,24 @@ function renderHouseProcurement(modal = findActiveHouseModal()) {
     ? t("加入购物清单", "Add to shopping list")
     : t("已在清单中", "Already listed");
   add.disabled = addable.length === 0;
+  if (houseGoal && runtime.api.planning) {
+    add.disabled = false;
+    add.textContent =
+      existingGoal?.enabled && existingGoal.target >= houseGoal.target
+        ? t("查看计划", "View plan")
+        : t("加入计划", "Add to plan");
+  }
   add.addEventListener("click", () => {
+    if (houseGoal && runtime.api.planning) {
+      if (existingGoal)
+        runtime.api.planning.updateGoal(existingGoal.id, {
+          target: Math.max(existingGoal.target, houseGoal.target),
+          enabled: true,
+        });
+      else runtime.api.planning.upsertGoal({ ...houseGoal, policy: "buy" });
+      openUnifiedPanel("plans", true);
+      return;
+    }
     const result = procurement.addRequirementsToCart(materials, "housing");
     showToast(
       result.added
@@ -2244,7 +2546,10 @@ function beginMarketSession(
   } else if (!marketSessionRestoreNavTarget && restoreNavTarget) {
     marketSessionRestoreNavTarget = restoreNavTarget;
   }
+  wideRequested = false;
+  activeTab = "cart";
   marketSessionActive = true;
+  renderShell();
   marketSessionRequiresModal = requiresModal;
   marketSessionStartedAt = Date.now();
   marketSessionModalSeen = false;
@@ -2435,7 +2740,7 @@ function isCurrentMarketItem(item) {
 }
 
 function removeCartItemAndAdvance(item) {
-  if (!item) return false;
+  if (!item || !canRemoveCartItem(item)) return false;
   const ordered = pendingItems();
   const key = procurement.itemKey(item.itemHrid, item.enhancementLevel);
   const currentIndex = ordered.findIndex(
@@ -2447,8 +2752,10 @@ function removeCartItemAndAdvance(item) {
   const removed = procurement.removeFromCart(
     item.itemHrid,
     item.enhancementLevel,
+    { preservePlanning: true },
   );
-  if (!removed.ok || !shouldAdvance) return removed.ok;
+  if (!removed.ok || !shouldAdvance || hasPlanningShare(item))
+    return removed.ok;
   const remaining = pendingItems();
   if (!remaining.length) {
     clearMarketUi({ closeModal: true });
@@ -2542,22 +2849,38 @@ function prefillPurchaseModal() {
   for (const modal of document.querySelectorAll(
     '[class*="MarketplacePanel_modalContent"]',
   )) {
-    if (modal.dataset.mwitoolsProcurementPrefilled) continue;
     const header =
       modal.querySelector('[class*="MarketplacePanel_header"]')?.textContent ??
       "";
     if (!/立即购买|购买挂牌|购买订单|buy|purchase/i.test(header)) continue;
-    const use = modal.querySelector("svg use");
+    const use =
+      modal.querySelector('[class*="Item_itemContainer"] svg use') ??
+      modal.querySelector("svg use");
     const href =
       use?.getAttribute("href") ?? use?.getAttribute("xlink:href") ?? "";
-    const itemHrid = procurement.normalizeItemHrid(href.split("#").at(-1));
-    const item = procurement
-      .getCartItems()
-      .find((candidate) => candidate.itemHrid === itemHrid);
+    const itemHrid = itemHridFromSpriteHref(href);
+    if (!itemHrid) continue;
+    const levelText = modal.querySelector(
+      '[class*="enhancementLevel"],[class*="EnhancementLevel"]',
+    )?.textContent;
+    const shownLevel =
+      levelText?.match(/\d+/)?.[0] ?? header.match(/\+(\d+)\b/)?.[1];
+    const level =
+      shownLevel !== undefined
+        ? Number(shownLevel)
+        : currentMarketTarget === itemHrid
+          ? currentMarketLevel
+          : 0;
+    const item = procurement.getCartItem(itemHrid, level);
     const input = modal.querySelector(
       '[class*="MarketplacePanel_quantityInputs"] input',
     );
     if (!item?.quantity || !input) continue;
+    const key = procurement.itemKey(itemHrid, level);
+    // Reused market dialogs can display another item/level. For the same target
+    // preserve player edits instead of writing on every inventory tick.
+    if (input.dataset.mwitoolsProcurementPrefilled === key) continue;
+    input.dataset.mwitoolsProcurementPrefilled = key;
     const setter = Object.getOwnPropertyDescriptor(
       window.HTMLInputElement.prototype,
       "value",
@@ -2566,7 +2889,6 @@ function prefillPurchaseModal() {
     if (!setter) input.value = String(item.quantity);
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    modal.dataset.mwitoolsProcurementPrefilled = "true";
   }
 }
 
@@ -2623,7 +2945,10 @@ function renderMarketNav(panel) {
   }
   const progressText = t(`待购 ${items.length}`, `${items.length} pending`);
   const rowModels = rows.map((item) => {
-    const itemName = procurement.resolveItemName(item.itemHrid) || item.name;
+    const baseName = procurement.resolveItemName(item.itemHrid) || item.name;
+    const itemName = item.enhancementLevel
+      ? `${baseName} +${item.enhancementLevel}`
+      : baseName;
     const quantity = item.done
       ? t("已完成", "Completed")
       : exactNumber(item.quantity);
@@ -2645,7 +2970,12 @@ function renderMarketNav(panel) {
       procurement.itemKey(item.itemHrid, item.enhancementLevel) === currentKey,
   );
   const nextText = t("下一项 ›", "Next ›");
-  const removeText = t("删除当前", "Remove");
+  const removeText =
+    !currentItem || !canRemoveCartItem(currentItem)
+      ? ""
+      : hasPlanningShare(currentItem)
+        ? t("清除额外采购", "Clear extras")
+        : t("删除当前", "Remove");
   const renderSignature = JSON.stringify({
     progressText,
     nextText,
@@ -2705,7 +3035,7 @@ function renderMarketNav(panel) {
     const removeButton = document.createElement("button");
     removeButton.className = "mwi-procurement-nav-remove";
     removeButton.textContent = removeText;
-    removeButton.hidden = !currentItem;
+    removeButton.hidden = !removeText;
     removeButton.addEventListener("click", () => {
       if (currentItem) removeCartItemAndAdvance(currentItem);
     });
@@ -2727,6 +3057,14 @@ function renderMarketNav(panel) {
 
 function updateMarketUi(scroll = false) {
   const panel = findMarketPanel();
+  if (Boolean(panel) !== marketVisible) {
+    marketVisible = Boolean(panel);
+    if (marketVisible) {
+      activeTab = "cart";
+      wideRequested = false;
+    }
+    renderShell();
+  }
   if (!panel) {
     const waitingForModal =
       marketSessionActive &&
@@ -2790,6 +3128,7 @@ function handleShortcut(event) {
 function subscribeProcurement(scope) {
   const rerender = ({ reason, added, plans } = {}) => {
     if (
+      !drawerOpen &&
       reason === "add" &&
       Number(added) > 0 &&
       procurement.getSettings().autoExpandOnAddEnabled
@@ -2805,6 +3144,22 @@ function subscribeProcurement(scope) {
   };
   scope.add(procurement.on("cart:change", rerender));
   scope.add(procurement.on("plan:change", rerender));
+  scope.add(procurement.on("planning:change", rerender));
+  scope.add(procurement.on("planning:refresh", renderShell));
+  scope.add(procurement.on("train:change", renderShell));
+  scope.add(
+    procurement.on("train:navigate", () => {
+      if (!drawerOpen) return;
+      // Leave the centered game dialog accessible, including the queue and
+      // shop confirmation buttons. Temporarily hiding must not unpin the cart.
+      wideRequested = false;
+      activeTab = "train";
+      const sideSpace = (window.innerWidth - 760) / 2;
+      if (sideSpace < procurement.getSettings().drawerWidth + 16)
+        drawerOpen = false;
+      renderShell();
+    }),
+  );
   scope.add(procurement.on("inventory:change", rerender));
   scope.add(
     procurement.on("settings:change", ({ id, value }) => {

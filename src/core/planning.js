@@ -3,7 +3,7 @@ import { itemName } from "./localization.js";
 
 const MAX_DEPTH = 40;
 const EPSILON = 1e-9;
-const POLICIES = new Set(["chain", "single", "buy"]);
+const POLICIES = new Set(["train", "chain", "single", "buy"]);
 const procurement = runtime.api.procurement;
 
 let calculationRevision = 0;
@@ -12,14 +12,12 @@ let cachedRevision = -1;
 let cachedResult = null;
 let lastResult = null;
 let lastCalculatedAt = null;
-let decisionResult = null;
-let decisionCalculatedAt = null;
-let decisionInventorySnapshot = null;
+let publishing = false;
 let recipeCache = new Map();
 
 function positiveInteger(value, fallback = 1) {
   const number = Math.ceil(Number(value) || 0);
-  return number > 0 ? number : fallback;
+  return Number.isSafeInteger(number) && number > 0 ? number : fallback;
 }
 
 function normalizePolicy(value, fallback = "chain") {
@@ -39,17 +37,36 @@ function maxHouseLevel(houseRoomHrid) {
 }
 
 function normalizeGoal(value) {
-  const kind = value?.kind === "house" ? "house" : "item";
+  const kind = ["house", "craft"].includes(value?.kind) ? value.kind : "item";
   const targetHrid = String(value?.targetHrid ?? value?.hrid ?? "").trim();
   if (!targetHrid) return null;
   const maximum = kind === "house" ? maxHouseLevel(targetHrid) : Infinity;
-  if (kind === "house" && maximum <= 0) return null;
+  // Do not drop saved rooms before the game has finished sending its catalogue.
+  if (
+    kind === "house" &&
+    maximum <= 0 &&
+    runtime.state.initData_houseRoomDetailMap?.[targetHrid]
+  )
+    return null;
+  const target = Math.min(positiveInteger(value?.target), maximum || Infinity);
   return {
     id: value?.id ?? `${kind}:${targetHrid}`,
     kind,
     targetHrid,
-    target: Math.min(positiveInteger(value?.target), maximum),
-    policy: normalizePolicy(value?.policy),
+    target,
+    ...(kind === "craft"
+      ? {
+          actionHrid: value.actionHrid,
+          progress: Math.max(0, Number(value.progress) || 0),
+          ...(value.enabled === false && Array.isArray(value.queuedIds)
+            ? { queuedIds: value.queuedIds.map(String) }
+            : {}),
+        }
+      : {}),
+    policy: normalizePolicy(
+      value?.policy,
+      kind === "craft" ? "train" : "chain",
+    ),
     enabled: value?.enabled !== false,
     createdAt: value?.createdAt ?? new Date().toISOString(),
     updatedAt: value?.updatedAt ?? new Date().toISOString(),
@@ -88,15 +105,7 @@ function invalidate() {
   recipeCache = new Map();
 }
 
-function clearDecisionResult() {
-  decisionResult = null;
-  decisionCalculatedAt = null;
-  decisionInventorySnapshot = null;
-}
-
 function saveState(state, reason) {
-  invalidate();
-  if (reason === "goal") clearDecisionResult();
   return procurement.setPlanningData(state, reason);
 }
 
@@ -104,7 +113,92 @@ function getGoals() {
   return getState().goals;
 }
 
+// A native production input counts actions. The planner's item picker counts
+// finished units. Keep both entry points in units once the goal has been saved.
+function addCraftGoal(actionHrid, count, { units = false, itemHrid } = {}) {
+  const detail = runtime.state.initData_actionDetailMap?.[actionHrid];
+  const output = runtime.api
+    .getExpectedOutputs?.(detail)
+    ?.find((row) => !itemHrid || row.itemHrid === itemHrid);
+  const targetHrid = procurement.normalizeItemHrid(output?.itemHrid);
+  const amount = positiveInteger(count, 0);
+  if (!detail || !targetHrid || !amount || !(output.count > 0)) return null;
+  const state = getState();
+  const previous = state.goals.find(
+    (g) => g.kind === "craft" && g.targetHrid === targetHrid,
+  );
+  const add = units ? amount : Math.ceil(amount * output.count - EPSILON);
+  const total = (previous?.target ?? 0) + add;
+  if (!Number.isSafeInteger(total) || total <= 0) return null;
+  const goal = normalizeGoal({
+    kind: "craft",
+    actionHrid,
+    targetHrid,
+    policy: "train",
+    ...previous,
+    target: total,
+    enabled: true,
+    updatedAt: new Date().toISOString(),
+  });
+  if (previous) state.goals[state.goals.indexOf(previous)] = goal;
+  else state.goals.push(goal);
+  saveState(state, "goal");
+  return goal;
+}
+
+function recordCraftProgress({ actionHrid, count, payload }) {
+  if (!(count > 0)) return;
+  const state = getState();
+  const completedId =
+    payload?.endCharacterAction?.id ??
+    payload?.characterAction?.id ??
+    payload?.id;
+  const goal = state.goals.find(
+    (g) =>
+      g.kind === "craft" &&
+      (g.enabled ||
+        (completedId != null && g.queuedIds?.includes(String(completedId)))) &&
+      g.actionHrid === actionHrid &&
+      g.progress < g.target,
+  );
+  if (!goal) return;
+  const detail = runtime.state.initData_actionDetailMap?.[actionHrid];
+  const output = runtime.api
+    .getExpectedOutputs?.(detail)
+    ?.find((row) => row.itemHrid === goal.targetHrid);
+  if (!output) return;
+  const received = payload?.endCharacterItems?.find(
+    (row) =>
+      row.itemHrid === goal.targetHrid &&
+      row.itemLocationHrid === "/item_locations/inventory" &&
+      !Number(row.enhancementLevel),
+  );
+  const delta =
+    Number(received?.count) - procurement.getInventoryCount(goal.targetHrid, 0);
+  const produced =
+    delta > 0 ? delta : Math.max(1, Math.round(count * output.count));
+  goal.progress = Math.min(goal.target, goal.progress + produced);
+  goal.updatedAt = new Date().toISOString();
+  saveState(state, "progress");
+}
+
+function moveGoal(id, direction) {
+  const state = getState();
+  const index = state.goals.findIndex((g) => g.id === id);
+  const to = index + Math.sign(direction);
+  if (index < 0 || to < 0 || to >= state.goals.length || index === to)
+    return false;
+  state.goals.splice(to, 0, ...state.goals.splice(index, 1));
+  saveState(state, "order");
+  return true;
+}
+
 function upsertGoal(value) {
+  if (value?.kind === "craft")
+    return addCraftGoal(value.actionHrid, value.target, {
+      units: true,
+      itemHrid: value.targetHrid,
+    });
   const state = getState();
   const goal = normalizeGoal({
     ...value,
@@ -117,10 +211,12 @@ function upsertGoal(value) {
     (entry) => entry.kind === goal.kind && entry.targetHrid === goal.targetHrid,
   );
   if (index >= 0) {
-    goal.id = state.goals[index].id;
-    goal.createdAt = state.goals[index].createdAt;
+    const previous = state.goals[index];
+    goal.id = previous.id;
+    goal.createdAt = previous.createdAt;
+    if (value.policy == null) goal.policy = previous.policy;
+    if (goal.policy !== previous.policy) delete state.overrides[goal.id];
     state.goals[index] = goal;
-    delete state.overrides[goal.id];
   } else {
     state.goals.push(goal);
   }
@@ -140,6 +236,18 @@ function updateGoal(id, patch) {
     updatedAt: new Date().toISOString(),
   });
   if (!next) return false;
+  // Pausing supplies leaves accepted game actions running. Credit those IDs
+  // only, so unrelated crafts made while paused do not advance this goal.
+  if (previous.kind === "craft" && previous.enabled && !next.enabled) {
+    next.queuedIds = (runtime.state.currentActionsHridList ?? [])
+      .filter(
+        (action) =>
+          action.id != null &&
+          action.actionHrid === previous.actionHrid &&
+          !action.isDone,
+      )
+      .map((action) => String(action.id));
+  }
   state.goals[index] = next;
   if (Object.hasOwn(patch ?? {}, "policy")) {
     delete state.overrides[id];
@@ -155,7 +263,6 @@ function removeGoal(id) {
   state.goals = next;
   delete state.overrides[id];
   saveState(state, "goal");
-  reconcilePlanningCart(calculate());
   return true;
 }
 
@@ -203,7 +310,6 @@ function setNodePolicy(goalId, itemHrid, policy) {
     state.overrides[goalId][item] = normalizePolicy(policy);
   }
   saveState(state, "node-policy");
-  updateDecisionPolicy(goalId, item, getNodePolicy(goalId, item));
   return true;
 }
 
@@ -269,8 +375,10 @@ function findShopRecipe(itemHrid) {
   return matches[0] ?? null;
 }
 
-function findProductionRecipe(itemHrid) {
-  const actionHrid = runtime.api.resolveProductionActionByItemHrid?.(itemHrid);
+function findProductionRecipe(itemHrid, preferredAction) {
+  const actionHrid =
+    preferredAction ??
+    runtime.api.resolveProductionActionByItemHrid?.(itemHrid);
   if (!actionHrid) return null;
   const profile = runtime.api.getActionProductionProfile?.(actionHrid);
   if (profile?.status !== "complete") return null;
@@ -294,7 +402,8 @@ function findProductionRecipe(itemHrid) {
     : null;
 }
 
-function recipeFor(itemHrid) {
+function recipeFor(itemHrid, preferredAction) {
+  if (preferredAction) return findProductionRecipe(itemHrid, preferredAction);
   const item = procurement.normalizeItemHrid(itemHrid);
   if (!recipeCache.has(item)) {
     recipeCache.set(item, findProductionRecipe(item) ?? findShopRecipe(item));
@@ -352,18 +461,72 @@ function allocatePool(entries, available, field) {
   return buyUsed + otherUsed;
 }
 
-function calculateFresh({ inventorySnapshot = null } = {}) {
+function trainRecipe(itemHrid, recipe) {
+  const train = runtime.api.trainPlanning;
+  const upgrade = train?.findUpgradeActionToItem(itemHrid);
+  if (upgrade)
+    return findProductionRecipe(itemHrid, upgrade.actionHrid) ?? recipe;
+  const offer = train?.findCoinShopOffer(itemHrid);
+  const ask = Number(runtime.api.getAskPrice?.(itemHrid, 0));
+  if (!offer || (ask > 0 && offer.unitPrice > ask)) return recipe;
+  return {
+    kind: "exchange",
+    id: offer.shopHrid,
+    outputCount: offer.rewardCount,
+    costs: [
+      { itemHrid: "/items/coin", count: offer.unitPrice * offer.rewardCount },
+    ],
+  };
+}
+
+// Traverse the actual recipe dependencies, then preserve player order among
+// independent targets. The same produced item may feed several later steps.
+function orderSteps(steps, goals) {
+  const producers = new Map(steps.map((step) => [step.itemHrid, step]));
+  const sorted = [],
+    seen = new Set();
+  function visit(step) {
+    if (!step || seen.has(step.key)) return;
+    seen.add(step.key);
+    for (const input of step.inputs) {
+      const producer = producers.get(input);
+      if (
+        producer &&
+        [...producer.sourceIds].some((id) => step.sourceIds.has(id))
+      )
+        visit(producer);
+    }
+    sorted.push({
+      ...step,
+      inputs: [...step.inputs],
+      sourceIds: [...step.sourceIds],
+    });
+  }
+  for (const goal of goals) {
+    for (const step of steps) if (step.sourceIds.has(goal.id)) visit(step);
+  }
+  return sorted;
+}
+
+function calculateFresh() {
   calculationCount += 1;
   const state = getState();
-  const goals = state.goals
-    .filter((goal) => goal.enabled)
-    .sort(
-      (left, right) =>
-        left.kind.localeCompare(right.kind) ||
-        left.targetHrid.localeCompare(right.targetHrid),
-    );
+  const goals = state.goals.filter((goal) => goal.enabled);
+  const craftActions = new Map(
+    goals
+      .filter((g) => g.kind === "craft")
+      .map((g) => [g.targetHrid, g.actionHrid]),
+  );
+  const reserved = new Map();
+  if (procurement.getSettings().autoRestockEnabled) {
+    for (const row of procurement.getCartItems()) {
+      if (row.starred && row.threshold > 0 && !row.enhancementLevel)
+        reserved.set(row.itemHrid, row.threshold);
+    }
+  }
   const inventoryPool = new Map();
   const virtualPool = new Map();
+  const retained = new Map();
   const decisions = new Map();
   const steps = new Map();
   const materials = new Map();
@@ -371,11 +534,9 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
   let pending = [];
 
   const supplyFor = (itemHrid) => {
-    const key = procurement.itemKey(itemHrid, 0);
-    if (inventorySnapshot) {
-      return inventorySnapshot.get(key) ?? { owned: 0, projectInventory: 0 };
-    }
-    const owned = procurement.getInventoryCount(itemHrid, 0);
+    const owned =
+      procurement.getProjectedInventoryCount?.(itemHrid, 0) ??
+      procurement.getInventoryCount(itemHrid, 0);
     return {
       owned,
       projectInventory: procurement.getProjectReservedInventory(itemHrid, 0),
@@ -401,6 +562,7 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
     inheritedPolicy,
     lineage,
     depth,
+    fresh = false,
   }) => {
     const item = procurement.normalizeItemHrid(itemHrid);
     const count = Math.max(0, Number(amount) || 0);
@@ -408,6 +570,7 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
     pending.push({
       itemHrid: item,
       amount: count,
+      fresh,
       goalId,
       inheritedPolicy: normalizePolicy(inheritedPolicy),
       lineage: [...(lineage ?? [])],
@@ -419,6 +582,7 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
     if (!recipe) return;
     const decision = decisions.get(entry.itemHrid) ?? {
       itemHrid: entry.itemHrid,
+      recipeKind: recipe.kind,
       outputCount: recipe.outputCount,
       policies: new Set(),
       branches: new Map(),
@@ -483,6 +647,7 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
       id: recipe.id,
       itemHrid,
       requiredOutput: 0,
+      inputs: new Set(),
       actionCount: 0,
       outputCount: recipe.outputCount,
       sourceIds: new Set(),
@@ -491,13 +656,15 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
     step.actionCount += actionCount;
     entries.forEach((entry) => step.sourceIds.add(entry.goalId));
     steps.set(key, step);
+    return step;
   };
 
   for (const goal of goals) {
-    if (goal.kind === "item") {
+    if (goal.kind !== "house") {
       addPending({
         itemHrid: goal.targetHrid,
-        amount: goal.target,
+        amount: goal.target - (goal.progress ?? 0),
+        fresh: goal.kind === "craft",
         goalId: goal.id,
         inheritedPolicy: goal.policy,
         lineage: [],
@@ -549,9 +716,33 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
           });
         }
       }
+      const preferred = entries.some((e) => e.fresh)
+        ? craftActions.get(itemHrid)
+        : undefined;
+      let recipe = recipeFor(itemHrid, preferred);
+      if (!preferred && entries.some((entry) => entry.policy === "train"))
+        recipe = trainRecipe(itemHrid, recipe);
+      if (preferred && !recipe)
+        warnings.push({ type: "unavailable", itemHrid });
+      // A holding target and a stock minimum describe units that stay in
+      // inventory. The same finished units satisfy both after production.
+      const finished = recipe
+        ? (entries.find((entry) => entry.fresh)?.amount ?? 0)
+        : 0;
+      const holding = entries.find(
+        (entry) => !entry.fresh && !entry.lineage.length,
+      );
+      if (holding && finished) {
+        holding.virtualUsed = Math.min(holding.amount, finished);
+        holding.remaining -= holding.virtualUsed;
+      }
+      if (holding || finished)
+        retained.set(itemHrid, Math.max(holding?.amount ?? 0, finished));
       const key = procurement.itemKey(itemHrid, 0);
+      // Own finished products never replace a request to make additional units.
+      const reusable = entries.filter((entry) => !entry.fresh);
       const inventoryUsed = allocatePool(
-        entries,
+        reusable,
         inventoryFor(itemHrid),
         "inventoryUsed",
       );
@@ -560,7 +751,7 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
         Math.max(0, inventoryFor(itemHrid) - inventoryUsed),
       );
       const virtualUsed = allocatePool(
-        entries,
+        reusable,
         Math.max(0, virtualPool.get(itemHrid) ?? 0),
         "virtualUsed",
       );
@@ -569,7 +760,6 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
         Math.max(0, (virtualPool.get(itemHrid) ?? 0) - virtualUsed),
       );
 
-      const recipe = recipeFor(itemHrid);
       entries.forEach((entry) => recordDecision(entry, recipe));
       const produced = entries.filter(
         (entry) =>
@@ -580,6 +770,7 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
       );
       for (const entry of entries) {
         if (entry.forcedLeaf) recordLeaf(entry, "cycle");
+        else if (entry.fresh && !recipe) continue;
         else if (entry.policy === "buy") recordLeaf(entry, "buy");
         else if (!recipe) recordLeaf(entry, "leaf");
       }
@@ -592,7 +783,13 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
         1,
         Math.ceil(totalRemaining / recipe.outputCount - EPSILON),
       );
-      addStep(recipe, itemHrid, totalRemaining, actionCount, produced);
+      const step = addStep(
+        recipe,
+        itemHrid,
+        totalRemaining,
+        actionCount,
+        produced,
+      );
       const producedTarget = actionCount * recipe.outputCount;
       virtualPool.set(
         itemHrid,
@@ -617,7 +814,16 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
           );
         }
       }
+      const upgradeInput =
+        runtime.state.initData_actionDetailMap?.[recipe.id]?.upgradeItemHrid;
       for (const material of requirements ?? []) {
+        // Refining consumes the player's selected cape, never procure a second one.
+        if (
+          material.itemHrid === upgradeInput &&
+          material.purchasable === false
+        )
+          continue;
+        step.inputs.add(material.itemHrid);
         for (const entry of produced) {
           addPending({
             itemHrid: material.itemHrid,
@@ -625,7 +831,14 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
               Math.max(0, Number(material.suggested) || 0) *
               (entry.remaining / totalRemaining),
             goalId: entry.goalId,
-            inheritedPolicy: entry.policy === "single" ? "buy" : "chain",
+            inheritedPolicy:
+              entry.policy === "train"
+                ? upgradeInput === material.itemHrid
+                  ? "train"
+                  : "buy"
+                : entry.policy === "single"
+                  ? "buy"
+                  : "chain",
             lineage: [...entry.lineage, itemHrid],
             depth: entry.depth + 1,
           });
@@ -634,9 +847,32 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
     }
   }
 
-  const resultSteps = [...steps.values()]
-    .map((step) => ({ ...step, sourceIds: [...step.sourceIds] }))
-    .sort((left, right) => left.itemHrid.localeCompare(right.itemHrid));
+  const resultSteps = orderSteps([...steps.values()], goals);
+  // Keep the minimum quantity after all enabled goals have consumed stock.
+  // This also covers inventory consumed entirely by a self-produced branch.
+  const projectedStock = (itemHrid) =>
+    inventoryFor(itemHrid) +
+    (virtualPool.get(itemHrid) ?? 0) +
+    (retained.get(itemHrid) ?? 0);
+  for (const [itemHrid, threshold] of reserved) {
+    if (!inventoryPool.has(procurement.itemKey(itemHrid, 0))) continue;
+    const deficit = Math.max(
+      0,
+      Math.ceil(threshold - projectedStock(itemHrid) - EPSILON),
+    );
+    if (!materials.has(itemHrid))
+      materials.set(itemHrid, {
+        itemHrid,
+        required: 0,
+        inventoryUsed: 0,
+        virtualUsed: 0,
+        sourceIds: new Set(),
+        lineages: new Set(),
+        reasons: new Set(["reserve"]),
+        branches: new Map(),
+      });
+    materials.get(itemHrid).reserveShortage = deficit;
+  }
   const actionsByItem = new Map();
   for (const step of resultSteps) {
     actionsByItem.set(
@@ -658,6 +894,7 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
         );
       return {
         itemHrid: decision.itemHrid,
+        recipeKind: decision.recipeKind,
         name: itemName(decision.itemHrid),
         requiredOutput: branches.reduce(
           (sum, branch) => sum + branch.requiredOutput,
@@ -695,12 +932,11 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
       );
       const remainingShortage = Math.max(
         0,
-        Math.ceil(requiredAfterSupply - EPSILON),
+        Math.ceil(requiredAfterSupply - EPSILON) + (entry.reserveShortage ?? 0),
       );
-      const addableShortage = getAddableShortage(
-        entry.itemHrid,
-        requiredAfterSupply,
-        cart.planning,
+      const addableShortage = Math.max(
+        0,
+        remainingShortage - cart.planning - (cart.reserve ?? 0),
       );
       const detail = runtime.state.initData_itemDetailMap?.[entry.itemHrid];
       return {
@@ -713,6 +949,7 @@ function calculateFresh({ inventorySnapshot = null } = {}) {
         owned,
         projectInventory,
         availableInventory: Math.max(0, owned - projectInventory),
+        projectedStock: projectedStock(entry.itemHrid),
         requiredAfterSupply,
         remainingShortage,
         cart,
@@ -743,52 +980,12 @@ function calculate() {
   return cachedResult;
 }
 
-function calculateDecisions() {
-  decisionInventorySnapshot = procurement.getInventoryAllocationSnapshot();
-  decisionResult = calculateFresh({
-    inventorySnapshot: decisionInventorySnapshot,
-  });
-  decisionCalculatedAt = new Date().toISOString();
-  return decisionResult;
+function getResult() {
+  return lastResult;
 }
 
-function getDecisionResult() {
-  return decisionResult;
-}
-
-function updateDecisionPolicy(goalId, itemHrid, policy) {
-  const node = decisionResult?.nodes?.find(
-    (entry) => entry.itemHrid === itemHrid,
-  );
-  if (!node) return;
-  const merged = new Map();
-  for (const branch of node.branches) {
-    const next =
-      branch.goalId === goalId
-        ? { ...branch, policy, policies: [policy] }
-        : branch;
-    const key = `${next.goalId}\u0000${next.policy}`;
-    const current = merged.get(key);
-    if (!current) {
-      merged.set(key, { ...next });
-      continue;
-    }
-    for (const field of [
-      "requiredOutput",
-      "inventoryUsed",
-      "virtualUsed",
-      "remaining",
-    ]) {
-      current[field] += next[field];
-    }
-  }
-  node.branches = [...merged.values()].sort(
-    (left, right) =>
-      left.goalId.localeCompare(right.goalId) ||
-      left.policy.localeCompare(right.policy),
-  );
-  node.policies = [...new Set(node.branches.map((branch) => branch.policy))];
-  node.policy = node.policies.length === 1 ? node.policies[0] : "mixed";
+function isDirty() {
+  return !lastResult || cachedRevision !== calculationRevision;
 }
 
 function getPolicy(itemHrid) {
@@ -812,149 +1009,71 @@ function setPolicy(itemHrid, policy) {
     state.overrides[goal.id][item] = mapped;
   }
   saveState(state, "legacy-policy");
-  for (const goal of state.goals) {
-    updateDecisionPolicy(goal.id, item, mapped);
-  }
   return true;
 }
 
-function getAddableShortage(itemHrid, requiredAfterSupply, listed) {
-  return Math.max(
-    0,
-    Math.ceil(
-      requiredAfterSupply -
-        procurement.getPlanningCartCoverage(itemHrid) -
-        listed -
-        EPSILON,
-    ),
-  );
+function refreshAllocationSummary(result) {
+  for (const material of result?.materials ?? []) {
+    const allocation = procurement.getCartAllocationSummary(
+      material.itemHrid,
+      0,
+    );
+    material.cart = allocation;
+    material.addableShortage = Math.max(
+      0,
+      material.remainingShortage -
+        allocation.planning -
+        (allocation.reserve ?? 0),
+    );
+  }
 }
 
 function reconcilePlanningCart(result) {
-  if (!result && lastResult) result = calculateFresh();
-  if (!result) return null;
-  const allowed = new Map(
-    result.materials.map((material) => [
-      procurement.itemKey(material.itemHrid, 0),
-      getAddableShortage(material.itemHrid, material.requiredAfterSupply, 0),
-    ]),
-  );
-  for (const row of procurement.getCartItems()) {
-    const summary = procurement.getCartAllocationSummary(
-      row.itemHrid,
-      row.enhancementLevel,
-    );
-    if (!summary.planning) continue;
-    const excess = Math.max(
-      0,
-      summary.planning -
-        (allowed.get(procurement.itemKey(row.itemHrid, row.enhancementLevel)) ??
-          0),
-    );
-    if (excess > 0) {
-      procurement.removeCartAllocation(
-        row.itemHrid,
-        row.enhancementLevel,
-        { kind: "planning" },
-        excess,
-      );
-    }
+  if (publishing || !procurement.ready) return result;
+  publishing = true;
+  try {
+    const current = result ?? calculate();
+    procurement.syncPlanningRequirements?.(current.materials);
+    refreshAllocationSummary(current);
+    return current;
+  } finally {
+    publishing = false;
   }
-  return result;
 }
 
-function refreshResultCartState(result) {
-  if (!result) return result;
-  for (const material of result.materials) {
-    const cart = procurement.getCartAllocationSummary(material.itemHrid, 0);
-    material.cart = cart;
-    material.addableShortage = getAddableShortage(
-      material.itemHrid,
-      material.requiredAfterSupply,
-      cart.planning,
-    );
-    material.remainingShortage = Math.max(
-      0,
-      Math.ceil(material.requiredAfterSupply - EPSILON),
-    );
-  }
-  return result;
-}
-
-function recalculate({ inventorySnapshot = null } = {}) {
-  const result = inventorySnapshot
-    ? calculateFresh({ inventorySnapshot })
-    : calculate();
-  reconcilePlanningCart(result);
-  refreshResultCartState(result);
-  cachedResult = result;
-  lastResult = result;
-  cachedRevision = calculationRevision;
-  return result;
-}
-
-function calculateMaterials() {
-  cachedResult = null;
-  return recalculate({ inventorySnapshot: decisionInventorySnapshot });
-}
-
-function getResult() {
-  return lastResult;
-}
-
-function isDirty() {
-  return !lastResult || cachedRevision !== calculationRevision;
-}
-
-function addShortagesToCart(materials = lastResult?.materials ?? []) {
-  return procurement.addToCart(
-    materials
-      .map((material) => {
-        const cart = procurement.getCartAllocationSummary(material.itemHrid, 0);
-        return {
-          ...material,
-          currentShortage: getAddableShortage(
-            material.itemHrid,
-            material.requiredAfterSupply,
-            cart.planning,
-          ),
-        };
-      })
-      .filter(
-        (material) => material.purchasable && material.currentShortage > 0,
-      )
-      .map((material) => ({
-        itemHrid: material.itemHrid,
-        enhancementLevel: 0,
-        name: material.name,
-        quantity: material.currentShortage,
-        source: "planning",
-        allocation: { kind: "planning" },
-      })),
-  );
-}
-
-procurement.on("planning:change", (event) => {
+function recalculate() {
   invalidate();
-  if (event?.reason === "goal" || event?.reason === "load") {
-    clearDecisionResult();
-  }
+  return reconcilePlanningCart(calculate());
+}
+
+function addShortagesToCart() {
+  const current = calculate();
+  const added = current.materials.filter(
+    (m) => m.purchasable && m.addableShortage > 0,
+  ).length;
+  reconcilePlanningCart(current);
+  return { ok: added > 0, added, skipped: 0 };
+}
+
+procurement.on("production:completed", recordCraftProgress);
+procurement.on("cart:change", () => refreshAllocationSummary(cachedResult));
+procurement.on("character:change", () => {
+  invalidate();
+  lastResult = null;
+  lastCalculatedAt = null;
 });
-procurement.on("cart:change", invalidate);
-for (const eventName of [
+for (const event of [
+  "planning:change",
   "plan:change",
   "inventory:change",
   "settings:change",
 ]) {
-  procurement.on(eventName, invalidate);
+  procurement.on(event, () => {
+    if (!publishing) recalculate();
+  });
 }
-procurement.on("character:change", () => {
-  invalidate();
-  clearDecisionResult();
-  lastResult = null;
-  lastCalculatedAt = null;
-});
-for (const messageType of [
+for (const message of [
+  "init_client_data",
   "house_rooms_updated",
   "community_buffs_updated",
   "consumable_buffs_updated",
@@ -964,11 +1083,17 @@ for (const messageType of [
   "guild_buffs_updated",
   "init_character_data",
 ]) {
-  runtime.onMessage(messageType, invalidate);
+  runtime.onMessage(message, () => {
+    if (!procurement.ready) return;
+    recalculate();
+    procurement.emit("planning:refresh");
+  });
 }
 
 runtime.api.planning = {
   getGoals,
+  addCraftGoal,
+  moveGoal,
   upsertGoal,
   updateGoal,
   removeGoal,
@@ -981,9 +1106,9 @@ runtime.api.planning = {
   getPolicy,
   setPolicy,
   isCraftableItem,
-  calculateDecisions,
-  getDecisionResult,
-  calculateMaterials,
+  calculateDecisions: calculate,
+  getDecisionResult: getResult,
+  calculateMaterials: calculate,
   calculate,
   recalculate,
   getResult,
@@ -994,7 +1119,6 @@ runtime.api.planning = {
     calculationCount,
     dirty: isDirty(),
     lastCalculatedAt,
-    decisionCalculatedAt,
   }),
   reconcilePlanningCart,
   addShortagesToCart,

@@ -395,8 +395,8 @@ let settingsMap = {
   planningPage: {
     id: "planningPage",
     desc: isZH
-      ? "在角色页显示独立规划计算器"
-      : "Show the standalone Planning calculator on the character page.",
+      ? "在角色页显示制作与采购面板入口"
+      : "Show the production and shopping shortcut on the character page.",
     isTrue: true,
   },
   hideReadyProductionShortage: {
@@ -751,10 +751,10 @@ const catalogRows = [
   [
     "planningPage",
     "production",
-    "规划计算器",
-    "Planning calculator",
-    "控制角色页“盈亏”旁的规划入口；可独立于购物车与采购功能开启或关闭，已有规划数据会保留。",
-    "Control the Planning tab beside P/L independently from shopping cart and procurement features while preserving saved planning data.",
+    "角色页规划入口",
+    "Planning shortcut",
+    "在角色页“盈亏”旁打开统一的制作与采购面板。关闭入口会保留已有计划。",
+    "Open the shared production and shopping panel beside P/L. Hiding this shortcut keeps saved plans.",
   ],
   [
     "hideReadyProductionShortage",

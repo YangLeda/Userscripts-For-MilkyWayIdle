@@ -25,6 +25,8 @@ await import("../src/core/market.js");
 await import("../src/core/action-projection.js");
 await import("../src/core/procurement.js");
 await import("../src/core/planning.js");
+await import("../src/core/train-planning.js");
+await import("../src/features/planning.js");
 await import("../src/features/action-dashboard.js");
 const { sortProductionPlans } = await import("../src/features/procurement.js");
 const { registerGameLocaleResources } =
@@ -45,8 +47,8 @@ registerGameLocaleResources("zh", {
 runtime.config.isZH = false;
 
 runtime.state.initData_itemDetailMap = {
-  "/items/nail": { name: "Nail" },
-  "/items/board": { name: "Board" },
+  "/items/nail": { name: "Nail", isTradable: true },
+  "/items/board": { name: "Board", isTradable: true },
   "/items/astral_enhancer": { name: "Astral Enhancer" },
   "/items/protection_mirror": { name: "Protection Mirror" },
   "/items/coin": { name: "Coin" },
@@ -61,6 +63,11 @@ runtime.state.initData_actionDetailMap = {
   },
 };
 runtime.state.initData_characterItems = [];
+runtime.state.initData_characterSkills = [];
+runtime.state.initData_actionTypeDrinkSlotsMap = {};
+runtime.state.currentEquipmentMap = {};
+runtime.state.actionTypeBuffSources = {};
+runtime.state.initData_shopItemDetailMap = {};
 runtime.api.getTeaBuffsByActionHrid = () => ({ lessResource: 0 });
 runtime.api.resolveProductionAction = () => "/actions/crafting/board";
 runtime.api.procurement.loadCharacterData("ui-character");
@@ -69,19 +76,19 @@ after(async () => {
   await runtime.features.disable("procurementAssistant");
 });
 
-test("procurement owns a standalone three-tab shell outside global settings", async () => {
+test("procurement shares the plan, cart and train tabs with settings in the header", async () => {
   await runtime.features.handleCharacterData({ characterID: "ui-character" });
   const host = document.querySelector("#mwitools-procurement-host");
   assert.ok(host?.shadowRoot);
   assert.deepEqual(
     [...host.shadowRoot.querySelectorAll(".tab")].map((tab) => tab.dataset.tab),
-    ["cart", "plans", "settings"],
+    ["plans", "cart", "train"],
   );
   assert.ok(host.shadowRoot.querySelector(".handle svg"));
   assert.equal(host.shadowRoot.querySelector(".handle").textContent.trim(), "");
   assert.equal(
     host.shadowRoot.querySelector(".title").textContent,
-    "Shopping Cart",
+    "Production & Shopping",
   );
   runtime.api.procurement.clearCart({ includeStarred: true });
   runtime.api.procurement.addToCart({
@@ -89,7 +96,7 @@ test("procurement owns a standalone three-tab shell outside global settings", as
     name: "Nail",
     quantity: 1,
   });
-  host.shadowRoot.querySelector('.tab[data-tab="settings"]').click();
+  host.shadowRoot.querySelector(".settings-toggle").click();
   assert.ok(host.shadowRoot.querySelector(".setting-section"));
   const safetySelect = host.shadowRoot.querySelector(
     '[data-procurement-setting="safetyLevel"]',
@@ -266,9 +273,9 @@ test("project controls survive inventory redraws between pointer down and click"
       procurement.getPlans().map((plan) => plan.id),
       [plans[1].id],
     );
-    press(root.querySelector(".panel-footer .clear"));
+    press(root.querySelector(".legacy-footer .clear"));
     assert.equal(procurement.getPlans().length, 0);
-    assert.equal(root.querySelector(".panel-footer .clear"), null);
+    assert.equal(root.querySelector(".legacy-footer .clear"), null);
   } finally {
     if (originalPrompt === undefined) delete globalThis.prompt;
     else globalThis.prompt = originalPrompt;
@@ -679,7 +686,7 @@ test("sufficient materials keep their remaining quantity", () => {
   assert.match(badge.textContent, /^(余|Spare) /);
 });
 
-test("buying a project's missing materials restores its badge without releasing other reservations", () => {
+test("adding a craft goal updates shopping and permits an explicit repeat", () => {
   const procurement = runtime.api.procurement;
   const previous = procurement.getSettings().createPlansByDefault;
   const input = document.querySelector(
@@ -720,18 +727,26 @@ test("buying a project's missing materials restores its badge without releasing 
       new dom.window.MouseEvent("pointerup", { bubbles: true }),
     );
     add.click();
-    assert.equal(procurement.getPlans().length, 1);
+    const goals = runtime.api.planning.getGoals();
+    assert.equal(goals.length, 1);
+    assert.equal(goals[0].kind, "craft");
+    assert.equal(goals[0].target, 6);
     assert.equal(procurement.getCartItem("/items/nail").quantity, 2);
     procurement.applyInventoryUpdates([{ ...stack, count: 12 }]);
     runtime.api.renderProductionProcurement();
     assert.equal(procurement.getCartItems().length, 0);
     assert.equal(badge().dataset.state, "ready");
-    assert.equal(button().disabled, true);
+    assert.equal(button().disabled, false);
     input.value = "3";
     runtime.api.renderProductionProcurement();
-    assert.equal(badge().dataset.state, "missing");
     assert.equal(button().disabled, false);
+    button().click();
+    assert.equal(runtime.api.planning.getGoals().length, 1);
+    assert.equal(runtime.api.planning.getGoals()[0].target, 9);
+    assert.equal(procurement.getCartItem("/items/nail").quantity, 6);
   } finally {
+    for (const goal of runtime.api.planning.getGoals())
+      runtime.api.planning.removeGoal(goal.id);
     for (const plan of procurement.getPlans()) procurement.removePlan(plan.id);
     procurement.clearCart({ includeStarred: true });
     procurement.setSetting("createPlansByDefault", previous);
@@ -804,11 +819,12 @@ test("production refresh reads live inventory and recalculates cart projects", (
   assert.equal(runtime.state.initData_characterItems[0].count, 3);
   assert.equal(procurement.getInventoryCount("/items/nail"), 3);
   assert.deepEqual(procurement.getCartAllocationSummary("/items/nail"), {
-    total: 9,
+    total: 13,
     manual: 4,
     planning: 0,
-    project: 5,
-    projects: { [plan.id]: 5 },
+    reserve: 0,
+    project: 9,
+    projects: { [plan.id]: 9 },
   });
   const badge = document.querySelector(".mwi-procurement-badge");
   assert.equal(badge.dataset.state, "missing");
@@ -1009,8 +1025,8 @@ test("enhancing procurement uses the visible panel, live count, and net shortage
   await Promise.resolve();
   assert.equal(
     runtime.api.procurement.getCartItem("/items/protection_mirror").quantity,
-    6,
-    "ceil(2.5 × 3) required - (3 owned - 1 locked) - 1 already listed = 5 newly added",
+    7,
+    "ceil(2.5 × 3) required - (3 owned - 1 locked) + 1 manual extra",
   );
   assert.equal(
     runtime.api.procurement.getCartItem("/items/protection_mirror").source,
@@ -1028,7 +1044,7 @@ test("enhancing procurement uses the visible panel, live count, and net shortage
   summary.querySelector("button").click();
   assert.equal(
     runtime.api.procurement.getCartItem("/items/protection_mirror").quantity,
-    6,
+    7,
   );
 
   summary.remove();
@@ -1062,7 +1078,7 @@ test("enhancing procurement uses the visible panel, live count, and net shortage
   sunnyAdd.click();
   assert.equal(
     runtime.api.procurement.getCartItem("/items/protection_mirror").quantity,
-    11,
+    12,
     "Sunny's expected count uses the compatibility input and live net shortage",
   );
   assert.equal(
@@ -1080,7 +1096,7 @@ test("enhancing procurement uses the visible panel, live count, and net shortage
   repeatedSummary.querySelector('[data-act="add"]').click();
   assert.equal(
     runtime.api.procurement.getCartItem("/items/protection_mirror").quantity,
-    11,
+    12,
     "repeating the same expected count must not duplicate cart quantities",
   );
 
@@ -1101,7 +1117,13 @@ test("enhancing procurement uses the visible panel, live count, and net shortage
   runtime.api.procurement.clearCart({ includeStarred: true });
 });
 
-test("four production materials keep item and shortage badges on matching rows", () => {
+test("four production materials keep item and shortage badges on matching rows", (t) => {
+  const action =
+    runtime.state.initData_actionDetailMap["/actions/crafting/board"];
+  const previousInputs = action.inputItems;
+  t.after(() => {
+    action.inputItems = previousInputs;
+  });
   const panel = document.querySelector(
     '[class*="SkillActionDetail_regularComponent"]',
   );
@@ -1932,7 +1954,7 @@ test("iron-cow adaptation keeps shortages while suppressing market shopping UI",
   runtime.api.procurement.clearCart({ includeStarred: true });
 });
 
-test("upgrade-chain shopping defaults to the direct predecessor and can use selected stages", () => {
+test("upgrade-chain shopping defaults to train materials and supports selected stages", () => {
   const panel = document.createElement("div");
   panel.className = "SkillActionDetail_regularComponent__chain-fixture";
   panel.innerHTML = `
@@ -1947,23 +1969,14 @@ test("upgrade-chain shopping defaults to the direct predecessor and can use sele
   const previousResolver = runtime.api.resolveProductionAction;
   const previousCreatePlans =
     runtime.api.procurement.getSettings().createPlansByDefault;
-  const previousCreatePlan = runtime.api.procurement.createPlan;
   const previousItems = runtime.state.initData_characterItems;
-  const plannedMaterials = [];
-  const previousPlanIds = new Set(
-    runtime.api.procurement.getPlans().map((plan) => plan.id),
-  );
   runtime.api.procurement.clearCart({ includeStarred: true });
   runtime.api.procurement.setSetting("createPlansByDefault", true);
-  runtime.api.procurement.createPlan = (actionHrid, count, materials) => {
-    plannedMaterials.push(materials.map((material) => material.itemHrid));
-    return previousCreatePlan(actionHrid, count, materials);
-  };
   Object.assign(runtime.state.initData_itemDetailMap, {
-    "/items/shadow_pants": { name: "Shadow Pants" },
-    "/items/beast_pants": { name: "Beast Pants" },
-    "/items/shadow_leather": { name: "Shadow Leather" },
-    "/items/beast_leather": { name: "Beast Leather" },
+    "/items/shadow_pants": { name: "Shadow Pants", isTradable: true },
+    "/items/beast_pants": { name: "Beast Pants", isTradable: true },
+    "/items/shadow_leather": { name: "Shadow Leather", isTradable: true },
+    "/items/beast_leather": { name: "Beast Leather", isTradable: true },
   });
   Object.assign(runtime.state.initData_actionDetailMap, {
     "/actions/tailoring/shadow_pants": {
@@ -1985,6 +1998,9 @@ test("upgrade-chain shopping defaults to the direct predecessor and can use sele
       outputItems: [{ itemHrid: "/items/beast_pants", count: 1 }],
     },
   });
+  runtime.state.initData_actionDetailMap = {
+    ...runtime.state.initData_actionDetailMap,
+  };
   runtime.api.resolveProductionAction = () => "/actions/tailoring/shadow_pants";
   runtime.state.initData_characterItems = [
     {
@@ -2041,18 +2057,12 @@ test("upgrade-chain shopping defaults to the direct predecessor and can use sele
   let itemHrids = runtime.api.procurement
     .getCartItems()
     .map((item) => item.itemHrid);
-  assert.equal(itemHrids.includes("/items/beast_pants"), true);
+  assert.equal(itemHrids.includes("/items/beast_pants"), false);
   assert.equal(itemHrids.includes("/items/shadow_leather"), true);
-  assert.equal(itemHrids.includes("/items/beast_leather"), false);
-  assert.deepEqual(plannedMaterials[0], [
-    "/items/beast_pants",
-    "/items/shadow_leather",
-  ]);
-
-  runtime.api.procurement
-    .getPlans()
-    .filter((plan) => !previousPlanIds.has(plan.id))
-    .forEach((plan) => runtime.api.procurement.removePlan(plan.id));
+  assert.equal(itemHrids.includes("/items/beast_leather"), true);
+  assert.equal(runtime.api.planning.getGoals()[0].policy, "train");
+  for (const goal of runtime.api.planning.getGoals())
+    runtime.api.planning.removeGoal(goal.id);
   runtime.api.procurement.clearCart({ includeStarred: true });
   runtime.state.initData_characterItems = previousItems;
   runtime.api.procurement.loadCharacterData("ui-character");
@@ -2088,17 +2098,10 @@ test("upgrade-chain shopping defaults to the direct predecessor and can use sele
   assert.equal(itemHrids.includes("/items/beast_pants"), false);
   assert.equal(itemHrids.includes("/items/shadow_leather"), true);
   assert.equal(itemHrids.includes("/items/beast_leather"), true);
-  assert.deepEqual(plannedMaterials[1], [
-    "/items/shadow_leather",
-    "/items/beast_leather",
-  ]);
-
+  assert.equal(runtime.api.planning.getGoals().length, 1);
   runtime.api.resolveProductionAction = previousResolver;
-  runtime.api.procurement.createPlan = previousCreatePlan;
-  runtime.api.procurement
-    .getPlans()
-    .filter((plan) => !previousPlanIds.has(plan.id))
-    .forEach((plan) => runtime.api.procurement.removePlan(plan.id));
+  for (const goal of runtime.api.planning.getGoals())
+    runtime.api.planning.removeGoal(goal.id);
   runtime.api.procurement.setSetting(
     "createPlansByDefault",
     previousCreatePlans,
@@ -2121,13 +2124,14 @@ test("single-stage refined back recipes procure only refinement materials", () =
   runtime.api.procurement.clearCart({ includeStarred: true });
   runtime.api.procurement.setSetting("safetyLevel", "off");
   Object.assign(runtime.state.initData_itemDetailMap, {
-    "/items/gatherer_cape": { name: "Gatherer Cape" },
+    "/items/gatherer_cape": { name: "Gatherer Cape", isTradable: true },
     "/items/gatherer_cape_refined": {
       name: "Gatherer Cape ★",
       equipmentDetail: { type: "/equipment_types/back" },
     },
     "/items/labyrinth_refinement_shard": {
       name: "Labyrinth Refinement Shard",
+      isTradable: true,
     },
   });
   runtime.state.initData_actionDetailMap[
@@ -2144,10 +2148,6 @@ test("single-stage refined back recipes procure only refinement materials", () =
   runtime.api.procurement.loadCharacterData("ui-character");
   runtime.api.resolveProductionAction = () =>
     "/actions/tailoring/gatherer_cape_refined";
-  const previousPlanIds = new Set(
-    runtime.api.procurement.getPlans().map((plan) => plan.id),
-  );
-
   runtime.api.renderProductionProcurement();
   const root = panel.querySelector("#mwitools-procurement-production");
   assert.ok(root);
@@ -2165,27 +2165,261 @@ test("single-stage refined back recipes procure only refinement materials", () =
       ?.quantity,
     89,
   );
-  const createdPlan = runtime.api.procurement
-    .getPlans()
-    .find((plan) => !previousPlanIds.has(plan.id));
+  const createdPlan = runtime.api.planning
+    .getGoals()
+    .find((goal) => goal.targetHrid === "/items/gatherer_cape_refined");
   assert.ok(createdPlan);
-  assert.equal(
-    Object.keys(createdPlan.materials).some((key) =>
-      key.startsWith("/items/gatherer_cape#"),
-    ),
-    false,
-  );
-  assert.equal(
-    Object.keys(createdPlan.materials).some((key) =>
-      key.startsWith("/items/labyrinth_refinement_shard#"),
-    ),
-    true,
-  );
-
+  assert.equal(runtime.api.planning.getResult().steps.length, 1);
   runtime.api.resolveProductionAction = previousResolver;
   runtime.api.procurement.setSetting("safetyLevel", previousSafety);
-  runtime.api.procurement.removePlan(createdPlan.id);
+  runtime.api.planning.removeGoal(createdPlan.id);
   runtime.api.procurement.clearCart({ includeStarred: true });
   runtime.api.renderProductionProcurement();
   panel.remove();
+});
+
+test("the shared picker keeps ordered favorites, filters tradeable items, and adds extra purchases by enhancement level", async (t) => {
+  const { procurement } = runtime.api;
+  const host = document.querySelector("#mwitools-procurement-host");
+  const root = host.shadowRoot;
+  const previous = runtime.state.initData_itemDetailMap;
+  runtime.state.initData_itemDetailMap = {
+    ...previous,
+    "/items/cloth": { name: "Cloth", isTradable: true, sortIndex: 1 },
+    "/items/orb": {
+      name: "Orb",
+      isTradable: true,
+      sortIndex: 0,
+      enhancementCosts: [{ itemHrid: "/items/cloth", count: 2 }],
+    },
+    "/items/quest": { name: "Quest", isTradable: false, sortIndex: 2 },
+  };
+  t.after(() => {
+    procurement.clearCart({ includeStarred: true });
+    runtime.state.initData_itemDetailMap = previous;
+    root.querySelector(".close").click();
+  });
+  procurement.clearCart({ includeStarred: true });
+  runtime.api.openUnifiedPanel("cart", false);
+  root.querySelector(".add-manual").click();
+  const dialog = root.querySelector(".item-picker");
+  assert.ok(dialog.open);
+  const tiles = () => [...dialog.querySelectorAll(".picker-all .picker-item")];
+  assert.deepEqual(
+    tiles()
+      .slice(0, 2)
+      .map((el) => el.dataset.itemHrid),
+    ["/items/orb", "/items/cloth"],
+  );
+  assert.equal(
+    tiles().some((el) => el.dataset.itemHrid === "/items/quest"),
+    false,
+  );
+  tiles()[0].dispatchEvent(
+    new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+  );
+  assert.equal(dialog.querySelector(".picker-favorites button").title, "Orb");
+  assert.equal(procurement.getCartItems().length, 0);
+  const search = dialog.querySelector(".picker-search");
+  search.value = "cLoTh";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(dialog.querySelector(".picker-favorites").hidden, true);
+  assert.deepEqual(
+    tiles().map((el) => el.dataset.itemHrid),
+    ["/items/cloth"],
+  );
+  tiles()[0].click();
+  assert.equal(dialog.open, false);
+  const input = root.querySelector(".manual-count");
+  assert.equal(root.activeElement, input);
+  input.value = "20";
+  root.querySelector(".manual-stock").value = "50";
+  runtime.api.renderProcurementShell();
+  assert.equal(root.activeElement, input);
+  assert.equal(input.value, "20");
+  root.querySelector(".manual-entry .confirm").click();
+  assert.equal(procurement.getCartItem("/items/cloth").quantity, 70);
+  assert.equal(procurement.getCartItem("/items/cloth").allocations.manual, 20);
+  assert.equal(root.querySelector(".qty").value, "20");
+  root.querySelector(".manual-done").click();
+  assert.equal(procurement.getCartItem("/items/cloth").quantity, 50);
+  root.querySelector(".add-manual").click();
+  dialog.querySelector(".picker-favorites button").click();
+  const level = root.querySelector(".manual-level select");
+  level.value = "5";
+  level.dispatchEvent(new Event("change"));
+  root.querySelector(".manual-count").value = "2";
+  root.querySelector(".manual-entry .confirm").click();
+  assert.equal(procurement.getCartItem("/items/orb", 5)?.quantity, 2);
+  assert.equal(procurement.getCartItem("/items/orb", 0), null);
+  root.querySelector(".add-manual").click();
+  const favorite = dialog.querySelector(".picker-favorites button");
+  favorite.dispatchEvent(
+    new window.MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 540));
+  favorite.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true }));
+  assert.ok(dialog.open);
+  assert.equal(dialog.querySelector(".picker-favorites").hidden, true);
+  dialog.querySelector(".picker-header button").click();
+});
+
+test("plan, cart and train share one panel across widths and preserve drafts", (t) => {
+  const { procurement, planning } = runtime.api;
+  const root = document.querySelector("#mwitools-procurement-host").shadowRoot;
+  const drawer = root.querySelector(".drawer");
+  const width = window.innerWidth;
+  const makeVisible = (width) => {
+    window.innerWidth = width;
+    window.dispatchEvent(new Event("resize"));
+  };
+  t.after(() => {
+    makeVisible(width);
+    for (const goal of planning.getGoals()) planning.removeGoal(goal.id);
+    procurement.clearCart({ includeStarred: true });
+    root.querySelector(".close").click();
+  });
+  procurement.clearCart({ includeStarred: true });
+  makeVisible(1024);
+  runtime.api.openUnifiedPanel("plans", true);
+  assert.equal(drawer.dataset.expanded, "true");
+  root.querySelector(".unified-goals [data-action=craft]").click();
+  root.querySelector('.picker-all [data-item-hrid="/items/board"]').click();
+  const draft = root.querySelector(".up-edit input");
+  draft.value = "10";
+  root.querySelector(".expand").click();
+  root.querySelector('[data-tab="cart"]').click();
+  root.querySelector('[data-tab="plans"]').click();
+  assert.equal(root.querySelector(".up-edit input"), draft);
+  assert.equal(draft.value, "10");
+  root.querySelector(".up-edit button[type=submit]").click();
+  assert.equal(planning.getGoals()[0].target, 10);
+  root.querySelector(".expand").click();
+  assert.equal(root.querySelectorAll(".up-goal").length, 1);
+  assert.equal(root.querySelectorAll(".up-stop").length, 1);
+  assert.equal(root.querySelector(".cart-total").textContent, "Buy 20");
+  assert.equal(
+    root.querySelector(".projection").textContent,
+    "Plan needs 20 · After production 0",
+  );
+  assert.equal(root.querySelector(".handle-badge").textContent, "1");
+  assert.equal(root.querySelector(".cart-row .delete").hidden, true);
+  assert.equal(root.querySelector(".panel-footer .clear").hidden, true);
+  procurement.setManualQuantity("/items/nail", 50);
+  assert.equal(root.querySelector(".cart-total").textContent, "Buy 70");
+  assert.equal(
+    root.querySelector(".projection").textContent,
+    "Plan needs 20 · After production 50",
+  );
+  root.querySelector(".cart-row .delete").click();
+  assert.equal(procurement.getCartItem("/items/nail").quantity, 20);
+  procurement.setManualQuantity("/items/nail", 50);
+  procurement.setManualQuantity("/items/board", 3);
+  assert.equal(root.querySelector(".handle-badge").textContent, "2");
+  root.querySelector(".panel-footer .clear").click();
+  assert.equal(procurement.getCartItem("/items/nail").quantity, 20);
+  assert.equal(procurement.getCartItem("/items/board"), null);
+  assert.equal(root.querySelector(".handle-badge").textContent, "1");
+  makeVisible(320);
+  assert.equal(drawer.dataset.expanded, "false");
+  assert.match(root.querySelector(".panel-footer").textContent, /Nail ×20/);
+  root.querySelector('[data-tab="train"]').click();
+  assert.equal(root.querySelector(".train-pane").hidden, false);
+  assert.equal(root.querySelector(".goal-pane").hidden, true);
+  procurement.emit("train:navigate");
+  assert.equal(drawer.dataset.open, "false");
+  makeVisible(1920);
+  runtime.api.openUnifiedPanel("plans", true);
+  procurement.emit("train:navigate");
+  assert.equal(drawer.dataset.open, "true");
+  assert.equal(drawer.dataset.expanded, "false");
+  assert.equal(root.querySelector(".train-pane").hidden, false);
+  runtime.api.openUnifiedPanel("plans", true);
+  makeVisible(1024);
+  assert.equal(drawer.dataset.expanded, "true");
+  root.querySelector(".up-goal [data-enabled]").click();
+  assert.equal(root.querySelectorAll(".cart-row").length, 0);
+  assert.equal(root.querySelectorAll(".up-stop").length, 0);
+  assert.equal(root.querySelectorAll(".up-goal").length, 1);
+  assert.equal(
+    document.querySelectorAll("#mwitools-procurement-host").length,
+    1,
+  );
+});
+
+test("native room upgrades join the plan once and retain an existing higher target", (t) => {
+  const { procurement, planning } = runtime.api;
+  const rooms = runtime.state.initData_houseRoomDetailMap;
+  runtime.state.initData_houseRoomDetailMap = {
+    "/house_rooms/lab": {
+      name: "Lab",
+      upgradeCostsMap: {
+        1: [{ itemHrid: "/items/nail", count: 2 }],
+        2: [{ itemHrid: "/items/nail", count: 3 }],
+      },
+    },
+  };
+  const modal = document.createElement("div");
+  modal.className = "HousePanel_modalContent__unified";
+  modal.getClientRects = () => [{}];
+  modal.innerHTML =
+    '<div class="HousePanel_itemRequirements__sample"><div class="Item_itemContainer__sample"><svg><use href="#nail"></use></svg></div><span class="HousePanel_inputCount__sample">2</span></div><button class="HousePanel_upgradeButton__fixture">Upgrade</button>';
+  document.body.append(modal);
+  t.after(() => {
+    modal.remove();
+    for (const goal of planning.getGoals()) planning.removeGoal(goal.id);
+    procurement.clearCart({ includeStarred: true });
+    runtime.state.initData_houseRoomDetailMap = rooms;
+  });
+  runtime.api.renderProductionProcurement();
+  modal.querySelector(".mwi-procurement-inline-button").click();
+  assert.equal(planning.getGoals()[0].kind, "house");
+  assert.equal(procurement.getCartItem("/items/nail").quantity, 2);
+  planning.updateGoal(planning.getGoals()[0].id, { target: 2 });
+  modal.querySelector(".mwi-procurement-inline-button").click();
+  assert.equal(planning.getGoals().length, 1);
+  assert.equal(planning.getGoals()[0].target, 2);
+  assert.equal(procurement.getCartItem("/items/nail").quantity, 5);
+});
+
+test("market shrinks the panel, prefills the exact level and leaves manual edits and confirmation to the player", (t) => {
+  const { procurement } = runtime.api;
+  const root = document.querySelector("#mwitools-procurement-host").shadowRoot;
+  procurement.clearCart({ includeStarred: true });
+  procurement.addToCart([
+    { itemHrid: "/items/board", quantity: 70 },
+    { itemHrid: "/items/board", enhancementLevel: 7, quantity: 4 },
+  ]);
+  runtime.api.openUnifiedPanel("plans", true);
+  const panel = document.createElement("div");
+  panel.className = "MarketplacePanel_marketplacePanel__test";
+  panel.getClientRects = () => [{}];
+  panel.innerHTML =
+    '<div class="MarketplacePanel_modalContent__test"><div class="MarketplacePanel_header__test">Buy</div><div class="Item_itemContainer__test"><svg><use href="#board"></use></svg><span class="Item_enhancementLevel__test">+7</span></div><label class="MarketplacePanel_quantityInputs__test"><input></label><button>Buy</button></div>';
+  document.body.append(panel);
+  t.after(() => {
+    panel.remove();
+    runtime.api.updateProcurementMarketUi();
+    procurement.clearCart({ includeStarred: true });
+    root.querySelector(".close").click();
+  });
+  let orders = 0;
+  panel.querySelector("button").onclick = () => orders++;
+  runtime.api.updateProcurementMarketUi();
+  assert.equal(root.querySelector(".drawer").dataset.expanded, "false");
+  assert.equal(root.querySelector(".cart-pane").hidden, false);
+  const input = panel.querySelector("input");
+  assert.equal(input.value, "4");
+  input.value = "2";
+  runtime.api.updateProcurementMarketUi();
+  assert.equal(input.value, "2");
+  panel.querySelector("span").textContent = "+0";
+  runtime.api.updateProcurementMarketUi();
+  assert.equal(input.value, "70");
+  procurement.setManualQuantity("/items/board", 30);
+  const reopened = document.createElement("input");
+  input.replaceWith(reopened);
+  runtime.api.updateProcurementMarketUi();
+  assert.equal(reopened.value, "30");
+  assert.equal(orders, 0);
 });

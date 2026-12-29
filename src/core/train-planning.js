@@ -358,6 +358,65 @@ export function parseTrainCount(raw) {
   return Number.isFinite(count) && count > 0 ? count : null;
 }
 
+// Only an accepted game action can cover a stop. Its pending runs must not
+// alter the plan's production progress or the resources reserved for it.
+export function getUnifiedQueuedCount(actionHrid) {
+  if (!actionHrid) return 0;
+  let queued = 0;
+  for (const action of runtime.state.currentActionsHridList ?? []) {
+    if (
+      action?.id == null ||
+      action.actionHrid !== actionHrid ||
+      action.isDone === true
+    )
+      continue;
+    if (action.hasMaxCount === false) return Infinity;
+    const remaining = runtime.api.getActionRemainingCount(action);
+    if (Number.isFinite(remaining)) queued += remaining;
+  }
+  // recordActionCompletion allocates each run to enabled legacy projects
+  // first. Only their surplus can fulfill a new goal for the same recipe.
+  if (!queued) return 0;
+  for (const plan of runtime.api.procurement?.getPlans?.() ?? []) {
+    if (
+      plan.actionHrid === actionHrid &&
+      plan.enabled !== false &&
+      plan.status !== "completed"
+    ) {
+      queued -= positiveNumber(plan.targetCount - (plan.progress ?? 0));
+      if (queued <= 0) return 0;
+    }
+  }
+  return queued;
+}
+
+// Planning already merged shared recipes and sorted them by dependency.
+// Keep that order and convert counts to the native action/shop input units.
+export function unifiedTrainStops(steps) {
+  const stops = [];
+  for (const step of steps) {
+    const shop = step.kind === "exchange";
+    const count = Math.ceil(positiveNumber(step.actionCount));
+    if (!count || !step.id || !step.itemHrid) continue;
+    const actionHrid = shop ? null : step.id;
+    const pending = count - getUnifiedQueuedCount(actionHrid);
+    if (pending <= 0) continue;
+    const detail = runtime.state.initData_actionDetailMap?.[actionHrid];
+    const inputHrid = detail?.upgradeItemHrid ?? null;
+    stops.push({
+      kind: shop ? "shop" : inputHrid ? "upgrade" : "craft",
+      actionHrid,
+      shopHrid: shop ? step.id : null,
+      outputHrid: step.itemHrid,
+      outputCount: positiveNumber(step.outputCount) || 1,
+      inputHrid,
+      count: pending,
+      sourceIds: step.sourceIds,
+    });
+  }
+  return stops;
+}
+
 const trainPlanning = {
   findUpgradeActionToItem,
   findBaseActionForItem,
@@ -369,6 +428,8 @@ const trainPlanning = {
   trainChainRoot,
   trainChainDepth,
   parseTrainCount,
+  unifiedTrainStops,
 };
 
 runtime.api.trainPlanning = trainPlanning;
+runtime.api.getUnifiedQueuedCount = getUnifiedQueuedCount;

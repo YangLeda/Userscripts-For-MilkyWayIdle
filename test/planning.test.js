@@ -20,6 +20,7 @@ await import("../src/core/market.js");
 await import("../src/core/action-projection.js");
 await import("../src/core/procurement.js");
 await import("../src/core/planning.js");
+await import("../src/core/train-planning.js");
 
 const procurement = runtime.api.procurement;
 const planning = runtime.api.planning;
@@ -133,6 +134,7 @@ test("projects aggregate inventory and cart coverage by source", () => {
   assert.deepEqual(procurement.getCartAllocationSummary("/items/log"), {
     total: 250,
     manual: 0,
+    reserve: 0,
     planning: 0,
     project: 250,
     projects: { [one.id]: 50, [two.id]: 200 },
@@ -154,9 +156,9 @@ test("planning keeps project and manual cart quantities separate", () => {
   assert.equal(log.owned, 50);
   assert.equal(log.projectInventory, 50);
   assert.equal(log.cart.project, 250);
-  assert.equal(log.addableShortage, 1000);
+  assert.equal(log.addableShortage, 0);
 
-  assert.equal(planning.addShortagesToCart().added, 1);
+  assert.equal(planning.addShortagesToCart().added, 0);
   assert.equal(procurement.getCartItem("/items/log").quantity, 1250);
   result = planning.calculate();
   log = result.materials.find((material) => material.itemHrid === "/items/log");
@@ -302,6 +304,7 @@ test("released allocations are removed without increasing manual demand", () => 
   assert.deepEqual(procurement.getCartAllocationSummary("/items/log"), {
     total: 950,
     manual: 0,
+    reserve: 0,
     planning: 950,
     project: 0,
     projects: {},
@@ -311,109 +314,57 @@ test("released allocations are removed without increasing manual demand", () => 
   assert.deepEqual(procurement.getCartAllocationSummary("/items/log"), {
     total: 950,
     manual: 0,
+    reserve: 0,
     planning: 950,
     project: 0,
     projects: {},
   });
 });
 
-test("planning only replaces its result snapshot after explicit calculation", () => {
-  runtime.state.initData_characterItems = [];
-  procurement.loadCharacterData("planning-snapshot");
-  planning.upsertGoal({
+test("goal and recipe edits automatically replace the shared result and reuse it between changes", () => {
+  procurement.loadCharacterData("planning-live-snapshot", []);
+  const goal = planning.upsertGoal({
     kind: "item",
-    targetHrid: "/items/final",
-    target: 1,
+    targetHrid: "/items/board",
+    target: 2,
   });
   const before = planning.getDiagnostics().calculationCount;
-  const snapshot = planning.calculate();
-  assert.equal(planning.getDiagnostics().calculationCount, before + 1);
-  assert.equal(planning.isDirty(), false);
-
-  const goal = planning.getGoals()[0];
+  const snapshot = planning.getResult();
+  assert.equal(snapshot.materials[0].required, 4);
+  assert.equal(planning.calculate(), snapshot);
+  assert.equal(planning.getDiagnostics().calculationCount, before);
   planning.updateGoal(goal.id, { target: 3 });
-  assert.equal(planning.isDirty(), true);
-  assert.equal(planning.getResult(), snapshot);
+  assert.equal(planning.isDirty(), false);
+  assert.notEqual(planning.getResult(), snapshot);
   assert.equal(planning.getDiagnostics().calculationCount, before + 1);
-
-  const updated = planning.calculate();
-  assert.notEqual(updated, snapshot);
-  assert.equal(planning.getDiagnostics().calculationCount, before + 2);
-  planning.calculate();
-  assert.equal(planning.getDiagnostics().calculationCount, before + 2);
-});
-
-test("decision calculation stays separate from the final material snapshot", () => {
-  runtime.state.initData_characterItems = [];
-  procurement.loadCharacterData("planning-three-stage");
-  const goal = planning.upsertGoal({
-    kind: "item",
-    targetHrid: "/items/board",
-    target: 2,
-  });
-  const finalSnapshot = planning.calculateMaterials();
-  planning.updateGoal(goal.id, { target: 4 });
-  assert.equal(planning.getDecisionResult(), null);
-  assert.equal(planning.getResult(), finalSnapshot);
-
-  const decisions = planning.calculateDecisions();
-  assert.equal(decisions.nodes[0].requiredOutput, 4);
-  assert.equal(planning.getDecisionResult(), decisions);
-  assert.equal(planning.getResult(), finalSnapshot);
-
+  assert.equal(procurement.getCartItem("/items/log").quantity, 6);
   planning.setNodePolicy(goal.id, "/items/board", "buy");
   assert.equal(planning.getDecisionResult().nodes[0].policy, "buy");
-  assert.equal(planning.getResult(), finalSnapshot);
+  assert.equal(procurement.getCartItem("/items/board").quantity, 3);
+  assert.equal(procurement.getCartItem("/items/log"), null);
 });
 
-test("Step 3 keeps using the inventory snapshot captured by Step 2", () => {
-  runtime.state.initData_characterItems = [];
-  procurement.loadCharacterData("planning-stable-decisions");
+test("inventory updates, recalculations and toggles use live stock instead of stale wizard snapshots", () => {
+  procurement.loadCharacterData("planning-live-inventory", []);
   const goal = planning.upsertGoal({
     kind: "item",
     targetHrid: "/items/board",
     target: 2,
   });
-  const decisions = planning.calculateDecisions();
-
-  procurement.applyInventoryUpdates([
-    {
-      id: "late-boards",
-      itemHrid: "/items/board",
-      itemLocationHrid: "/item_locations/inventory",
-      enhancementLevel: 0,
-      count: 100,
-    },
-  ]);
-  procurement.emit("plan:change", {});
-  procurement.emit("settings:change", {});
+  assert.equal(planning.calculateDecisions().steps[0].requiredOutput, 2);
+  procurement.applyInventoryUpdates([stock("board", 100)]);
   runtime.dispatchMessage({ type: "community_buffs_updated" });
-  runtime.dispatchMessage({ type: "equipment_buffs_updated" });
-
-  assert.equal(planning.getDecisionResult(), decisions);
-  assert.equal(planning.isDirty(), true);
-  const materials = planning.calculateMaterials();
-  assert.equal(
-    materials.steps.find((step) => step.itemHrid === "/items/board")
-      .requiredOutput,
-    2,
-  );
-  assert.equal(
-    materials.materials.find((row) => row.itemHrid === "/items/log").required,
-    4,
-  );
-
-  planning.updateGoal(goal.id, { target: 3 });
-  assert.equal(planning.getDecisionResult(), null);
-  planning.calculateDecisions();
-  const refreshed = planning.calculateMaterials();
-  assert.equal(
-    refreshed.steps.some((step) => step.itemHrid === "/items/board"),
-    false,
-  );
+  assert.equal(planning.calculateMaterials().steps.length, 0);
+  assert.equal(procurement.getCartItem("/items/log"), null);
+  planning.updateGoal(goal.id, { target: 103 });
+  assert.equal(procurement.getCartItem("/items/log").quantity, 6);
+  planning.updateGoal(goal.id, { enabled: false });
+  assert.equal(procurement.getCartItem("/items/log"), null);
+  planning.updateGoal(goal.id, { enabled: true });
+  assert.equal(procurement.getCartItem("/items/log").quantity, 6);
 });
 
-test("Step 2 displays the production shortage instead of the final holding target", () => {
+test("Planning displays the production shortage instead of the final holding target", () => {
   runtime.state.initData_characterItems = [
     {
       id: "owned-boards",
@@ -451,7 +402,7 @@ test("a planning cart allocation does not masquerade as owned inventory", () => 
   let material = planning.calculateMaterials().materials[0];
   assert.equal(material.purchasable, true);
   assert.equal(material.remainingShortage, 1);
-  assert.equal(material.addableShortage, 1);
+  assert.equal(material.addableShortage, 0);
 
   planning.addShortagesToCart();
   material = planning.calculateMaterials().materials[0];
@@ -728,4 +679,220 @@ test("planning reports recipe cycles as base materials", () => {
   const result = planning.calculate();
   assert.equal(result.warnings[0].type, "cycle");
   assert.equal(result.materials[0].reasons.includes("cycle"), true);
+});
+
+function stock(name, count) {
+  return {
+    id: name,
+    itemHrid: "/items/" + name,
+    itemLocationHrid: "/item_locations/inventory",
+    enhancementLevel: 0,
+    count,
+  };
+}
+
+test("two separate products pool inventory with housing, remain independent of additional purchases", () => {
+  procurement.loadCharacterData("shared-products", [stock("log", 100)]);
+  const one = planning.addCraftGoal("/actions/crafting/project-one", 80);
+  const two = planning.addCraftGoal("/actions/crafting/project-two", 70);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 50);
+  procurement.addToCart({ itemHrid: "/items/log", quantity: 20 });
+  planning.recalculate();
+  planning.addShortagesToCart();
+  assert.equal(procurement.getCartItem("/items/log").quantity, 70);
+  const room = "/house_rooms/storage";
+  runtime.state.initData_houseRoomDetailMap[room] = {
+    upgradeCostsMap: {
+      1: [{ itemHrid: "/items/log", count: 10 }],
+      2: [{ itemHrid: "/items/log", count: 20 }],
+    },
+  };
+  const house = planning.upsertGoal({
+    kind: "house",
+    targetHrid: room,
+    target: 2,
+  });
+  assert.equal(procurement.getCartItem("/items/log").quantity, 100);
+  runtime.state.initData_characterHouseRoomMap[room] = { level: 1 };
+  runtime.dispatchMessage({ type: "house_rooms_updated" });
+  assert.equal(procurement.getCartItem("/items/log").quantity, 90);
+  planning.updateGoal(house.id, { enabled: false });
+  assert.equal(procurement.getCartItem("/items/log").quantity, 70);
+  planning.updateGoal(two.id, { enabled: false });
+  assert.equal(procurement.getCartItem("/items/log").quantity, 20);
+  planning.removeGoal(one.id);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 20);
+});
+
+test("explicit crafting tracks production, not holding quantity, and merges additional requests", () => {
+  procurement.loadCharacterData("fresh-output", [stock("board", 3)]);
+  const goal = planning.addCraftGoal("/actions/crafting/board", 10);
+  assert.equal(planning.calculate().steps[0].actionCount, 10);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 20);
+  planning.setNodePolicy(goal.id, "/items/log", "buy");
+  procurement.emit("production:completed", {
+    actionHrid: goal.actionHrid,
+    count: 4,
+  });
+  assert.equal(planning.calculate().steps[0].actionCount, 6);
+  planning.addCraftGoal(goal.actionHrid, 10);
+  assert.equal(planning.getGoals().length, 1);
+  assert.equal(planning.getGoals()[0].target, 20);
+  assert.equal(planning.getGoals()[0].progress, 4);
+  assert.equal(planning.getNodePolicy(goal.id, "/items/log"), "buy");
+  assert.equal(planning.calculate().steps[0].actionCount, 16);
+  planning.updateGoal(goal.id, { target: 12 });
+  assert.equal(planning.calculate().steps[0].actionCount, 8);
+  procurement.loadCharacterData("fresh-output", [stock("board", 7)]);
+  assert.equal(planning.getGoals()[0].progress, 4);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 16);
+  procurement.emit("production:completed", {
+    actionHrid: goal.actionHrid,
+    count: 8,
+  });
+  assert.equal(planning.calculate().steps.length, 0);
+});
+
+test("crafting reserves only once and consumption plus progress do not add another top-up", () => {
+  procurement.loadCharacterData("goal-with-threshold", [stock("log", 100)]);
+  const goal = planning.addCraftGoal("/actions/crafting/project-one", 80);
+  procurement.addToCart({ itemHrid: "/items/log", quantity: 20 });
+  procurement.updateCartItem("/items/log", 0, { starred: true, threshold: 50 });
+  assert.equal(procurement.getCartItem("/items/log").quantity, 50);
+  assert.equal(procurement.getCartAllocationSummary("/items/log").reserve, 30);
+  procurement.emit("production:completed", {
+    actionHrid: goal.actionHrid,
+    count: 10,
+  });
+  procurement.applyInventoryUpdates([stock("log", 90)]);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 50);
+  procurement.updateCartItem("/items/log", 0, { threshold: 0 });
+  assert.equal(procurement.getCartItem("/items/log").quantity, 20);
+});
+
+test("default train follows upgrade inputs, puts shared pre-requisites first and honors mixed choices", () => {
+  const actions = { ...runtime.state.initData_actionDetailMap };
+  for (const [name, quantity] of [
+    ["coat", 3],
+    ["apron", 2],
+  ]) {
+    const hrid = "/actions/crafting/" + name;
+    actions[hrid] = {
+      hrid,
+      type: "/action_types/crafting",
+      name,
+      baseTimeCost: 10_000_000_000,
+      upgradeItemHrid: "/items/board",
+      inputItems: [{ itemHrid: "/items/board", count: quantity - 1 }],
+      outputItems: [{ itemHrid: "/items/" + name, count: 1 }],
+    };
+  }
+  runtime.state.initData_actionDetailMap = actions;
+  procurement.loadCharacterData("order", [stock("board", 10)]);
+  const first = planning.addCraftGoal("/actions/crafting/coat", 10);
+  const second = planning.addCraftGoal("/actions/crafting/apron", 10);
+  const steps = () =>
+    planning.calculate().steps.map((x) => [x.itemHrid, x.actionCount]);
+  assert.deepEqual(steps(), [
+    ["/items/board", 40],
+    ["/items/coat", 10],
+    ["/items/apron", 10],
+  ]);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 80);
+  planning.moveGoal(second.id, -1);
+  assert.deepEqual(steps(), [
+    ["/items/board", 40],
+    ["/items/apron", 10],
+    ["/items/coat", 10],
+  ]);
+  procurement.applyInventoryUpdates([stock("board", 0)]);
+  planning.setNodePolicy(second.id, "/items/board", "buy");
+  assert.deepEqual(steps(), [
+    ["/items/apron", 10],
+    ["/items/board", 30],
+    ["/items/coat", 10],
+  ]);
+  assert.equal(procurement.getCartItem("/items/board").quantity, 20);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 60);
+  assert.equal(planning.getNodePolicy(first.id, "/items/board"), "train");
+});
+
+test("finished units also satisfy a holding goal and the minimum stock", () => {
+  procurement.loadCharacterData("finished-units", [stock("board", 3)]);
+  procurement.addToCart({ itemHrid: "/items/board", quantity: 1 });
+  procurement.updateCartItem("/items/board", 0, {
+    starred: true,
+    threshold: 10,
+  });
+  const goal = planning.addCraftGoal("/actions/crafting/board", 10);
+  assert.equal(procurement.getCartItem("/items/board").quantity, 1);
+  const hold = planning.upsertGoal({
+    kind: "item",
+    targetHrid: "/items/board",
+    target: 10,
+    policy: "buy",
+  });
+  assert.equal(procurement.getCartItem("/items/board").quantity, 1);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 20);
+  assert.equal(
+    planning.calculate().materials.find((m) => m.itemHrid === "/items/board")
+      .projectedStock,
+    13,
+  );
+  planning.updateGoal(hold.id, { target: 15 });
+  assert.equal(procurement.getCartItem("/items/board").quantity, 3);
+  procurement.updateCartItem("/items/board", 0, { threshold: 16 });
+  assert.equal(procurement.getCartItem("/items/board").quantity, 4);
+  planning.updateGoal(goal.id, { enabled: false });
+  assert.equal(procurement.getCartItem("/items/board").quantity, 14);
+});
+
+test("paused goals only accept progress from actions already queued at pause", () => {
+  procurement.loadCharacterData("paused-queue", [stock("log", 20)]);
+  const goal = planning.addCraftGoal("/actions/crafting/board", 10);
+  const previousQueue = runtime.state.currentActionsHridList;
+  try {
+    runtime.state.currentActionsHridList = [
+      { id: 15, actionHrid: goal.actionHrid },
+    ];
+    planning.updateGoal(goal.id, { enabled: false });
+    for (const id of [16, 15]) {
+      procurement.emit("production:completed", {
+        actionHrid: goal.actionHrid,
+        count: 3,
+        payload: { endCharacterAction: { id } },
+      });
+      assert.equal(planning.getGoals()[0].progress, id === 15 ? 3 : 0);
+    }
+    planning.updateGoal(goal.id, { enabled: true });
+    assert.equal(planning.calculate().steps[0].actionCount, 7);
+  } finally {
+    runtime.state.currentActionsHridList = previousQueue;
+  }
+});
+
+test("migration keeps a stock goal distinct from a request to craft ten more", () => {
+  const id = "stock-versus-production";
+  localStorage.setItem(
+    "MWITools_procurement_v1:production:" + id,
+    JSON.stringify({
+      version: 3,
+      planning: {
+        goals: [
+          {
+            kind: "item",
+            targetHrid: "/items/board",
+            target: 10,
+            policy: "chain",
+          },
+        ],
+      },
+    }),
+  );
+  procurement.loadCharacterData(id, [stock("board", 3)]);
+  assert.equal(planning.calculate().steps[0].actionCount, 7);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 14);
+  planning.addCraftGoal("/actions/crafting/board", 10);
+  assert.equal(planning.calculate().steps[0].actionCount, 10);
+  assert.equal(procurement.getCartItem("/items/log").quantity, 20);
 });

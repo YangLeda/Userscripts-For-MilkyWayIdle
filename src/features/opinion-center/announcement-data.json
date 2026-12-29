@@ -11,12 +11,20 @@
       "zh": [
         "战斗分的五项「头部参考」现在按每个职业的一套实战技能计算，光环和普通技能均为 100 级。",
         "火法改用元素增幅、熔岩爆裂、火焰风暴和火球。锤和火法的这套配置都没有为队友提供治疗，治疗参考值为 0。",
-        "本次只调整头部参考。个人评分公式和各职业的满分参照保持不变。"
+        "战斗分只调整头部参考。个人评分公式和各职业的满分参照保持不变。",
+        "计划｜制作、房屋升级和购物车共用一个面板。连续添加多种成品会合并材料缺口，取消勾选可暂停单项目标的备料。",
+        "火车｜共用的自制步骤会合并，先做前置材料。停止引导会保留目标、进度和已排队的行动。",
+        "购物车｜可搜索并单独加购物品，设置制作后要保留的库存。跳转市场会预填合计数量，购买仍需自己确认。",
+        "升级｜每个角色首次使用时会清空旧购物车的待买数量，保留计划、收藏和备货设置，按库存重新计算。请重新添加旧的额外采购。"
       ],
       "en": [
         "All five combat scores now use one combat loadout per class for the top reference. The aura and all four regular skills are level 100.",
         "Fire mage now uses Elemental Affinity, Flame Blast, Firestorm and Fireball. The mace and fire mage loadouts heal no teammates, so their healing reference is 0.",
-        "Only the top reference has changed. Personal scoring formulas and full-score benchmarks for each class stay the same."
+        "Only the top combat reference has changed. Personal scoring formulas and full-score benchmarks for each class stay the same.",
+        "Planning · Crafting, house upgrades and shopping now share one panel. Add several goals to combine material shortages, or uncheck a goal to pause its supplies.",
+        "Train · Shared crafting steps run once, before the items that need them. Stopping guidance keeps your goals, progress and queued actions.",
+        "Cart · Search for items to buy separately and set the stock to keep after crafting. The market fills in the total quantity and waits for your confirmation.",
+        "Upgrade · On each character’s first use, old cart quantities are cleared and recalculated from inventory. Plans, favorites and stock settings stay. Add any previous extra purchases again."
       ]
     }
   },

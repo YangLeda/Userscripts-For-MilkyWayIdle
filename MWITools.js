@@ -2584,7 +2584,7 @@
 						},
 						planningPage: {
 							id: "planningPage",
-							desc: isZH ? "在角色页显示独立规划计算器" : "Show the standalone Planning calculator on the character page.",
+							desc: isZH ? "在角色页显示制作与采购面板入口" : "Show the production and shopping shortcut on the character page.",
 							isTrue: !0,
 						},
 						hideReadyProductionShortage: {
@@ -2831,10 +2831,10 @@
 						[
 							"planningPage",
 							"production",
-							"规划计算器",
-							"Planning calculator",
-							"控制角色页“盈亏”旁的规划入口；可独立于购物车与采购功能开启或关闭，已有规划数据会保留。",
-							"Control the Planning tab beside P/L independently from shopping cart and procurement features while preserving saved planning data.",
+							"角色页规划入口",
+							"Planning shortcut",
+							"在角色页“盈亏”旁打开统一的制作与采购面板。关闭入口会保留已有计划。",
+							"Open the shared production and shopping panel beside P/L. Hiding this shortcut keeps saved plans.",
 						],
 						[
 							"hideReadyProductionShortage",
@@ -4494,8 +4494,8 @@
 		if (!match) return Number.NaN;
 		let normalized = normalizeGameNumberToken(match[1]);
 		if (!normalized) return Number.NaN;
-		let number3 = Number(normalized);
-		return Number.isFinite(number3) ? number3 * ({ k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[match[2]] ?? 1) : Number.NaN;
+		let number2 = Number(normalized);
+		return Number.isFinite(number2) ? number2 * ({ k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[match[2]] ?? 1) : Number.NaN;
 	}
 	function parseCompactNumber(value) {
 		return parseGameNumber(value, { allowCompactSuffix: !0 });
@@ -4505,25 +4505,25 @@
 	}
 	function formatExactNumber(value, fractionDigits = 20) {
 		if (value == null || value === "") return "—";
-		let number3 = Number(value);
-		if (!Number.isFinite(number3)) return "—";
+		let number2 = Number(value);
+		if (!Number.isFinite(number2)) return "—";
 		let maximumFractionDigits = Math.min(20, Math.max(0, Math.floor(Number(fractionDigits) || 0)));
 		return new Intl.NumberFormat(getNumberLocale(), {
 			maximumFractionDigits,
 			useGrouping: !0,
-		}).format(number3);
+		}).format(number2);
 	}
 	function numberFormatter(value, digits = 2) {
 		if (value == null || value === "") return "—";
-		let number3 = Number(value);
-		if (!Number.isFinite(number3)) return "—";
-		let absolute = Math.abs(number3),
+		let number2 = Number(value);
+		if (!Number.isFinite(number2)) return "—";
+		let absolute = Math.abs(number2),
 			maximumFractionDigits = Math.min(2, Math.max(0, Number(digits) || 0));
 		if (absolute < 1e3)
 			return new Intl.NumberFormat(getNumberLocale(), {
 				maximumFractionDigits,
 				useGrouping: !0,
-			}).format(number3);
+			}).format(number2);
 		let units = [
 				{ value: 1e3, symbol: "K" },
 				{ value: 1e6, symbol: "M" },
@@ -4532,11 +4532,11 @@
 			],
 			capAtMillions = absolute >= 1e6 && runtime.settings.get?.("displayCapMM"),
 			unit = capAtMillions ? units[1] : [...units].reverse().find(({ value: size }) => absolute >= size),
-			scaled = number3 / unit.value,
+			scaled = number2 / unit.value,
 			rounded = Number(scaled.toFixed(maximumFractionDigits)),
 			index = units.indexOf(unit);
 		return (
-			!capAtMillions && Math.abs(rounded) >= 1e3 && index < units.length - 1 && ((unit = units[index + 1]), (scaled = number3 / unit.value), (rounded = Number(scaled.toFixed(maximumFractionDigits)))),
+			!capAtMillions && Math.abs(rounded) >= 1e3 && index < units.length - 1 && ((unit = units[index + 1]), (scaled = number2 / unit.value), (rounded = Number(scaled.toFixed(maximumFractionDigits)))),
 			`${rounded.toLocaleString(getNumberLocale(), {
 				maximumFractionDigits,
 				useGrouping: !0,
@@ -6171,7 +6171,7 @@
 		};
 	}
 	function emptyAllocations() {
-		return { manual: 0, planning: 0, projects: {} };
+		return { manual: 0, planning: 0, reserve: 0, direct: 0, projects: {} };
 	}
 	function normalizeAllocations(value, fallbackQuantity = 0) {
 		let projects = Object.fromEntries(
@@ -6182,6 +6182,8 @@
 			normalized = {
 				manual: Math.max(0, Math.ceil(Number(value?.manual) || 0)),
 				planning: Math.max(0, Math.ceil(Number(value?.planning) || 0)),
+				reserve: Math.max(0, Math.ceil(Number(value?.reserve) || 0)),
+				direct: Math.max(0, Math.ceil(Number(value?.direct) || 0)),
 				projects,
 			},
 			allocated = allocationTotal(normalized),
@@ -6189,19 +6191,34 @@
 		return (allocated < fallback && (normalized.manual += fallback - allocated), normalized);
 	}
 	function allocationTotal(allocations) {
-		return Math.max(0, Number(allocations?.manual) || 0) + Math.max(0, Number(allocations?.planning) || 0) + Object.values(allocations?.projects ?? {}).reduce((sum, quantity) => sum + Math.max(0, Number(quantity) || 0), 0);
+		return (
+			Math.max(0, Number(allocations?.manual) || 0) +
+			Math.max(0, Number(allocations?.planning) || 0) +
+			Math.max(0, Number(allocations?.reserve) || 0) +
+			Math.max(0, Number(allocations?.direct) || 0) +
+			Object.values(allocations?.projects ?? {}).reduce((sum, quantity) => sum + Math.max(0, Number(quantity) || 0), 0)
+		);
 	}
 	function allocationOwner(value = {}) {
 		if (value?.allocation?.kind === "planning" || value?.source === "planning") return { kind: "planning", id: "planning" };
+		if (value?.allocation?.kind === "direct") return { kind: "direct" };
 		let projectId = value?.allocation?.projectId ?? value?.projectId;
 		return value?.allocation?.kind === "project" && projectId ? { kind: "project", id: String(projectId) } : { kind: "manual", id: "manual" };
 	}
 	function getAllocationQuantity(row, owner) {
 		let allocations = row?.allocations ?? emptyAllocations();
-		return owner?.kind === "planning" ? (allocations.planning ?? 0) : owner?.kind === "project" ? (allocations.projects?.[owner.id] ?? 0) : (allocations.manual ?? 0);
+		return owner?.kind === "planning"
+			? (allocations.planning ?? 0)
+			: owner?.kind === "reserve"
+				? (allocations.reserve ?? 0)
+				: owner?.kind === "direct"
+					? (allocations.direct ?? 0)
+					: owner?.kind === "project"
+						? (allocations.projects?.[owner.id] ?? 0)
+						: (allocations.manual ?? 0);
 	}
 	function changeAllocation(row, owner, delta) {
-		if (((row.allocations = normalizeAllocations(row.allocations)), owner.kind === "planning")) row.allocations.planning = Math.max(0, (row.allocations.planning ?? 0) + delta);
+		if (((row.allocations = normalizeAllocations(row.allocations)), owner.kind === "planning" || owner.kind === "reserve" || owner.kind === "direct")) row.allocations[owner.kind] = Math.max(0, row.allocations[owner.kind] + delta);
 		else if (owner.kind === "project") {
 			let next = Math.max(0, (row.allocations.projects?.[owner.id] ?? 0) + delta);
 			next ? (row.allocations.projects[owner.id] = next) : delete row.allocations.projects[owner.id];
@@ -6243,7 +6260,7 @@
 	function setSetting2(id2, value) {
 		if (!Object.hasOwn(DEFAULT_SETTINGS, id2)) return !1;
 		let previous = settings[id2];
-		return ((settings = normalizeSettings({ ...settings, [id2]: value })), saveSettings(), emit("settings:change", { id: id2, value: settings[id2], previous }), !0);
+		return ((settings = normalizeSettings({ ...settings, [id2]: value })), saveSettings(), emit("settings:change", { id: id2, value: settings[id2], previous }), id2 === "autoRestockEnabled" && applyRestockThresholds(), !0);
 	}
 	function serializeData() {
 		return {
@@ -6254,7 +6271,7 @@
 		};
 	}
 	function persistData() {
-		activeStorageKey && sharedStorage.setItem(activeStorageKey, JSON.stringify(serializeData()));
+		!activeStorageKey || loadingCharacter || awaitingInventory || storageReadFailed || sharedStorage.setItem(activeStorageKey, JSON.stringify(serializeData()));
 	}
 	function normalizePlanningData(next) {
 		return {
@@ -6282,68 +6299,63 @@
 		}
 		return migrated;
 	}
-	function loadCharacterData(characterId, characterItems = runtime.state.initData_characterItems ?? []) {
+	function loadCharacterData(characterId, characterItems = runtime.state.initData_characterItems) {
 		((activeCharacterId2 = String(characterId ?? "")),
 			(activeStorageKey = activeCharacterId2 ? getCharacterStorageKey(activeCharacterId2) : ""),
+			(ready = !1),
 			cart.clear(),
 			plans.clear(),
+			planningMaterialKeys.clear(),
 			purchaseSuppressions.clear(),
-			(planningData = normalizePlanningData(null)));
-		let storedVersion = 0;
-		if (activeStorageKey)
-			try {
-				let stored = JSON.parse(sharedStorage.getItem(activeStorageKey) || "null");
-				storedVersion = Math.max(0, Number(stored?.version) || 0);
-				for (let row of stored?.cart ?? []) {
-					let key = itemKey(row.itemHrid ?? row.itemId, row.enhancementLevel);
-					key &&
-						cart.set(key, {
-							...row,
-							itemHrid: parseItemKey(key).itemHrid,
-							enhancementLevel: parseItemKey(key).enhancementLevel,
-							quantity: Math.max(0, Math.ceil(Number(row.quantity) || 0)),
-							allocations: normalizeAllocations(row.allocations, row.quantity),
-						});
-				}
-				for (let plan of stored?.plans ?? []) plan?.id && plans.set(plan.id, plan);
-				planningData = storedVersion < 3 ? migratePlanningData(stored?.planning) : normalizePlanningData(stored?.planning);
-			} catch (error) {
-				console.warn(runtime.config.isZH ? "[MWITools] 无法加载采购数据" : "[MWITools] Could not load procurement data", error);
+			unconfirmedArrivals.clear(),
+			confirmedReceipts.clear(),
+			anonymousReceipts.clear(),
+			(planningData = normalizePlanningData(null)),
+			(storageReadFailed = !1),
+			(awaitingInventory = !Array.isArray(characterItems)));
+		let migrating = !1,
+			stored;
+		try {
+			stored = activeStorageKey ? JSON.parse(sharedStorage.getItem(activeStorageKey) || "null") : null;
+			let version = Math.max(0, Number(stored?.version) || 0);
+			migrating = !!stored && version < DATA_VERSION;
+			for (let row of stored?.cart ?? []) {
+				let key = itemKey(row.itemHrid ?? row.itemId, row.enhancementLevel);
+				if (!key || (migrating && !row.starred && !row.threshold)) continue;
+				let allocations = migrating ? emptyAllocations() : normalizeAllocations(row.allocations, row.quantity);
+				cart.set(key, {
+					...row,
+					...parseItemKey(key),
+					quantity: allocationTotal(allocations),
+					allocations,
+				});
 			}
-		(rebuildInventorySnapshot(characterItems), storedVersion < 3 && storedVersion < 2 && migrateLegacyCartAllocations());
-		let recoveredShopping = !1;
-		for (let row of cart.values())
-			for (let id2 of projectIdsFromCartRow(row)) {
-				let plan = plans.get(id2);
-				plan && plan.cartManaged == null && ((plan.cartManaged = !0), (recoveredShopping = !0));
-			}
-		refreshPlanProgress();
-		let trimmed = storedVersion >= 3 && cart.size && reconcileProjectCartAllocations(!0);
-		((storedVersion < 3 || recoveredShopping || trimmed) && persistData(),
-			(ready = !!activeCharacterId2),
-			emit("character:change", { characterId: activeCharacterId2 }),
-			emit("cart:change", { reason: "load", added: 0, items: getCartItems() }),
-			emit("plan:change", { plans: getPlans() }),
-			emit("planning:change", { planning: getPlanningData() }),
-			ready && emit("ready", { characterId: activeCharacterId2 }));
+			for (let plan of stored?.plans ?? []) plan?.id && (migrating && plan.cartManaged == null && (plan.cartManaged = !0), plans.set(plan.id, plan));
+			planningData = version < 3 ? migratePlanningData(stored?.planning) : normalizePlanningData(stored?.planning);
+		} catch (error) {
+			((storageReadFailed = !0), console.warn(runtime.config.isZH ? "[MWITools] 无法加载采购数据" : "[MWITools] Could not load procurement data", error));
+		}
+		if ((rebuildInventorySnapshot(awaitingInventory ? [] : characterItems), awaitingInventory || storageReadFailed)) {
+			emit("character:change", { characterId: activeCharacterId2 });
+			return;
+		}
+		loadingCharacter = !0;
+		try {
+			(refreshPlanProgress(),
+				reconcileProjectCartAllocations(!migrating),
+				(ready = !!activeCharacterId2),
+				emit("character:change", { characterId: activeCharacterId2 }),
+				emit("plan:change", { plans: getPlans() }),
+				emit("planning:change", { reason: "load", planning: getPlanningData() }),
+				applyRestockThresholds());
+		} finally {
+			loadingCharacter = !1;
+		}
+		(stored && JSON.stringify(stored) !== JSON.stringify(serializeData()) && persistData(), emit("cart:change", { reason: "load", added: 0, items: getCartItems() }), ready && emit("ready", { characterId: activeCharacterId2 }));
 	}
 	function loadCharacterDataFromMessage(payload) {
 		let characterId = payload?.character?.id ?? payload?.character?.characterID ?? payload?.characterID ?? payload?.characterSkills?.[0]?.characterID ?? runtime.state.currentCharacterId;
-		loadCharacterData(characterId, Array.isArray(payload?.characterItems) ? payload.characterItems : runtime.state.initData_characterItems);
-	}
-	function migrateLegacyCartAllocations() {
-		let availableInventory = inventoryCounts(),
-			orderedPlans = [...plans.values()].filter((plan) => plan.status !== "completed").sort((left, right) => String(left.createdAt ?? "").localeCompare(String(right.createdAt ?? "")) || String(left.id).localeCompare(String(right.id)));
-		for (let plan of orderedPlans)
-			for (let [key, rawQuantity] of Object.entries(plan.materials ?? {})) {
-				let demand = Math.max(0, Math.ceil(Number(rawQuantity) || 0)),
-					inventory = Math.min(demand, Math.max(0, availableInventory.get(key) ?? 0));
-				availableInventory.set(key, Math.max(0, (availableInventory.get(key) ?? 0) - inventory));
-				let row = cart.get(key);
-				if (!row) continue;
-				let claim = Math.min(Math.max(0, demand - inventory), Math.max(0, row.allocations?.manual ?? 0));
-				claim && (changeAllocation(row, { kind: "manual" }, -claim), changeAllocation(row, { kind: "project", id: String(plan.id) }, claim));
-			}
+		loadCharacterData(characterId, payload?.characterItems ?? null);
 	}
 	function getPlanningData() {
 		return clone2(planningData);
@@ -6390,7 +6402,7 @@
 		return Math.max(0, Math.ceil(((Number(amount) || 0) * (plan.targetCount - (plan.progress || 0))) / plan.targetCount));
 	}
 	function getActivePlansInOrder() {
-		return [...plans.values()].filter((plan) => plan.status !== "completed").sort((left, right) => String(left.createdAt ?? "").localeCompare(String(right.createdAt ?? "")));
+		return [...plans.values()].filter((plan) => plan.status !== "completed" && plan.enabled !== !1).sort((left, right) => String(left.createdAt ?? "").localeCompare(String(right.createdAt ?? "")));
 	}
 	function getProjectReservations() {
 		if (reservationSnapshot) return reservationSnapshot;
@@ -6432,8 +6444,29 @@
 	function getProjectReservedInventory(itemHrid, enhancementLevel = 0) {
 		return getProjectReservations().get(itemKey(itemHrid, enhancementLevel))?.projectInventory ?? 0;
 	}
+	function getProjectedInventoryCount(itemHrid, enhancementLevel = 0) {
+		let key = itemKey(itemHrid, enhancementLevel),
+			owned = getInventoryCount2(itemHrid, enhancementLevel),
+			pending2 = getPendingPurchaseCount(key);
+		if (!pending2) return owned;
+		let reserved = getProjectReservations().get(key),
+			legacy = getActivePlansInOrder()
+				.filter((plan) => plan.cartManaged)
+				.reduce((amount, plan) => amount + getProjectShortage(plan, key, reserved), 0);
+		return owned + Math.max(0, pending2 - legacy);
+	}
 	function getInventoryAllocationSnapshot() {
-		return new Map([...getProjectReservations()].map(([key, supply]) => [key, { owned: supply.owned, projectInventory: supply.projectInventory }]));
+		let snapshot = new Map([...getProjectReservations()].map(([key, supply]) => [key, { owned: supply.owned, projectInventory: supply.projectInventory }]));
+		for (let key of purchaseSuppressions.keys()) {
+			let { itemHrid, enhancementLevel } = parseItemKey(key),
+				projected = getProjectedInventoryCount(itemHrid, enhancementLevel);
+			projected &&
+				snapshot.set(key, {
+					owned: projected,
+					projectInventory: snapshot.get(key)?.projectInventory ?? 0,
+				});
+		}
+		return snapshot;
 	}
 	function isCoin(itemHrid) {
 		return normalizeItemHrid(itemHrid) === "/items/coin";
@@ -6508,7 +6541,7 @@
 			owned = getInventoryCount2(itemHrid, enhancementLevel),
 			locked = getLockedDetails(itemHrid, enhancementLevel, options.excludePlanId, options.excludeActionHrids),
 			effectiveOwned = Math.max(0, owned - locked.total),
-			cartQuantity = cart.get(itemKey(itemHrid, enhancementLevel))?.quantity ?? 0;
+			cartQuantity = getRequirementCartCount(itemHrid, enhancementLevel);
 		return {
 			itemHrid,
 			enhancementLevel,
@@ -6689,6 +6722,10 @@
 			})),
 		);
 	}
+	function getRequirementCartCount(itemHrid, enhancementLevel = 0) {
+		let row = cart.get(itemKey(itemHrid, enhancementLevel));
+		return row ? row.quantity - row.allocations.manual - row.allocations.reserve : 0;
+	}
 	function getCartItem(itemHrid, enhancementLevel = 0) {
 		let item = cart.get(itemKey(itemHrid, enhancementLevel));
 		return clone2(item ? { ...item, name: resolveItemName(item.itemHrid) || item.name } : null);
@@ -6726,13 +6763,13 @@
 				let amount = Math.min(remove, getAllocationQuantity(row, owner));
 				amount && (changeAllocation(row, owner, -amount), (remove -= amount));
 			};
-		(take({ kind: "manual" }), take({ kind: "planning" }));
+		(take({ kind: "manual" }), take({ kind: "direct" }), take({ kind: "reserve" }), take({ kind: "planning" }));
 		let newestProjects = [...plans.values()].sort((left, right) => String(right.createdAt ?? "").localeCompare(String(left.createdAt ?? "")) || String(right.id).localeCompare(String(left.id))).map((plan) => String(plan.id));
 		for (let id2 of newestProjects) take({ kind: "project", id: id2 });
 		for (let id2 of Object.keys(row.allocations.projects ?? {})) take({ kind: "project", id: id2 });
 		row.quantity = allocationTotal(row.allocations);
 	}
-	function consumeCartAllocations(row, quantity) {
+	function consumeCartAllocations(row, quantity, confirmed) {
 		let remaining = Math.max(0, Math.floor(Number(quantity) || 0)),
 			take = (owner) => {
 				if (remaining <= 0) return;
@@ -6741,9 +6778,8 @@
 			},
 			oldestProjects = [...plans.values()].sort((left, right) => String(left.createdAt ?? "").localeCompare(String(right.createdAt ?? "")) || String(left.id).localeCompare(String(right.id))).map((plan) => String(plan.id));
 		for (let id2 of oldestProjects) take({ kind: "project", id: id2 });
-		(take({ kind: "planning" }), take({ kind: "manual" }));
 		for (let id2 of Object.keys(row.allocations.projects ?? {})) take({ kind: "project", id: id2 });
-		row.quantity = allocationTotal(row.allocations);
+		(take({ kind: "planning" }), take({ kind: "reserve" }), take({ kind: "direct" }), confirmed && take({ kind: "manual" }));
 	}
 	function getCartAllocationSummary(itemHrid, enhancementLevel = 0) {
 		let row = cart.get(itemKey(itemHrid, enhancementLevel)),
@@ -6752,6 +6788,8 @@
 			total: allocationTotal(allocations),
 			manual: allocations.manual,
 			planning: allocations.planning,
+			...(allocations.direct ? { direct: allocations.direct } : {}),
+			reserve: allocations.reserve,
 			project: Object.values(allocations.projects).reduce((sum, quantity) => sum + quantity, 0),
 			projects: allocations.projects,
 		});
@@ -6790,6 +6828,61 @@
 		let moved = Math.min(Math.max(0, Math.ceil(Number(quantity) || 0)), getAllocationQuantity(row, owner));
 		return moved ? (changeAllocation(row, owner, -moved), changeAllocation(row, { kind: "manual" }, moved), saveCartAndEmit({ reason: "allocation" }), moved) : 0;
 	}
+	function newCartRow(itemHrid, enhancementLevel, source) {
+		return {
+			itemHrid,
+			enhancementLevel,
+			name: resolveItemName(itemHrid),
+			quantity: 0,
+			allocations: emptyAllocations(),
+			starred: !1,
+			threshold: null,
+			baselineStock: getInventoryCount2(itemHrid, enhancementLevel),
+			source,
+			updatedAt: /* @__PURE__ */ new Date().toISOString(),
+		};
+	}
+	function updateAllocationRow(key, row) {
+		((row.quantity = allocationTotal(row.allocations)),
+			(row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)),
+			(row.updatedAt = /* @__PURE__ */ new Date().toISOString()),
+			row.quantity || row.starred ? cart.set(key, row) : cart.delete(key));
+	}
+	function setManualQuantity(itemHrid, quantity, enhancementLevel = 0) {
+		let key = itemKey(itemHrid, enhancementLevel),
+			amount = Math.max(0, Math.ceil(Number(quantity) || 0));
+		if (!key || !Number.isFinite(amount) || isCoin(itemHrid)) return { ok: !1 };
+		let row = cart.get(key);
+		return row ? ((row.allocations.manual = amount), updateAllocationRow(key, row), saveCartAndEmit(), { ok: !0 }) : addToCart({ itemHrid, enhancementLevel, quantity: amount });
+	}
+	function reserveShortageFor(row) {
+		if (!settings.autoRestockEnabled || !row.starred || !row.threshold) return 0;
+		let available2 = getProjectedInventoryCount(row.itemHrid, row.enhancementLevel) - getProjectReservedInventory(row.itemHrid, row.enhancementLevel);
+		return Math.max(0, row.threshold - available2);
+	}
+	function syncPlanningRequirements(materials = []) {
+		let demand = /* @__PURE__ */ new Map();
+		for (let material of materials) {
+			let key = itemKey(material.itemHrid, material.enhancementLevel);
+			if (!key || material.purchasable === !1 || isCoin(material.itemHrid)) continue;
+			let total = Math.max(0, Math.ceil(Number(material.remainingShortage) || 0)),
+				reserve = Math.min(total, Math.max(0, Math.ceil(Number(material.reserveShortage) || 0)));
+			demand.set(key, { planning: total - reserve, reserve });
+		}
+		planningMaterialKeys = new Set(demand.keys());
+		let added = 0,
+			changed = !1;
+		for (let key of /* @__PURE__ */ new Set([...cart.keys(), ...planningMaterialKeys])) {
+			let required = demand.get(key),
+				{ itemHrid, enhancementLevel } = parseItemKey(key),
+				row = cart.get(key) ?? newCartRow(itemHrid, enhancementLevel, "planning"),
+				planning2 = required?.planning ?? 0,
+				reserve = required?.reserve ?? reserveShortageFor(row);
+			(row.allocations.planning === planning2 && row.allocations.reserve === reserve) ||
+				(planning2 + reserve > row.allocations.planning + row.allocations.reserve && added++, (row.allocations.planning = planning2), (row.allocations.reserve = reserve), updateAllocationRow(key, row), (changed = !0));
+		}
+		return (changed && saveCartAndEmit({ reason: added ? "add" : "allocation", added }), { ok: !0, added, skipped: 0, changed });
+	}
 	function addToCart(input) {
 		let rows2 = Array.isArray(input) ? input : [input],
 			added = 0,
@@ -6803,22 +6896,17 @@
 				continue;
 			}
 			let key = itemKey(itemHrid, enhancementLevel),
-				existing = cart.get(key),
-				owner = allocationOwner(value),
-				row = {
-					itemHrid,
-					enhancementLevel,
-					name: value.name || existing?.name || resolveItemName(itemHrid),
-					quantity: existing?.quantity ?? 0,
-					allocations: normalizeAllocations(existing?.allocations, existing?.quantity),
-					starred: !!(existing?.starred ?? value.starred),
-					threshold: existing?.threshold ?? value.threshold ?? null,
-					baselineStock: getInventoryCount2(itemHrid, enhancementLevel),
-					source: value.source ?? existing?.source ?? "manual",
-					updatedAt: /* @__PURE__ */ new Date().toISOString(),
-					manualOverrideUntil: existing?.manualOverrideUntil ?? 0,
-				};
-			(changeAllocation(row, owner, quantity), cart.set(key, row), (added += 1));
+				row = cart.get(key) ?? newCartRow(itemHrid, enhancementLevel, value.source ?? "manual");
+			(value.name && (row.name = value.name),
+				value.source && (row.source = value.source),
+				value.starred && (row.starred = !0),
+				row.threshold == null && value.threshold != null && (row.threshold = Math.max(0, Math.ceil(Number(value.threshold) || 0))),
+				(row.baselineStock = getInventoryCount2(itemHrid, enhancementLevel)),
+				(row.updatedAt = /* @__PURE__ */ new Date().toISOString()),
+				changeAllocation(row, allocationOwner(value), quantity),
+				planningMaterialKeys.has(key) || ((row.allocations.reserve = reserveShortageFor(row)), (row.quantity = allocationTotal(row.allocations))),
+				cart.set(key, row),
+				(added += 1));
 		}
 		return (added && saveCartAndEmit({ reason: "add", added }), { ok: added > 0, added, skipped });
 	}
@@ -6832,7 +6920,9 @@
 					name: material.name,
 					quantity: material.addableShortage,
 					source,
-					allocation,
+					// Ad hoc recipe shopping is independent of explicit extras and
+					// must survive a subsequent refresh of the automatic plan.
+					allocation: allocation ?? { kind: "direct" },
 				})),
 		);
 	}
@@ -6848,39 +6938,52 @@
 		let affectedProjects = projectIdsFromCartRow(row),
 			normalized = Math.max(0, Math.ceil(Number(quantity) || 0));
 		return (
-			!normalized && !row.starred
-				? cart.delete(key)
-				: (resizeCartAllocations(row, normalized),
-					(row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)),
-					(row.manualOverrideUntil = Date.now() + MANUAL_OVERRIDE_MS),
-					(row.updatedAt = /* @__PURE__ */ new Date().toISOString())),
+			!normalized && !row.starred ? cart.delete(key) : (resizeCartAllocations(row, normalized), (row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)), (row.updatedAt = /* @__PURE__ */ new Date().toISOString())),
 			saveCartAndEmit(),
 			pauseUnlistedProjectShopping(affectedProjects),
 			{ ok: !0 }
 		);
 	}
 	function updateCartItem(itemHrid, enhancementLevel, patch) {
-		let row = cart.get(itemKey(itemHrid, enhancementLevel));
-		if (!row) return !1;
-		let affectedProjects = projectIdsFromCartRow(row);
+		let key = itemKey(itemHrid, enhancementLevel);
+		if (!key || isCoin(itemHrid)) return !1;
+		let row = cart.get(key) ?? newCartRow(normalizeItemHrid(itemHrid), normalizeEnhancementLevel(enhancementLevel), "manual"),
+			affectedProjects = projectIdsFromCartRow(row);
 		return (
-			Object.assign(row, patch, { updatedAt: /* @__PURE__ */ new Date().toISOString() }),
-			Object.hasOwn(patch, "quantity") && (resizeCartAllocations(row, patch.quantity), (row.manualOverrideUntil = Date.now() + MANUAL_OVERRIDE_MS)),
-			Object.hasOwn(patch, "threshold") && (row.threshold = patch.threshold == null ? null : Math.max(0, Math.ceil(Number(patch.threshold) || 0))),
+			Object.hasOwn(patch, "quantity") && resizeCartAllocations(row, patch.quantity),
+			Object.hasOwn(patch, "threshold") && ((row.threshold = patch.threshold == null ? null : Math.max(0, Math.ceil(Number(patch.threshold) || 0))), row.threshold && (row.starred = !0)),
+			Object.hasOwn(patch, "starred") && (row.starred = !!patch.starred),
+			Object.hasOwn(patch, "starred") || Object.hasOwn(patch, "threshold")
+				? ((!planningMaterialKeys.has(key) || !row.starred) && (row.allocations.reserve = reserveShortageFor(row)),
+					updateAllocationRow(key, row),
+					emit("settings:change", {
+						id: "threshold",
+						itemHrid: row.itemHrid,
+						enhancementLevel: row.enhancementLevel,
+						value: row.threshold,
+					}))
+				: updateAllocationRow(key, row),
 			saveCartAndEmit(),
-			pauseUnlistedProjectShopping(affectedProjects),
+			Object.hasOwn(patch, "quantity") && pauseUnlistedProjectShopping(affectedProjects),
 			!0
 		);
 	}
-	function removeFromCart(itemHrid, enhancementLevel = 0) {
+	function clearCartRow(key, row, preservePlanning) {
+		if (!preservePlanning || !row.allocations.planning) return cart.delete(key);
+		let { planning: planning2, reserve } = row.allocations;
+		return row.quantity === planning2 + reserve ? !1 : ((row.allocations = { ...emptyAllocations(), planning: planning2, reserve }), updateAllocationRow(key, row), !0);
+	}
+	function removeFromCart(itemHrid, enhancementLevel = 0, { preservePlanning = !1 } = {}) {
 		let key = itemKey(itemHrid, enhancementLevel),
-			affectedProjects = projectIdsFromCartRow(cart.get(key)),
-			removed = cart.delete(key);
+			row = cart.get(key);
+		if (!row) return { ok: !1 };
+		let affectedProjects = projectIdsFromCartRow(row),
+			removed = clearCartRow(key, row, preservePlanning);
 		return (removed && (saveCartAndEmit(), pauseUnlistedProjectShopping(affectedProjects)), { ok: removed });
 	}
-	function clearCart({ includeStarred = !1 } = {}) {
+	function clearCart({ includeStarred = !1, preservePlanning = !1 } = {}) {
 		let affectedProjects = /* @__PURE__ */ new Set();
-		for (let [key, row] of cart) (includeStarred || !row.starred) && (projectIdsFromCartRow(row).forEach((id2) => affectedProjects.add(id2)), cart.delete(key));
+		for (let [key, row] of cart) (includeStarred || !row.starred) && (projectIdsFromCartRow(row).forEach((id2) => affectedProjects.add(id2)), clearCartRow(key, row, preservePlanning));
 		return (saveCartAndEmit(), pauseUnlistedProjectShopping(affectedProjects), { ok: !0 });
 	}
 	function applyAcquisition(itemHrid, enhancementLevel, quantity, options = {}) {
@@ -6891,7 +6994,8 @@
 		let before = row.quantity,
 			orderedBefore = [...cart.values()].filter((item) => item.quantity > 0),
 			fulfilledIndex = orderedBefore.indexOf(row);
-		(consumeCartAllocations(row, acquired), (row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)), (row.updatedAt = /* @__PURE__ */ new Date().toISOString()));
+		if ((options.arrivedFirst ? changeAllocation(row, { kind: "manual" }, -acquired) : consumeCartAllocations(row, acquired, options.source === "market-confirmation"), row.quantity === before)) return !1;
+		((row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)), (row.updatedAt = /* @__PURE__ */ new Date().toISOString()));
 		let fulfilled = !1;
 		if ((row.quantity <= 0 && ((fulfilled = !0), row.starred ? (row.quantity = 0) : cart.delete(key)), saveCartAndEmit(), fulfilled)) {
 			let next = [...orderedBefore.slice(fulfilledIndex + 1), ...orderedBefore.slice(0, fulfilledIndex)].find((item) => item.quantity > 0 && cart.has(itemKey(item.itemHrid, item.enhancementLevel)));
@@ -6904,21 +7008,58 @@
 		}
 		return row.quantity !== before || fulfilled;
 	}
-	function confirmMarketPurchase(itemHrid, quantity, enhancementLevel = 0) {
+	function rememberArrival(key, quantity, row) {
+		if (!row?.quantity || !settings.inventorySyncEnabled) return;
+		let now = Date.now(),
+			queue3 = (unconfirmedArrivals.get(key) ?? []).filter((entry) => entry.until > now),
+			automatic = row.quantity - row.allocations.manual;
+		(queue3.push({
+			quantity,
+			extra: Math.min(row.allocations.manual, Math.max(0, quantity - automatic)),
+			until: now + PURCHASE_SUPPRESSION_MS,
+		}),
+			unconfirmedArrivals.set(key, queue3.slice(-32)));
+	}
+	function matchArrival(key, quantity) {
+		let now = Date.now(),
+			queue3 = (unconfirmedArrivals.get(key) ?? []).filter((entry) => entry.until > now),
+			index = queue3.findIndex((entry) => entry.quantity === quantity),
+			arrived = index === -1 ? null : queue3.splice(index, 1)[0];
+		return (queue3.length ? unconfirmedArrivals.set(key, queue3) : unconfirmedArrivals.delete(key), arrived);
+	}
+	function confirmMarketPurchase(itemHrid, quantity, enhancementLevel = 0, receiptId = null, fromNotification = !1) {
 		let key = itemKey(itemHrid, enhancementLevel),
 			acquired = Math.max(0, Math.floor(Number(quantity) || 0));
-		if (!acquired) return !1;
+		if (!key || !acquired || !Number.isFinite(acquired) || !settings.inventorySyncEnabled) return !1;
+		if (receiptId != null) {
+			let id2 = key + ":" + receiptId;
+			if (confirmedReceipts.has(id2)) return !1;
+			(confirmedReceipts.add(id2), confirmedReceipts.size > 512 && confirmedReceipts.delete(confirmedReceipts.values().next().value));
+		}
+		let arrival = matchArrival(key, acquired);
+		if (fromNotification && receiptId == null) {
+			let previous = anonymousReceipts.get(key);
+			if (!arrival && previous?.quantity === acquired && previous.until > Date.now()) return ((previous.awaiting += 1), !1);
+			anonymousReceipts.set(key, {
+				quantity: acquired,
+				awaiting: 0,
+				until: Date.now() + PURCHASE_SUPPRESSION_MS,
+			});
+		}
+		if (arrival)
+			return applyAcquisition(itemHrid, enhancementLevel, arrival.extra, {
+				source: "market-confirmation",
+				arrivedFirst: !0,
+			});
+		if (!cart.get(key)?.quantity) return !1;
+		purchaseSuppressions.set(key, {
+			quantity: getPendingPurchaseCount(key) + acquired,
+			expiresAt: Date.now() + PURCHASE_SUPPRESSION_MS,
+		});
 		let applied = applyAcquisition(itemHrid, enhancementLevel, acquired, {
 			source: "market-confirmation",
 		});
-		return (
-			applied &&
-				purchaseSuppressions.set(key, {
-					quantity: getPendingPurchaseCount(key) + acquired,
-					expiresAt: Date.now() + PURCHASE_SUPPRESSION_MS,
-				}),
-			applied
-		);
+		return (runtime.api.planning?.recalculate?.(), applied);
 	}
 	function consumePurchaseSuppression(key, delta) {
 		let suppression = purchaseSuppressions.get(key);
@@ -6928,22 +7069,14 @@
 	}
 	function getPendingPurchaseCount(key) {
 		let pending2 = purchaseSuppressions.get(key);
-		return pending2 && Date.now() <= pending2.expiresAt ? pending2.quantity : 0;
+		return pending2 ? (Date.now() <= pending2.expiresAt ? pending2.quantity : (purchaseSuppressions.delete(key), 0)) : 0;
 	}
 	function getProjectShortage(plan, key, reserved) {
 		let quantity = reserved?.byPlan.find(({ id: id2 }) => id2 === plan.id)?.quantity ?? 0;
 		return Math.max(0, getRemainingPlanDemand(plan, plan.materials?.[key]) - quantity);
 	}
-	function getPlanningCartCoverage(itemHrid, enhancementLevel = 0) {
-		let key = itemKey(itemHrid, enhancementLevel),
-			row = cart.get(key),
-			allocations = normalizeAllocations(row?.allocations, row?.quantity);
-		if (!allocations.manual) return 0;
-		let reserved = getProjectReservations().get(key),
-			projectShortage = getActivePlansInOrder()
-				.filter((plan) => plan.cartManaged)
-				.reduce((total, plan) => total + getProjectShortage(plan, key, reserved), 0);
-		return Math.max(0, allocations.manual - Math.max(0, projectShortage - getPendingPurchaseCount(key)));
+	function getPlanningCartCoverage() {
+		return 0;
 	}
 	function reconcileProjectCartAllocations(trimOnly = !1) {
 		let activePlans = getActivePlansInOrder().filter((plan) => plan.cartManaged),
@@ -6956,8 +7089,7 @@
 			}
 		let desiredByKey = /* @__PURE__ */ new Map();
 		for (let [key, demands] of demandsByKey) {
-			let row = cart.get(key),
-				coverage = normalizeAllocations(row?.allocations, row?.quantity).manual + getPendingPurchaseCount(key),
+			let coverage = getPendingPurchaseCount(key),
 				desired = {};
 			for (let { planId, demand } of demands) {
 				let applied = Math.min(demand, coverage);
@@ -6996,7 +7128,7 @@
 		let added = additions.length ? addToCart(additions).added : 0;
 		return changed || added > 0;
 	}
-	function applyInventoryUpdates(items) {
+	function applyInventoryUpdates(items, source = "inventory") {
 		let before = inventoryCounts();
 		for (let item of items ?? []) {
 			if (!item?.itemHrid) continue;
@@ -7008,8 +7140,7 @@
 		}
 		((inventoryCountSnapshot = null), (reservationSnapshot = null));
 		let after = inventoryCounts(),
-			keys = /* @__PURE__ */ new Set([...before.keys(), ...after.keys()]),
-			changes = [...keys]
+			changes = [.../* @__PURE__ */ new Set([...before.keys(), ...after.keys()])]
 				.map((key) => ({
 					key,
 					...parseItemKey(key),
@@ -7019,36 +7150,47 @@
 				}))
 				.filter((change) => change.delta !== 0);
 		if (changes.length) {
-			for (let key of keys) {
-				let delta = (after.get(key) ?? 0) - (before.get(key) ?? 0),
-					row = cart.get(key);
-				if ((row && (row.baselineStock = after.get(key) ?? 0), delta > 0)) {
-					let unsuppressed = consumePurchaseSuppression(key, delta);
-					if (unsuppressed > 0) {
-						let parsed = parseItemKey(key);
-						applyAcquisition(parsed.itemHrid, parsed.enhancementLevel, unsuppressed, {
-							source: "inventory",
-						});
+			for (let { key, delta, itemHrid, enhancementLevel, after: owned } of changes) {
+				let row = cart.get(key);
+				if ((row && (row.baselineStock = owned), delta <= 0)) continue;
+				let incoming = source === "production" ? delta : consumePurchaseSuppression(key, delta);
+				if (incoming) {
+					if (source === "inventory") {
+						let receipt = anonymousReceipts.get(key);
+						if (receipt?.awaiting && receipt.until > Date.now()) {
+							let fills = Math.min(receipt.awaiting, Math.floor(incoming / receipt.quantity));
+							if (fills) {
+								let confirmed = fills * receipt.quantity;
+								((receipt.awaiting -= fills),
+									(incoming -= confirmed),
+									applyAcquisition(itemHrid, enhancementLevel, confirmed, {
+										source: "market-confirmation",
+									}));
+							}
+						}
+						incoming && rememberArrival(key, incoming, row);
 					}
+					incoming && applyAcquisition(itemHrid, enhancementLevel, incoming, { source });
 				}
 			}
-			(applyRestockThresholds(),
-				reconcileProjectCartAllocations(),
+			(reconcileProjectCartAllocations(),
 				refreshPlanProgress(),
-				persistData(),
 				emit("inventory:change", {
 					changes: changes.map(({ key: _key, ...change }) => change),
-				}));
+				}),
+				applyRestockThresholds(),
+				persistData());
 		}
 	}
 	function replaceInventorySnapshot(items) {
-		let snapshot = (items ?? []).filter((item) => item?.itemHrid && Number(item.count) > 0).map((item) => ({ ...item })),
+		if (!Array.isArray(items)) return null;
+		let snapshot = items.filter((item) => item?.itemHrid && Number(item.count) > 0).map((item) => ({ ...item })),
 			before = inventoryCounts(),
 			removals = [...inventoryEntries.values()].map((item) => ({
 				...item,
 				count: 0,
 			}));
-		(applyInventoryUpdates([...removals, ...snapshot]), applyRestockThresholds(), reconcileProjectCartAllocations());
+		awaitingInventory ? loadCharacterData(activeCharacterId2, snapshot) : applyInventoryUpdates([...removals, ...snapshot], "snapshot");
 		let after = inventoryCounts(),
 			changedItemCount = [.../* @__PURE__ */ new Set([...before.keys(), ...after.keys()])].filter((key) => (before.get(key) ?? 0) !== (after.get(key) ?? 0)).length;
 		return {
@@ -7059,21 +7201,14 @@
 		};
 	}
 	function applyRestockThresholds() {
-		if (!settings.autoRestockEnabled) return;
-		let now = Date.now(),
-			changed = !1,
+		let changed = !1,
 			added = 0;
-		for (let row of cart.values()) {
-			if (!row.starred || !row.threshold || row.manualOverrideUntil > now) continue;
-			let owned = getInventoryCount2(row.itemHrid, row.enhancementLevel),
-				required = Math.max(0, row.threshold - owned);
-			required !== row.quantity && (required > row.quantity && (added += 1), resizeCartAllocations(row, required), (row.baselineStock = owned), (changed = !0));
+		for (let [key, row] of cart) {
+			if (planningMaterialKeys.has(key)) continue;
+			let required = reserveShortageFor(row);
+			required !== row.allocations.reserve && (required > row.allocations.reserve && (added += 1), (row.allocations.reserve = required), updateAllocationRow(key, row), (changed = !0));
 		}
-		changed &&
-			saveCartAndEmit({
-				reason: added ? "add" : "update",
-				added,
-			});
+		changed && saveCartAndEmit({ reason: added ? "add" : "allocation", added });
 	}
 	function getPlans() {
 		return (
@@ -7087,7 +7222,7 @@
 		);
 	}
 	function savePlansAndEmit() {
-		(refreshPlanProgress(), (reservationSnapshot = null), reconcileProjectCartAllocations(), persistData(), emit("plan:change", { plans: getPlans() }));
+		(refreshPlanProgress(), (reservationSnapshot = null), reconcileProjectCartAllocations(), persistData(), emit("plan:change", { plans: getPlans() }), applyRestockThresholds());
 	}
 	function collectPlanMaterials(materials) {
 		let totals = /* @__PURE__ */ new Map();
@@ -7171,16 +7306,24 @@
 		if (!actionHrid || !remaining) return;
 		let changed = !1;
 		for (let plan of plans.values()) {
-			if (plan.status === "completed" || plan.actionHrid !== actionHrid || plan.progress >= plan.targetCount) continue;
+			if (plan.status === "completed" || plan.enabled === !1 || plan.actionHrid !== actionHrid || plan.progress >= plan.targetCount) continue;
 			let applied = Math.min(remaining, plan.targetCount - plan.progress);
 			if (((plan.onlineProgress = plan.progress + applied), (remaining -= applied), (plan.updatedAt = /* @__PURE__ */ new Date().toISOString()), (changed = !0), !remaining)) break;
 		}
-		changed && savePlansAndEmit();
+		(changed && savePlansAndEmit(),
+			remaining > 0 &&
+				emit("production:completed", {
+					actionHrid,
+					count: remaining,
+					// A combined action frame also contains the legacy project's outputs.
+					// Let the new goal use only the unclaimed count in that case.
+					payload: changed ? null : payload,
+				}));
 	}
 	function updatePlan(id2, patch) {
 		let plan = plans.get(id2);
 		if (!plan) return !1;
-		if (Object.hasOwn(patch, "targetCount")) {
+		if ((Object.hasOwn(patch, "enabled") && (plan.enabled = !!patch.enabled), Object.hasOwn(patch, "targetCount"))) {
 			plan.targetCount = Math.max(1, Math.ceil(Number(patch.targetCount) || 1));
 			let chain = settings.upgradeChainEnabled ? calculateUpgradeChain(plan.actionHrid, plan.targetCount).leaves : calculateRequirements(plan.actionHrid, plan.targetCount).materials;
 			plan.materials = collectPlanMaterials(chain);
@@ -7202,6 +7345,7 @@
 		if (payload?.type !== "info" || payload?.message !== "infoNotification.buyOrderCompleted") return null;
 		let variables = new Map((Array.isArray(payload.variables) ? payload.variables : []).filter((entry) => entry?.name).map((entry) => [entry.name, entry.data]));
 		return {
+			receiptId: payload.transactionId ?? payload.notificationId ?? payload.messageId ?? payload.eventId ?? payload.id ?? variables.get("transactionId") ?? variables.get("tradeId") ?? null,
 			itemHrid: normalizeItemHrid(variables.get("itemHrid")),
 			quantity: Math.max(0, Math.floor(Number(variables.get("count")) || 0)),
 			enhancementLevel: normalizeEnhancementLevel(variables.get("enhancementLevel")),
@@ -7212,15 +7356,17 @@
 			loadCharacterDataFromMessage(payload);
 		}),
 			runtime.onMessage("items_updated", (payload) => {
-				applyInventoryUpdates(payload.endCharacterItems ?? []);
+				awaitingInventory || applyInventoryUpdates(payload.endCharacterItems ?? []);
 			}),
 			runtime.onMessage("action_completed", (payload) => {
-				(recordActionCompletion(payload), payload.endCharacterItems?.length && applyInventoryUpdates(payload.endCharacterItems));
-			}),
-			runtime.onMessage("info", (payload) => {
-				let purchase = parsePurchaseConfirmation(payload);
-				purchase?.itemHrid && purchase.quantity && confirmMarketPurchase(purchase.itemHrid, purchase.quantity, purchase.enhancementLevel);
+				awaitingInventory || (recordActionCompletion(payload), payload.endCharacterItems?.length && applyInventoryUpdates(payload.endCharacterItems, "production"));
 			}));
+		let notified = /* @__PURE__ */ new WeakSet();
+		runtime.onMessage("info", (payload) => {
+			if (awaitingInventory) return;
+			let purchase = parsePurchaseConfirmation(payload);
+			purchase?.itemHrid && purchase.quantity && !notified.has(payload) && (notified.add(payload), confirmMarketPurchase(purchase.itemHrid, purchase.quantity, purchase.enhancementLevel, purchase.receiptId, !0));
+		});
 	}
 	function exposePublicApi() {
 		let pageWindow3 = globalThis.unsafeWindow ?? globalThis.window ?? globalThis,
@@ -7251,7 +7397,6 @@
 	var DATA_VERSION,
 		SETTINGS_KEY,
 		DATA_PREFIX,
-		MANUAL_OVERRIDE_MS,
 		PURCHASE_SUPPRESSION_MS,
 		MAX_CHAIN_DEPTH,
 		DEFAULT_SETTINGS,
@@ -7261,6 +7406,13 @@
 		plans,
 		inventoryEntries,
 		purchaseSuppressions,
+		unconfirmedArrivals,
+		confirmedReceipts,
+		anonymousReceipts,
+		planningMaterialKeys,
+		loadingCharacter,
+		awaitingInventory,
+		storageReadFailed,
 		inventoryCountSnapshot,
 		reservationSnapshot,
 		planningData,
@@ -7277,10 +7429,9 @@
 				init_runtime();
 				init_localization();
 				init_message_state();
-				((DATA_VERSION = 3),
+				((DATA_VERSION = 4),
 					(SETTINGS_KEY = "MWITools_procurement_settings_v1"),
 					(DATA_PREFIX = "MWITools_procurement_v1"),
-					(MANUAL_OVERRIDE_MS = 300 * 1e3),
 					(PURCHASE_SUPPRESSION_MS = 30 * 1e3),
 					(MAX_CHAIN_DEPTH = 25),
 					(DEFAULT_SETTINGS = Object.freeze({
@@ -7316,6 +7467,13 @@
 					(plans = /* @__PURE__ */ new Map()),
 					(inventoryEntries = /* @__PURE__ */ new Map()),
 					(purchaseSuppressions = /* @__PURE__ */ new Map()),
+					(unconfirmedArrivals = /* @__PURE__ */ new Map()),
+					(confirmedReceipts = /* @__PURE__ */ new Set()),
+					(anonymousReceipts = /* @__PURE__ */ new Map()),
+					(planningMaterialKeys = /* @__PURE__ */ new Set()),
+					(loadingCharacter = !1),
+					(awaitingInventory = !1),
+					(storageReadFailed = !1),
 					(inventoryCountSnapshot = null),
 					(reservationSnapshot = null),
 					(planningData = {
@@ -7352,6 +7510,7 @@
 						setSetting: setSetting2,
 						loadCharacterData,
 						getInventoryCount: getInventoryCount2,
+						getProjectedInventoryCount,
 						getEffectiveInventory,
 						getLockedDetails,
 						getProjectReservedInventory,
@@ -7364,8 +7523,11 @@
 						aggregateRequirements,
 						getCartItems,
 						getCartItem,
+						getRequirementCartCount,
 						setCartOrder,
 						getCartAllocationSummary,
+						syncPlanningRequirements,
+						setManualQuantity,
 						getPlanningCartCoverage,
 						addToCart,
 						addRequirementsToCart,
@@ -7394,15 +7556,15 @@
 					},
 				});
 				globalThis.addEventListener?.("mwitools-shared-storage", (event) => {
-					event.detail?.key === activeStorageKey.replace(":china:", ":production:") && loadCharacterData(activeCharacterId2);
+					!awaitingInventory && event.detail?.key === activeStorageKey.replace(":china:", ":production:") && loadCharacterData(activeCharacterId2);
 				});
 			},
 		});
 
 	// src/core/planning.js
 	function positiveInteger(value, fallback = 1) {
-		let number3 = Math.ceil(Number(value) || 0);
-		return number3 > 0 ? number3 : fallback;
+		let number2 = Math.ceil(Number(value) || 0);
+		return Number.isSafeInteger(number2) && number2 > 0 ? number2 : fallback;
 	}
 	function normalizePolicy(value, fallback = "chain") {
 		return value === "produce" ? "chain" : value === "acquire" ? "buy" : POLICIES.has(value) ? value : fallback;
@@ -7414,22 +7576,29 @@
 		return levels.length ? Math.max(...levels) : 0;
 	}
 	function normalizeGoal(value) {
-		let kind = value?.kind === "house" ? "house" : "item",
+		let kind = ["house", "craft"].includes(value?.kind) ? value.kind : "item",
 			targetHrid = String(value?.targetHrid ?? value?.hrid ?? "").trim();
 		if (!targetHrid) return null;
 		let maximum = kind === "house" ? maxHouseLevel(targetHrid) : 1 / 0;
-		return kind === "house" && maximum <= 0
-			? null
-			: {
-					id: value?.id ?? `${kind}:${targetHrid}`,
-					kind,
-					targetHrid,
-					target: Math.min(positiveInteger(value?.target), maximum),
-					policy: normalizePolicy(value?.policy),
-					enabled: value?.enabled !== !1,
-					createdAt: value?.createdAt ?? /* @__PURE__ */ new Date().toISOString(),
-					updatedAt: value?.updatedAt ?? /* @__PURE__ */ new Date().toISOString(),
-				};
+		if (kind === "house" && maximum <= 0 && runtime.state.initData_houseRoomDetailMap?.[targetHrid]) return null;
+		let target = Math.min(positiveInteger(value?.target), maximum || 1 / 0);
+		return {
+			id: value?.id ?? `${kind}:${targetHrid}`,
+			kind,
+			targetHrid,
+			target,
+			...(kind === "craft"
+				? {
+						actionHrid: value.actionHrid,
+						progress: Math.max(0, Number(value.progress) || 0),
+						...(value.enabled === !1 && Array.isArray(value.queuedIds) ? { queuedIds: value.queuedIds.map(String) } : {}),
+					}
+				: {}),
+			policy: normalizePolicy(value?.policy, kind === "craft" ? "train" : "chain"),
+			enabled: value?.enabled !== !1,
+			createdAt: value?.createdAt ?? /* @__PURE__ */ new Date().toISOString(),
+			updatedAt: value?.updatedAt ?? /* @__PURE__ */ new Date().toISOString(),
+		};
 	}
 	function normalizeOverrides(value) {
 		let result = {};
@@ -7458,16 +7627,61 @@
 	function invalidate() {
 		((calculationRevision += 1), (cachedResult = null), (recipeCache = /* @__PURE__ */ new Map()));
 	}
-	function clearDecisionResult() {
-		((decisionResult = null), (decisionCalculatedAt = null), (decisionInventorySnapshot = null));
-	}
 	function saveState(state, reason) {
-		return (invalidate(), reason === "goal" && clearDecisionResult(), procurement.setPlanningData(state, reason));
+		return procurement.setPlanningData(state, reason);
 	}
 	function getGoals() {
 		return getState().goals;
 	}
+	function addCraftGoal(actionHrid, count, { units = !1, itemHrid } = {}) {
+		let detail = runtime.state.initData_actionDetailMap?.[actionHrid],
+			output = runtime.api.getExpectedOutputs?.(detail)?.find((row) => !itemHrid || row.itemHrid === itemHrid),
+			targetHrid = procurement.normalizeItemHrid(output?.itemHrid),
+			amount = positiveInteger(count, 0);
+		if (!detail || !targetHrid || !amount || !(output.count > 0)) return null;
+		let state = getState(),
+			previous = state.goals.find((g) => g.kind === "craft" && g.targetHrid === targetHrid),
+			add = units ? amount : Math.ceil(amount * output.count - EPSILON),
+			total = (previous?.target ?? 0) + add;
+		if (!Number.isSafeInteger(total) || total <= 0) return null;
+		let goal = normalizeGoal({
+			kind: "craft",
+			actionHrid,
+			targetHrid,
+			policy: "train",
+			...previous,
+			target: total,
+			enabled: !0,
+			updatedAt: /* @__PURE__ */ new Date().toISOString(),
+		});
+		return (previous ? (state.goals[state.goals.indexOf(previous)] = goal) : state.goals.push(goal), saveState(state, "goal"), goal);
+	}
+	function recordCraftProgress({ actionHrid, count, payload }) {
+		if (!(count > 0)) return;
+		let state = getState(),
+			completedId = payload?.endCharacterAction?.id ?? payload?.characterAction?.id ?? payload?.id,
+			goal = state.goals.find((g) => g.kind === "craft" && (g.enabled || (completedId != null && g.queuedIds?.includes(String(completedId)))) && g.actionHrid === actionHrid && g.progress < g.target);
+		if (!goal) return;
+		let detail = runtime.state.initData_actionDetailMap?.[actionHrid],
+			output = runtime.api.getExpectedOutputs?.(detail)?.find((row) => row.itemHrid === goal.targetHrid);
+		if (!output) return;
+		let received = payload?.endCharacterItems?.find((row) => row.itemHrid === goal.targetHrid && row.itemLocationHrid === "/item_locations/inventory" && !Number(row.enhancementLevel)),
+			delta = Number(received?.count) - procurement.getInventoryCount(goal.targetHrid, 0),
+			produced = delta > 0 ? delta : Math.max(1, Math.round(count * output.count));
+		((goal.progress = Math.min(goal.target, goal.progress + produced)), (goal.updatedAt = /* @__PURE__ */ new Date().toISOString()), saveState(state, "progress"));
+	}
+	function moveGoal(id2, direction) {
+		let state = getState(),
+			index = state.goals.findIndex((g) => g.id === id2),
+			to = index + Math.sign(direction);
+		return index < 0 || to < 0 || to >= state.goals.length || index === to ? !1 : (state.goals.splice(to, 0, ...state.goals.splice(index, 1)), saveState(state, "order"), !0);
+	}
 	function upsertGoal(value) {
+		if (value?.kind === "craft")
+			return addCraftGoal(value.actionHrid, value.target, {
+				units: !0,
+				itemHrid: value.targetHrid,
+			});
 		let state = getState(),
 			goal = normalizeGoal({
 				...value,
@@ -7475,7 +7689,11 @@
 			});
 		if (!goal) return null;
 		let index = state.goals.findIndex((entry) => entry.kind === goal.kind && entry.targetHrid === goal.targetHrid);
-		return (index >= 0 ? ((goal.id = state.goals[index].id), (goal.createdAt = state.goals[index].createdAt), (state.goals[index] = goal), delete state.overrides[goal.id]) : state.goals.push(goal), saveState(state, "goal"), goal);
+		if (index >= 0) {
+			let previous = state.goals[index];
+			((goal.id = previous.id), (goal.createdAt = previous.createdAt), value.policy == null && (goal.policy = previous.policy), goal.policy !== previous.policy && delete state.overrides[goal.id], (state.goals[index] = goal));
+		} else state.goals.push(goal);
+		return (saveState(state, "goal"), goal);
 	}
 	function updateGoal(id2, patch) {
 		let state = getState(),
@@ -7488,12 +7706,21 @@
 				id: id2,
 				updatedAt: /* @__PURE__ */ new Date().toISOString(),
 			});
-		return next ? ((state.goals[index] = next), Object.hasOwn(patch ?? {}, "policy") && delete state.overrides[id2], saveState(state, "goal"), !0) : !1;
+		return next
+			? (previous.kind === "craft" &&
+					previous.enabled &&
+					!next.enabled &&
+					(next.queuedIds = (runtime.state.currentActionsHridList ?? []).filter((action) => action.id != null && action.actionHrid === previous.actionHrid && !action.isDone).map((action) => String(action.id))),
+				(state.goals[index] = next),
+				Object.hasOwn(patch ?? {}, "policy") && delete state.overrides[id2],
+				saveState(state, "goal"),
+				!0)
+			: !1;
 	}
 	function removeGoal(id2) {
 		let state = getState(),
 			next = state.goals.filter((goal) => goal.id !== id2);
-		return next.length === state.goals.length ? !1 : ((state.goals = next), delete state.overrides[id2], saveState(state, "goal"), reconcilePlanningCart(calculate()), !0);
+		return next.length === state.goals.length ? !1 : ((state.goals = next), delete state.overrides[id2], saveState(state, "goal"), !0);
 	}
 	function getDefaultPolicy(kind) {
 		return getState().defaults[kind === "house" ? "house" : "item"];
@@ -7522,7 +7749,6 @@
 			: ((state.overrides[goalId] = { ...(state.overrides[goalId] ?? {}) }),
 				policy == null || policy === "inherit" ? (delete state.overrides[goalId][item], Object.keys(state.overrides[goalId]).length || delete state.overrides[goalId]) : (state.overrides[goalId][item] = normalizePolicy(policy)),
 				saveState(state, "node-policy"),
-				updateDecisionPolicy(goalId, item, getNodePolicy(goalId, item)),
 				!0);
 	}
 	function rows(value) {
@@ -7570,8 +7796,8 @@
 		}
 		return (matches.sort((left, right) => left.id.localeCompare(right.id)), matches[0] ?? null);
 	}
-	function findProductionRecipe(itemHrid) {
-		let actionHrid = runtime.api.resolveProductionActionByItemHrid?.(itemHrid);
+	function findProductionRecipe(itemHrid, preferredAction) {
+		let actionHrid = preferredAction ?? runtime.api.resolveProductionActionByItemHrid?.(itemHrid);
 		if (!actionHrid) return null;
 		let profile = runtime.api.getActionProductionProfile?.(actionHrid);
 		if (profile?.status !== "complete") return null;
@@ -7588,7 +7814,8 @@
 					}
 				: null;
 	}
-	function recipeFor(itemHrid) {
+	function recipeFor(itemHrid, preferredAction) {
+		if (preferredAction) return findProductionRecipe(itemHrid, preferredAction);
 		let item = procurement.normalizeItemHrid(itemHrid);
 		return (recipeCache.has(item) || recipeCache.set(item, findProductionRecipe(item) ?? findShopRecipe(item)), recipeCache.get(item) ?? null);
 	}
@@ -7624,26 +7851,61 @@
 			otherUsed = allocateProportionally(other, available2 - buyUsed, field);
 		return buyUsed + otherUsed;
 	}
-	function calculateFresh({ inventorySnapshot = null } = {}) {
+	function trainRecipe(itemHrid, recipe) {
+		let train = runtime.api.trainPlanning,
+			upgrade = train?.findUpgradeActionToItem(itemHrid);
+		if (upgrade) return findProductionRecipe(itemHrid, upgrade.actionHrid) ?? recipe;
+		let offer = train?.findCoinShopOffer(itemHrid),
+			ask = Number(runtime.api.getAskPrice?.(itemHrid, 0));
+		return !offer || (ask > 0 && offer.unitPrice > ask)
+			? recipe
+			: {
+					kind: "exchange",
+					id: offer.shopHrid,
+					outputCount: offer.rewardCount,
+					costs: [{ itemHrid: "/items/coin", count: offer.unitPrice * offer.rewardCount }],
+				};
+	}
+	function orderSteps(steps, goals) {
+		let producers = new Map(steps.map((step) => [step.itemHrid, step])),
+			sorted = [],
+			seen = /* @__PURE__ */ new Set();
+		function visit(step) {
+			if (!(!step || seen.has(step.key))) {
+				seen.add(step.key);
+				for (let input of step.inputs) {
+					let producer = producers.get(input);
+					producer && [...producer.sourceIds].some((id2) => step.sourceIds.has(id2)) && visit(producer);
+				}
+				sorted.push({
+					...step,
+					inputs: [...step.inputs],
+					sourceIds: [...step.sourceIds],
+				});
+			}
+		}
+		for (let goal of goals) for (let step of steps) step.sourceIds.has(goal.id) && visit(step);
+		return sorted;
+	}
+	function calculateFresh() {
 		calculationCount += 1;
 		let state = getState(),
-			goals = state.goals.filter((goal) => goal.enabled).sort((left, right) => left.kind.localeCompare(right.kind) || left.targetHrid.localeCompare(right.targetHrid)),
-			inventoryPool = /* @__PURE__ */ new Map(),
+			goals = state.goals.filter((goal) => goal.enabled),
+			craftActions = new Map(goals.filter((g) => g.kind === "craft").map((g) => [g.targetHrid, g.actionHrid])),
+			reserved = /* @__PURE__ */ new Map();
+		if (procurement.getSettings().autoRestockEnabled) for (let row of procurement.getCartItems()) row.starred && row.threshold > 0 && !row.enhancementLevel && reserved.set(row.itemHrid, row.threshold);
+		let inventoryPool = /* @__PURE__ */ new Map(),
 			virtualPool = /* @__PURE__ */ new Map(),
+			retained = /* @__PURE__ */ new Map(),
 			decisions = /* @__PURE__ */ new Map(),
 			steps = /* @__PURE__ */ new Map(),
 			materials = /* @__PURE__ */ new Map(),
 			warnings = [],
 			pending2 = [],
-			supplyFor = (itemHrid) => {
-				let key = procurement.itemKey(itemHrid, 0);
-				return inventorySnapshot
-					? (inventorySnapshot.get(key) ?? { owned: 0, projectInventory: 0 })
-					: {
-							owned: procurement.getInventoryCount(itemHrid, 0),
-							projectInventory: procurement.getProjectReservedInventory(itemHrid, 0),
-						};
-			},
+			supplyFor = (itemHrid) => ({
+				owned: procurement.getProjectedInventoryCount?.(itemHrid, 0) ?? procurement.getInventoryCount(itemHrid, 0),
+				projectInventory: procurement.getProjectReservedInventory(itemHrid, 0),
+			}),
 			inventoryFor = (itemHrid) => {
 				let key = procurement.itemKey(itemHrid, 0);
 				if (!inventoryPool.has(key)) {
@@ -7652,7 +7914,7 @@
 				}
 				return inventoryPool.get(key) ?? 0;
 			},
-			addPending = ({ itemHrid, amount, goalId, inheritedPolicy, lineage, depth }) => {
+			addPending = ({ itemHrid, amount, goalId, inheritedPolicy, lineage, depth, fresh = !1 }) => {
 				let item = procurement.normalizeItemHrid(itemHrid),
 					count = Math.max(0, Number(amount) || 0);
 				!item ||
@@ -7660,6 +7922,7 @@
 					pending2.push({
 						itemHrid: item,
 						amount: count,
+						fresh,
 						goalId,
 						inheritedPolicy: normalizePolicy(inheritedPolicy),
 						lineage: [...(lineage ?? [])],
@@ -7670,6 +7933,7 @@
 				if (!recipe) return;
 				let decision = decisions.get(entry.itemHrid) ?? {
 						itemHrid: entry.itemHrid,
+						recipeKind: recipe.kind,
 						outputCount: recipe.outputCount,
 						policies: /* @__PURE__ */ new Set(),
 						branches: /* @__PURE__ */ new Map(),
@@ -7732,17 +7996,19 @@
 						id: recipe.id,
 						itemHrid,
 						requiredOutput: 0,
+						inputs: /* @__PURE__ */ new Set(),
 						actionCount: 0,
 						outputCount: recipe.outputCount,
 						sourceIds: /* @__PURE__ */ new Set(),
 					};
-				((step.requiredOutput += amount), (step.actionCount += actionCount), entries.forEach((entry) => step.sourceIds.add(entry.goalId)), steps.set(key, step));
+				return ((step.requiredOutput += amount), (step.actionCount += actionCount), entries.forEach((entry) => step.sourceIds.add(entry.goalId)), steps.set(key, step), step);
 			};
 		for (let goal of goals) {
-			if (goal.kind === "item") {
+			if (goal.kind !== "house") {
 				addPending({
 					itemHrid: goal.targetHrid,
-					amount: goal.target,
+					amount: goal.target - (goal.progress ?? 0),
+					fresh: goal.kind === "craft",
 					goalId: goal.id,
 					inheritedPolicy: goal.policy,
 					lineage: [],
@@ -7785,20 +8051,30 @@
 								goalId: entry.goalId,
 								lineage: [...entry.lineage, itemHrid],
 							}));
+				let preferred = entries.some((e) => e.fresh) ? craftActions.get(itemHrid) : void 0,
+					recipe = recipeFor(itemHrid, preferred);
+				(!preferred && entries.some((entry) => entry.policy === "train") && (recipe = trainRecipe(itemHrid, recipe)), preferred && !recipe && warnings.push({ type: "unavailable", itemHrid }));
+				let finished = recipe ? (entries.find((entry) => entry.fresh)?.amount ?? 0) : 0,
+					holding = entries.find((entry) => !entry.fresh && !entry.lineage.length);
+				(holding && finished && ((holding.virtualUsed = Math.min(holding.amount, finished)), (holding.remaining -= holding.virtualUsed)), (holding || finished) && retained.set(itemHrid, Math.max(holding?.amount ?? 0, finished)));
 				let key = procurement.itemKey(itemHrid, 0),
-					inventoryUsed = allocatePool(entries, inventoryFor(itemHrid), "inventoryUsed");
+					reusable = entries.filter((entry) => !entry.fresh),
+					inventoryUsed = allocatePool(reusable, inventoryFor(itemHrid), "inventoryUsed");
 				inventoryPool.set(key, Math.max(0, inventoryFor(itemHrid) - inventoryUsed));
-				let virtualUsed = allocatePool(entries, Math.max(0, virtualPool.get(itemHrid) ?? 0), "virtualUsed");
-				virtualPool.set(itemHrid, Math.max(0, (virtualPool.get(itemHrid) ?? 0) - virtualUsed));
-				let recipe = recipeFor(itemHrid);
-				entries.forEach((entry) => recordDecision(entry, recipe));
+				let virtualUsed = allocatePool(reusable, Math.max(0, virtualPool.get(itemHrid) ?? 0), "virtualUsed");
+				(virtualPool.set(itemHrid, Math.max(0, (virtualPool.get(itemHrid) ?? 0) - virtualUsed)), entries.forEach((entry) => recordDecision(entry, recipe)));
 				let produced = entries.filter((entry) => !entry.forcedLeaf && entry.policy !== "buy" && recipe && entry.remaining > EPSILON);
-				for (let entry of entries) entry.forcedLeaf ? recordLeaf(entry, "cycle") : entry.policy === "buy" ? recordLeaf(entry, "buy") : recipe || recordLeaf(entry, "leaf");
+				for (let entry of entries)
+					if (entry.forcedLeaf) recordLeaf(entry, "cycle");
+					else {
+						if (entry.fresh && !recipe) continue;
+						entry.policy === "buy" ? recordLeaf(entry, "buy") : recipe || recordLeaf(entry, "leaf");
+					}
 				if (!produced.length) continue;
 				let totalRemaining = produced.reduce((sum, entry) => sum + entry.remaining, 0),
-					actionCount = Math.max(1, Math.ceil(totalRemaining / recipe.outputCount - EPSILON));
-				addStep(recipe, itemHrid, totalRemaining, actionCount, produced);
-				let producedTarget = actionCount * recipe.outputCount;
+					actionCount = Math.max(1, Math.ceil(totalRemaining / recipe.outputCount - EPSILON)),
+					step = addStep(recipe, itemHrid, totalRemaining, actionCount, produced),
+					producedTarget = actionCount * recipe.outputCount;
 				virtualPool.set(itemHrid, (virtualPool.get(itemHrid) ?? 0) + Math.max(0, producedTarget - totalRemaining));
 				let requirements =
 					recipe.kind === "exchange"
@@ -7812,20 +8088,41 @@
 						let outputHrid = procurement.normalizeItemHrid(output.itemHrid);
 						!outputHrid || outputHrid === itemHrid || virtualPool.set(outputHrid, (virtualPool.get(outputHrid) ?? 0) + Math.max(0, Number(output.count) || 0) * actionCount);
 					}
+				let upgradeInput = runtime.state.initData_actionDetailMap?.[recipe.id]?.upgradeItemHrid;
 				for (let material of requirements ?? [])
-					for (let entry of produced)
-						addPending({
-							itemHrid: material.itemHrid,
-							amount: Math.max(0, Number(material.suggested) || 0) * (entry.remaining / totalRemaining),
-							goalId: entry.goalId,
-							inheritedPolicy: entry.policy === "single" ? "buy" : "chain",
-							lineage: [...entry.lineage, itemHrid],
-							depth: entry.depth + 1,
-						});
+					if (!(material.itemHrid === upgradeInput && material.purchasable === !1)) {
+						step.inputs.add(material.itemHrid);
+						for (let entry of produced)
+							addPending({
+								itemHrid: material.itemHrid,
+								amount: Math.max(0, Number(material.suggested) || 0) * (entry.remaining / totalRemaining),
+								goalId: entry.goalId,
+								inheritedPolicy: entry.policy === "train" ? (upgradeInput === material.itemHrid ? "train" : "buy") : entry.policy === "single" ? "buy" : "chain",
+								lineage: [...entry.lineage, itemHrid],
+								depth: entry.depth + 1,
+							});
+					}
 			}
 		}
-		let resultSteps = [...steps.values()].map((step) => ({ ...step, sourceIds: [...step.sourceIds] })).sort((left, right) => left.itemHrid.localeCompare(right.itemHrid)),
-			actionsByItem = /* @__PURE__ */ new Map();
+		let resultSteps = orderSteps([...steps.values()], goals),
+			projectedStock = (itemHrid) => inventoryFor(itemHrid) + (virtualPool.get(itemHrid) ?? 0) + (retained.get(itemHrid) ?? 0);
+		for (let [itemHrid, threshold] of reserved) {
+			if (!inventoryPool.has(procurement.itemKey(itemHrid, 0))) continue;
+			let deficit = Math.max(0, Math.ceil(threshold - projectedStock(itemHrid) - EPSILON));
+			(materials.has(itemHrid) ||
+				materials.set(itemHrid, {
+					itemHrid,
+					required: 0,
+					inventoryUsed: 0,
+					virtualUsed: 0,
+					sourceIds: /* @__PURE__ */ new Set(),
+					lineages: /* @__PURE__ */ new Set(),
+					reasons: /* @__PURE__ */ new Set(["reserve"]),
+					branches: /* @__PURE__ */ new Map(),
+				}),
+				(materials.get(itemHrid).reserveShortage = deficit));
+		}
+		let actionsByItem = /* @__PURE__ */ new Map();
 		for (let step of resultSteps) actionsByItem.set(step.itemHrid, (actionsByItem.get(step.itemHrid) ?? 0) + step.actionCount);
 		let nodes = [...decisions.values()]
 				.map((decision) => {
@@ -7837,6 +8134,7 @@
 						.sort((left, right) => left.goalId.localeCompare(right.goalId) || left.policy.localeCompare(right.policy));
 					return {
 						itemHrid: decision.itemHrid,
+						recipeKind: decision.recipeKind,
 						name: itemName(decision.itemHrid),
 						requiredOutput: branches.reduce((sum, branch) => sum + branch.requiredOutput, 0),
 						requiredAfterSupply: branches.reduce((sum, branch) => sum + branch.remaining, 0),
@@ -7861,8 +8159,8 @@
 							}))
 							.sort((left, right) => left.goalId.localeCompare(right.goalId)),
 						requiredAfterSupply = branches.reduce((sum, branch) => sum + branch.requiredAfterSupply, 0),
-						remainingShortage = Math.max(0, Math.ceil(requiredAfterSupply - EPSILON)),
-						addableShortage = getAddableShortage(entry.itemHrid, requiredAfterSupply, cart2.planning),
+						remainingShortage = Math.max(0, Math.ceil(requiredAfterSupply - EPSILON) + (entry.reserveShortage ?? 0)),
+						addableShortage = Math.max(0, remainingShortage - cart2.planning - (cart2.reserve ?? 0)),
 						detail = runtime.state.initData_itemDetailMap?.[entry.itemHrid];
 					return {
 						...entry,
@@ -7874,6 +8172,7 @@
 						owned,
 						projectInventory,
 						availableInventory: Math.max(0, owned - projectInventory),
+						projectedStock: projectedStock(entry.itemHrid),
 						requiredAfterSupply,
 						remainingShortage,
 						cart: cart2,
@@ -7897,36 +8196,11 @@
 			cachedResult
 		);
 	}
-	function calculateDecisions() {
-		return (
-			(decisionInventorySnapshot = procurement.getInventoryAllocationSnapshot()),
-			(decisionResult = calculateFresh({
-				inventorySnapshot: decisionInventorySnapshot,
-			})),
-			(decisionCalculatedAt = /* @__PURE__ */ new Date().toISOString()),
-			decisionResult
-		);
+	function getResult() {
+		return lastResult;
 	}
-	function getDecisionResult() {
-		return decisionResult;
-	}
-	function updateDecisionPolicy(goalId, itemHrid, policy) {
-		let node = decisionResult?.nodes?.find((entry) => entry.itemHrid === itemHrid);
-		if (!node) return;
-		let merged = /* @__PURE__ */ new Map();
-		for (let branch of node.branches) {
-			let next = branch.goalId === goalId ? { ...branch, policy, policies: [policy] } : branch,
-				key = `${next.goalId}\0${next.policy}`,
-				current = merged.get(key);
-			if (!current) {
-				merged.set(key, { ...next });
-				continue;
-			}
-			for (let field of ["requiredOutput", "inventoryUsed", "virtualUsed", "remaining"]) current[field] += next[field];
-		}
-		((node.branches = [...merged.values()].sort((left, right) => left.goalId.localeCompare(right.goalId) || left.policy.localeCompare(right.policy))),
-			(node.policies = [...new Set(node.branches.map((branch) => branch.policy))]),
-			(node.policy = node.policies.length === 1 ? node.policies[0] : "mixed"));
+	function isDirty() {
+		return !lastResult || cachedRevision !== calculationRevision;
 	}
 	function getPolicy(itemHrid) {
 		let item = procurement.normalizeItemHrid(itemHrid),
@@ -7939,67 +8213,31 @@
 		if (!item || !state.goals.length) return !1;
 		let mapped = normalizePolicy(policy);
 		for (let goal of state.goals) ((state.overrides[goal.id] = { ...(state.overrides[goal.id] ?? {}) }), (state.overrides[goal.id][item] = mapped));
-		saveState(state, "legacy-policy");
-		for (let goal of state.goals) updateDecisionPolicy(goal.id, item, mapped);
-		return !0;
+		return (saveState(state, "legacy-policy"), !0);
 	}
-	function getAddableShortage(itemHrid, requiredAfterSupply, listed) {
-		return Math.max(0, Math.ceil(requiredAfterSupply - procurement.getPlanningCartCoverage(itemHrid) - listed - EPSILON));
+	function refreshAllocationSummary(result) {
+		for (let material of result?.materials ?? []) {
+			let allocation = procurement.getCartAllocationSummary(material.itemHrid, 0);
+			((material.cart = allocation), (material.addableShortage = Math.max(0, material.remainingShortage - allocation.planning - (allocation.reserve ?? 0))));
+		}
 	}
 	function reconcilePlanningCart(result) {
-		if ((!result && lastResult && (result = calculateFresh()), !result)) return null;
-		let allowed = new Map(result.materials.map((material) => [procurement.itemKey(material.itemHrid, 0), getAddableShortage(material.itemHrid, material.requiredAfterSupply, 0)]));
-		for (let row of procurement.getCartItems()) {
-			let summary = procurement.getCartAllocationSummary(row.itemHrid, row.enhancementLevel);
-			if (!summary.planning) continue;
-			let excess = Math.max(0, summary.planning - (allowed.get(procurement.itemKey(row.itemHrid, row.enhancementLevel)) ?? 0));
-			excess > 0 && procurement.removeCartAllocation(row.itemHrid, row.enhancementLevel, { kind: "planning" }, excess);
+		if (publishing || !procurement.ready) return result;
+		publishing = !0;
+		try {
+			let current = result ?? calculate();
+			return (procurement.syncPlanningRequirements?.(current.materials), refreshAllocationSummary(current), current);
+		} finally {
+			publishing = !1;
 		}
-		return result;
 	}
-	function refreshResultCartState(result) {
-		if (!result) return result;
-		for (let material of result.materials) {
-			let cart2 = procurement.getCartAllocationSummary(material.itemHrid, 0);
-			((material.cart = cart2),
-				(material.addableShortage = getAddableShortage(material.itemHrid, material.requiredAfterSupply, cart2.planning)),
-				(material.remainingShortage = Math.max(0, Math.ceil(material.requiredAfterSupply - EPSILON))));
-		}
-		return result;
+	function recalculate() {
+		return (invalidate(), reconcilePlanningCart(calculate()));
 	}
-	function recalculate({ inventorySnapshot = null } = {}) {
-		let result = inventorySnapshot ? calculateFresh({ inventorySnapshot }) : calculate();
-		return (reconcilePlanningCart(result), refreshResultCartState(result), (cachedResult = result), (lastResult = result), (cachedRevision = calculationRevision), result);
-	}
-	function calculateMaterials() {
-		return ((cachedResult = null), recalculate({ inventorySnapshot: decisionInventorySnapshot }));
-	}
-	function getResult() {
-		return lastResult;
-	}
-	function isDirty() {
-		return !lastResult || cachedRevision !== calculationRevision;
-	}
-	function addShortagesToCart(materials = lastResult?.materials ?? []) {
-		return procurement.addToCart(
-			materials
-				.map((material) => {
-					let cart2 = procurement.getCartAllocationSummary(material.itemHrid, 0);
-					return {
-						...material,
-						currentShortage: getAddableShortage(material.itemHrid, material.requiredAfterSupply, cart2.planning),
-					};
-				})
-				.filter((material) => material.purchasable && material.currentShortage > 0)
-				.map((material) => ({
-					itemHrid: material.itemHrid,
-					enhancementLevel: 0,
-					name: material.name,
-					quantity: material.currentShortage,
-					source: "planning",
-					allocation: { kind: "planning" },
-				})),
-		);
+	function addShortagesToCart() {
+		let current = calculate(),
+			added = current.materials.filter((m) => m.purchasable && m.addableShortage > 0).length;
+		return (reconcilePlanningCart(current), { ok: added > 0, added, skipped: 0 });
 	}
 	var MAX_DEPTH,
 		EPSILON,
@@ -8011,9 +8249,7 @@
 		cachedResult,
 		lastResult,
 		lastCalculatedAt,
-		decisionResult,
-		decisionCalculatedAt,
-		decisionInventorySnapshot,
+		publishing,
 		recipeCache,
 		init_planning = __esm({
 			"src/core/planning.js"() {
@@ -8021,7 +8257,7 @@
 				init_localization();
 				((MAX_DEPTH = 40),
 					(EPSILON = 1e-9),
-					(POLICIES = /* @__PURE__ */ new Set(["chain", "single", "buy"])),
+					(POLICIES = /* @__PURE__ */ new Set(["train", "chain", "single", "buy"])),
 					(procurement = runtime.api.procurement),
 					(calculationRevision = 0),
 					(calculationCount = 0),
@@ -8029,19 +8265,19 @@
 					(cachedResult = null),
 					(lastResult = null),
 					(lastCalculatedAt = null),
-					(decisionResult = null),
-					(decisionCalculatedAt = null),
-					(decisionInventorySnapshot = null),
+					(publishing = !1),
 					(recipeCache = /* @__PURE__ */ new Map()));
-				procurement.on("planning:change", (event) => {
-					(invalidate(), (event?.reason === "goal" || event?.reason === "load") && clearDecisionResult());
-				});
-				procurement.on("cart:change", invalidate);
-				for (let eventName of ["plan:change", "inventory:change", "settings:change"]) procurement.on(eventName, invalidate);
+				procurement.on("production:completed", recordCraftProgress);
+				procurement.on("cart:change", () => refreshAllocationSummary(cachedResult));
 				procurement.on("character:change", () => {
-					(invalidate(), clearDecisionResult(), (lastResult = null), (lastCalculatedAt = null));
+					(invalidate(), (lastResult = null), (lastCalculatedAt = null));
 				});
-				for (let messageType of [
+				for (let event of ["planning:change", "plan:change", "inventory:change", "settings:change"])
+					procurement.on(event, () => {
+						publishing || recalculate();
+					});
+				for (let message of [
+					"init_client_data",
 					"house_rooms_updated",
 					"community_buffs_updated",
 					"consumable_buffs_updated",
@@ -8051,9 +8287,13 @@
 					"guild_buffs_updated",
 					"init_character_data",
 				])
-					runtime.onMessage(messageType, invalidate);
+					runtime.onMessage(message, () => {
+						procurement.ready && (recalculate(), procurement.emit("planning:refresh"));
+					});
 				runtime.api.planning = {
 					getGoals,
+					addCraftGoal,
+					moveGoal,
 					upsertGoal,
 					updateGoal,
 					removeGoal,
@@ -8066,9 +8306,9 @@
 					getPolicy,
 					setPolicy,
 					isCraftableItem,
-					calculateDecisions,
-					getDecisionResult,
-					calculateMaterials,
+					calculateDecisions: calculate,
+					getDecisionResult: getResult,
+					calculateMaterials: calculate,
 					calculate,
 					recalculate,
 					getResult,
@@ -8079,7 +8319,6 @@
 						calculationCount,
 						dirty: isDirty(),
 						lastCalculatedAt,
-						decisionCalculatedAt,
 					}),
 					reconcilePlanningCart,
 					addShortagesToCart,
@@ -8092,8 +8331,8 @@
 
 	// src/core/train-planning.js
 	function positiveNumber(value) {
-		let number3 = Number(value);
-		return Number.isFinite(number3) && number3 > 0 ? number3 : 0;
+		let number2 = Number(value);
+		return Number.isFinite(number2) && number2 > 0 ? number2 : 0;
 	}
 	function normalizeItemHrid2(value) {
 		return runtime.api.procurement?.normalizeItemHrid?.(value) ?? String(value ?? "");
@@ -8342,6 +8581,43 @@
 		let count = Math.floor(parseCompactNumber(raw));
 		return Number.isFinite(count) && count > 0 ? count : null;
 	}
+	function getUnifiedQueuedCount(actionHrid) {
+		if (!actionHrid) return 0;
+		let queued = 0;
+		for (let action of runtime.state.currentActionsHridList ?? []) {
+			if (action?.id == null || action.actionHrid !== actionHrid || action.isDone === !0) continue;
+			if (action.hasMaxCount === !1) return 1 / 0;
+			let remaining = runtime.api.getActionRemainingCount(action);
+			Number.isFinite(remaining) && (queued += remaining);
+		}
+		if (!queued) return 0;
+		for (let plan of runtime.api.procurement?.getPlans?.() ?? [])
+			if (plan.actionHrid === actionHrid && plan.enabled !== !1 && plan.status !== "completed" && ((queued -= positiveNumber(plan.targetCount - (plan.progress ?? 0))), queued <= 0)) return 0;
+		return queued;
+	}
+	function unifiedTrainStops(steps) {
+		let stops = [];
+		for (let step of steps) {
+			let shop = step.kind === "exchange",
+				count = Math.ceil(positiveNumber(step.actionCount));
+			if (!count || !step.id || !step.itemHrid) continue;
+			let actionHrid = shop ? null : step.id,
+				pending2 = count - getUnifiedQueuedCount(actionHrid);
+			if (pending2 <= 0) continue;
+			let inputHrid = runtime.state.initData_actionDetailMap?.[actionHrid]?.upgradeItemHrid ?? null;
+			stops.push({
+				kind: shop ? "shop" : inputHrid ? "upgrade" : "craft",
+				actionHrid,
+				shopHrid: shop ? step.id : null,
+				outputHrid: step.itemHrid,
+				outputCount: positiveNumber(step.outputCount) || 1,
+				inputHrid,
+				count: pending2,
+				sourceIds: step.sourceIds,
+			});
+		}
+		return stops;
+	}
 	var MAX_TRAIN_DEPTH,
 		cachedActionMap,
 		cachedUpgradeActions,
@@ -8365,15 +8641,17 @@
 					trainChainRoot,
 					trainChainDepth,
 					parseTrainCount,
+					unifiedTrainStops,
 				};
 				runtime.api.trainPlanning = trainPlanning;
+				runtime.api.getUnifiedQueuedCount = getUnifiedQueuedCount;
 			},
 		});
 
 	// src/core/asset-values.js
 	function positiveNumber2(value) {
-		let number3 = Number(value);
-		return Number.isFinite(number3) && number3 > 0 ? number3 : 0;
+		let number2 = Number(value);
+		return Number.isFinite(number2) && number2 > 0 ? number2 : 0;
 	}
 	function entriesOfMap(value) {
 		return Array.isArray(value) ? value.map((record, index) => [record?.hrid ?? record?.itemHrid ?? record?.guildBuffHrid ?? String(index), record]) : Object.entries(value ?? {});
@@ -10629,10 +10907,10 @@
 			let toggle = panel.querySelector(`#${toggleId}`),
 				details = panel.querySelector(`#${detailsId}`);
 			if (!toggle || !details) return;
-			let icon = toggle.querySelector(".mwi-profile-toggle-icon");
+			let icon2 = toggle.querySelector(".mwi-profile-toggle-icon");
 			toggle.addEventListener("click", () => {
 				let isCollapsed = details.style.display === "none";
-				((details.style.display = isCollapsed ? "block" : "none"), toggle.setAttribute("aria-expanded", String(isCollapsed)), isCollapsed && onOpen?.(details), icon && (icon.textContent = isCollapsed ? "↓" : "+"));
+				((details.style.display = isCollapsed ? "block" : "none"), toggle.setAttribute("aria-expanded", String(isCollapsed)), isCollapsed && onOpen?.(details), icon2 && (icon2.textContent = isCollapsed ? "↓" : "+"));
 			});
 		};
 		(attachCombatPowerHelp(panel.querySelector("#toggleCombatPower_profile"), runtime.config.isZH),
@@ -11018,8 +11296,8 @@
 	// src/features/asset-history/00-snapshot.js
 	function finiteOrNull(value) {
 		if (value == null || value === "") return null;
-		let number3 = Number(value);
-		return Number.isFinite(number3) ? number3 : null;
+		let number2 = Number(value);
+		return Number.isFinite(number2) ? number2 : null;
 	}
 	function sumKnown(values) {
 		return values.reduce((total, value) => total + (Number.isFinite(value) ? value : 0), 0);
@@ -11243,8 +11521,8 @@
 	}
 	function finiteOrNull2(value) {
 		if (value == null || value === "") return null;
-		let number3 = Number(value);
-		return Number.isFinite(number3) ? number3 : null;
+		let number2 = Number(value);
+		return Number.isFinite(number2) ? number2 : null;
 	}
 	function sumIfComplete(values, keys) {
 		let parts = keys.map((key) => finiteOrNull2(values[key]));
@@ -11941,7 +12219,7 @@
 		let firstValue = values[0]?.[1]?.values?.total,
 			latestValue = values.at(-1)?.[1]?.values?.total,
 			age = values.length > 1 ? dayGap(values[0][0], values.at(-1)[0]) : 0;
-		return ACHIEVEMENT_DEFINITIONS.map(([id2, icon, zhName, enName, zhDescription, enDescription, kind, target]) => {
+		return ACHIEVEMENT_DEFINITIONS.map(([id2, icon2, zhName, enName, zhDescription, enDescription, kind, target]) => {
 			let match = null;
 			if (kind === "networth") match = values.find(([, record]) => record.values.total >= target);
 			else if (kind === "profit") match = changes.find((change) => change.totalChange >= target);
@@ -11983,7 +12261,7 @@
 				unlocked = !!(match || saved?.unlocked);
 			return {
 				id: id2,
-				icon,
+				icon: icon2,
 				zhName,
 				enName,
 				zhDescription,
@@ -12786,8 +13064,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 							this.bind(),
 							this.applyTheme());
 					}
-					nav(route, icon, label) {
-						return `<button class="ep-nav-item" data-route="${route}"><span class="ep-nav-icon">${icon}</span><span class="ep-nav-text">${label}</span></button>`;
+					nav(route, icon2, label) {
+						return `<button class="ep-nav-item" data-route="${route}"><span class="ep-nav-icon">${icon2}</span><span class="ep-nav-text">${label}</span></button>`;
 					}
 					bind() {
 						(this.root.addEventListener("click", (event) => {
@@ -12926,8 +13204,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 							["components", "所选资产变化", "Selected assets"],
 							["cash", "纯现金变化", "Cash balance change"],
 						]) {
-							let option = document.createElement("option");
-							((option.value = value), (option.textContent = this.t(zh, en)), modeSelect.append(option));
+							let option2 = document.createElement("option");
+							((option2.value = value), (option2.textContent = this.t(zh, en)), modeSelect.append(option2));
 						}
 						((modeSelect.value = this.store.getProfitMode(this.scopeKey)),
 							modeSelect.addEventListener("change", () => {
@@ -14175,12 +14453,63 @@ ${preview}`,
 			},
 		});
 
+	// src/features/planning-styles.js
+	var planningStyles,
+		init_planning_styles = __esm({
+			"src/features/planning-styles.js"() {
+				planningStyles = `
+.up-panel{display:flex;flex-direction:column;min-width:0;gap:7px;font-size:13px;container-type:inline-size;color:var(--text)}
+.up-panel .up-line,.up-panel .up-buttons,.up-panel .up-caption,.up-panel .up-edit label,.up-panel .up-target,.up-panel .up-material,.up-panel .up-stop,.up-panel .up-route{display:flex;align-items:center;gap:6px;min-width:0}
+.up-panel .up-line,.up-panel .up-route{flex-wrap:wrap}.up-panel .up-line{justify-content:space-between}
+.up-panel .up-heading{gap:8px;min-height:31px}
+.up-panel .up-heading strong{font-size:14px}
+.up-panel small,.up-panel .up-target span,.up-panel .up-empty{color:var(--muted);font-size:12px;display:block;line-height:1.45}
+.up-panel .up-empty{margin:12px 0}
+.up-panel input,.up-panel select,.up-panel button{border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;border-radius:6px;min-width:0;max-width:100%;padding:5px 7px;min-height:30px}
+.up-panel button,.up-panel select,.up-panel summary,.up-panel .up-caption{cursor:pointer}
+.up-panel button:hover:not(:disabled),.up-panel select:hover{border-color:var(--gold)}
+.up-panel button:disabled{opacity:.45;cursor:default}
+.up-panel button[data-action=start],.up-panel button[data-action=resume],.up-panel button.up-main,.up-panel button[data-action=craft]{background:var(--accent);color:white;border-color:transparent;font-weight:600}
+.up-panel input[type=number]{width:77px;text-align:right;font-variant-numeric:tabular-nums}
+.up-panel input[type=checkbox]{flex:none;min-height:auto;margin:0;accent-color:var(--accent);width:16px;height:16px}
+.up-panel .up-default[hidden]{display:none}
+.up-panel .up-room{flex:1;min-width:100px}
+.up-panel .up-edit{padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.up-panel .up-edit .up-line+.up-line{margin-top:8px}
+.up-panel .up-caption{flex:1;min-width:115px;font-weight:600}
+.up-panel .up-caption span,.up-panel .up-material span,.up-panel .up-stop span{min-width:0;overflow-wrap:anywhere}
+.up-panel .up-caption small,.up-panel .up-stop small{font-weight:400;margin-top:2px}
+.up-panel .up-goal{padding:11px 0;border-bottom:1px solid var(--line)}
+.up-panel .up-goal:first-child{padding-top:0}
+.up-panel .up-goal[data-paused=true] .up-caption span{color:var(--muted);font-weight:400}
+.up-panel .up-icon,.up-panel .up-initial{display:inline-grid;place-items:center;flex:none;width:29px;height:29px;vertical-align:middle}
+.up-panel .up-initial{border-radius:6px;color:var(--gold);background:var(--card)}
+.up-panel .up-tools{margin-top:7px}
+.up-panel .up-tools button{font-size:16px;min-width:30px;line-height:1}
+.up-panel .up-tools [data-action=remove]:hover{color:#ff9f98}
+.up-panel .up-tools select{font-size:12px}
+.up-panel summary{font-size:12px;color:var(--gold);padding-top:7px}
+.up-panel .up-material{margin-top:6px;background:var(--card);border-radius:6px;padding:7px}
+.up-panel .up-material select,.up-panel .up-balance{margin-inline-start:auto;font-size:12px;flex:none}
+.up-panel .up-balance{color:var(--gold)}
+.up-panel [role=alert]:not(:empty){color:#ffbd96;margin-top:6px}
+.up-panel .up-stop{background:var(--card);max-width:100%;padding:7px 10px;border-radius:7px;font-size:12px}
+.up-panel .up-stop b{font-size:12px;color:var(--gold)}
+.up-panel .up-stop[data-current=true]{box-shadow:inset 0 0 0 1px var(--gold)}
+.up-panel .up-stop .up-icon{width:24px;height:24px}
+@container (max-width:320px){
+ .up-panel .up-target{flex-direction:column;align-items:flex-end;gap:1px}
+ .up-panel .up-route{display:grid;grid-template-columns:minmax(0,1fr)}
+ .up-panel input[type=number]{width:70px}
+}
+@media(pointer:coarse){.up-panel input[type=number]{font-size:16px}.up-panel select,.up-panel button,.up-panel input[type=number]{min-height:36px}.up-panel .up-tools button{min-width:36px}.up-panel summary{padding-block:8px}}
+`;
+			},
+		});
+
 	// src/features/planning.js
 	function t4(zh, en) {
 		return runtime.config.isZH ? zh : en;
-	}
-	function number(value) {
-		return runtime.api.numberFormatter?.(value) ?? String(value ?? "—");
 	}
 	function wholeNumber(value) {
 		let numeric = Number(value);
@@ -14225,17 +14554,6 @@ ${preview}`,
 	function goalLabel(goal) {
 		return goal.kind === "house" ? houseName(goal.targetHrid) : itemName(goal.targetHrid);
 	}
-	function itemCandidates() {
-		return Object.entries(runtime.state.initData_itemDetailMap ?? {})
-			.filter(([hrid]) => hrid.startsWith("/items/") && planning.isCraftableItem(hrid))
-			.map(([hrid, detail]) => ({
-				hrid,
-				name: itemName(hrid),
-				english: String(detail?.name ?? ""),
-				sortIndex: Number(detail?.sortIndex) || Number.MAX_SAFE_INTEGER,
-			}))
-			.sort((left, right) => left.sortIndex - right.sortIndex || left.name.localeCompare(right.name));
-	}
 	function houseCandidates() {
 		return Object.entries(runtime.state.initData_houseRoomDetailMap ?? {})
 			.filter(([hrid]) => maxHouseLevel2(hrid) > 0)
@@ -14247,937 +14565,323 @@ ${preview}`,
 			}))
 			.sort((left, right) => left.sortIndex - right.sortIndex || left.name.localeCompare(right.name));
 	}
-	function catalogSignature() {
-		return JSON.stringify([
-			Object.keys(runtime.state.initData_itemDetailMap ?? {}),
-			Object.keys(runtime.state.initData_actionDetailMap ?? {}),
-			Object.entries(runtime.state.initData_houseRoomDetailMap ?? {}).map(([hrid, detail]) => [hrid, detail?.skillHrid, detail?.upgradeCostsMap]),
-		]);
-	}
-	function resolveItemInput(value, candidates) {
-		let query = String(value ?? "")
-			.trim()
-			.toLowerCase();
-		if (!query) return null;
-		let normalized = procurement2.normalizeItemHrid(query);
-		return candidates.find((candidate) => candidate.hrid.toLowerCase() === query || candidate.hrid === normalized || candidate.name.toLowerCase() === query || candidate.english.toLowerCase() === query) ?? null;
-	}
-	function findSpriteBase(kind) {
-		let cached = spriteBaseCache.get(kind);
-		if (cached) return cached;
-		let needle = `${kind}_sprite`;
-		for (let entry of globalThis.performance?.getEntriesByType?.("resource") ?? [])
-			if (!(!entry.name?.includes(needle) || !entry.name.endsWith(".svg")))
-				try {
-					let pathname = new URL(entry.name).pathname;
-					return (spriteBaseCache.set(kind, pathname), pathname);
-				} catch {
-					return (spriteBaseCache.set(kind, entry.name), entry.name);
-				}
-		let use = document.querySelector(`svg use[href*="${needle}"],svg use[xlink\\:href*="${needle}"]`),
-			href = use?.getAttribute("href") ?? use?.getAttribute("xlink:href") ?? "",
-			base = href.includes("#") ? href.split("#")[0] : "";
-		return (base && spriteBaseCache.set(kind, base), base);
-	}
-	function iconMarkup(kind, hrid, label) {
-		let bare = String(hrid ?? "")
-				.split("/")
-				.at(-1),
-			sprite = findSpriteBase(kind);
-		if (!bare || !sprite)
-			return `<span class="planning-icon-fallback">${escapeHtml2(
-				String(label || "?")
-					.trim()
-					.charAt(0) || "?",
-			)}</span>`;
-		let href = `${sprite}#${bare}`;
-		return `<svg viewBox="0 0 32 32" aria-hidden="true"><use href="${escapeHtml2(href)}" xlink:href="${escapeHtml2(href)}"></use></svg>`;
-	}
-	function itemIcon(itemHrid, label = itemName(itemHrid)) {
-		return iconMarkup("items", itemHrid, label);
-	}
-	function houseIcon(candidate) {
-		return iconMarkup("skills", candidate?.skillHrid, candidate?.name);
+	function icon(hrid, label, kind = "items") {
+		let href = getGameSpriteHref(kind, hrid);
+		return href ? `<svg class="up-icon" aria-hidden="true"><use href="${escapeHtml2(href)}"></use></svg>` : `<span class="up-initial" aria-hidden="true">${escapeHtml2(label[0])}</span>`;
 	}
 	function goalIcon(goal) {
-		if (goal.kind === "item") return itemIcon(goal.targetHrid, goalLabel(goal));
-		let candidate = houseCandidates().find((house) => house.hrid === goal.targetHrid);
-		return houseIcon(candidate);
+		return goal.kind === "house" ? icon(runtime.state.initData_houseRoomDetailMap?.[goal.targetHrid]?.skillHrid, goalLabel(goal), "skills") : icon(goal.targetHrid, goalLabel(goal));
 	}
-	function goalSources(ids, goals) {
-		let byId = new Map(goals.map((goal) => [goal.id, goalLabel(goal)]));
-		return ids.map((id2) => byId.get(id2) ?? id2).join(t4("、", ", "));
+	function option(value, label, current) {
+		return `<option value="${escapeHtml2(value)}" ${value === current ? "selected" : ""}>${escapeHtml2(label)}</option>`;
 	}
-	function policyLabel(policy) {
-		if (policy === "mixed") return t4("混合", "Mixed");
-		let option = POLICY_OPTIONS.find(([value]) => value === policy);
-		return option ? t4(option[1], option[2]) : t4("全链条制作", "Full chain");
-	}
-	function createPolicyControl(value, onChange, { disabled = !1 } = {}) {
-		if (value === "mixed") {
-			let mixed = document.createElement("span");
-			return (
-				(mixed.className = "planning-policy-mixed"),
-				(mixed.textContent = policyLabel("mixed")),
-				(mixed.title = t4("来源目标策略不同，请展开后分别调整。", "Source goals use different policies; expand to edit them separately.")),
-				mixed
-			);
-		}
-		let control = document.createElement("span");
-		((control.className = "planning-policy-switch"), control.setAttribute("role", "group"));
-		let current = value,
-			sync = () => {
-				for (let button of control.querySelectorAll("button")) {
-					let active3 = button.dataset.policy === current;
-					((button.dataset.active = String(active3)), button.setAttribute("aria-pressed", String(active3)));
-				}
-			};
-		for (let [policy, zh, en] of POLICY_OPTIONS) {
-			let button = document.createElement("button");
-			((button.type = "button"),
-				(button.dataset.policy = policy),
-				(button.textContent = t4(zh, en)),
-				(button.disabled = disabled),
-				button.addEventListener("click", (event) => {
-					(event.preventDefault(), event.stopPropagation(), current !== policy && ((current = policy), sync(), onChange?.(policy)));
-				}),
-				control.append(button));
-		}
-		return (sync(), control);
-	}
-	function addStyles4() {
-		if (document.getElementById(STYLE_ID4)) return;
-		let style = document.createElement("style");
-		((style.id = STYLE_ID4),
-			(style.textContent = `
-    #${TAB_ID2}[data-active="true"]{color:#7dd3fc!important;font-weight:700}
-    [data-mwitools-planning-active="true"] button:not(#${TAB_ID2}){border-color:var(--mwi-planning-idle-border,rgba(255,255,255,.16))!important;background:var(--mwi-planning-idle-background,rgba(255,255,255,.08))!important;box-shadow:var(--mwi-planning-idle-shadow,none)!important;color:var(--mwi-planning-idle-color,var(--color-text-secondary,#aeb5c0))!important;filter:none!important}
-    #${PANEL_ID2}{box-sizing:border-box;width:100%;max-width:100%;min-width:0;max-height:calc(100% - 34px);overflow-x:hidden;overflow-y:auto;overflow-anchor:none;overscroll-behavior:contain;scrollbar-gutter:stable;padding:12px 12px 28px;color:var(--color-text-primary,#eee);background:#111b2b;font-family:"PingFang SC","Microsoft YaHei",Roboto,system-ui,sans-serif}
-    #${PANEL_ID2} *{box-sizing:border-box}#${PANEL_ID2} button,#${PANEL_ID2} input,#${PANEL_ID2} select{font:inherit}
-    .planning-intro{margin:0 0 10px;color:var(--color-text-secondary,#aeb5c0);font-size:.72rem;line-height:1.5}
-    .planning-subtabs{display:flex;gap:4px;margin:0 0 10px;padding:3px;border:1px solid rgba(255,255,255,.09);border-radius:7px;background:#0c141f}.planning-subtabs button{flex:1;min-height:34px;border:0;border-radius:5px;background:transparent;color:#94a3b8;font-weight:700;cursor:pointer}.planning-subtabs button[data-active="true"]{background:#287fb4;color:#fff}.planning-page[hidden],.planning-stage[hidden]{display:none!important}.planning-stage-title{margin:0 0 10px;color:#dce8f5;font-size:.9rem}.planning-calculate-bar{display:flex;align-items:center;gap:10px;margin:10px 0;padding:9px 10px;border:1px solid rgba(56,189,248,.2);border-radius:8px;background:rgba(40,127,180,.08)}.planning-calculate-bar .planning-primary{margin-left:auto}.planning-dirty{color:#ffad62;font-size:.68rem}.planning-clean{color:#43d17f;font-size:.68rem}
-    .planning-editor-grid{display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:12px}
-    .planning-add-card,.planning-section{position:relative;min-width:0;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:#0c141f}
-    .planning-add-title,.planning-section>h3,.planning-section-heading{min-height:38px;padding:9px 11px;border-bottom:1px solid rgba(255,255,255,.08);font-size:.82rem;font-weight:700}.planning-add-title{display:flex;align-items:center;gap:8px}.planning-add-title>span:first-child{min-width:max-content;flex:1}.planning-add-title .planning-policy-switch{width:min(100%,246px);min-width:232px}.planning-add-title .planning-policy-switch button{padding-inline:3px;font-size:clamp(.56rem,.76vw,.64rem);text-overflow:clip}
-    .planning-add-body{display:flex;align-items:stretch;gap:7px;padding:9px;position:relative}
-    .planning-search-wrap,.planning-house-wrap{position:relative;min-width:0;flex:1}
-    .planning-search-input,.planning-count-input,.planning-level-select,.planning-picker-button{width:100%;height:34px;border:1px solid rgba(255,255,255,.16);border-radius:5px;outline:0;background:#18243a;color:#eef2f7;padding:5px 8px}
-    .planning-search-input:focus,.planning-count-input:focus,.planning-level-select:focus,.planning-picker-button:focus{border-color:#38bdf8;box-shadow:0 0 0 2px rgba(56,189,248,.16)}
-    .planning-count-input{width:82px;flex:0 0 82px;text-align:center}.planning-level-select{width:92px;flex:0 0 92px}
-    .planning-primary{min-height:34px;border:0;border-radius:5px;background:#287fb4;color:#fff;padding:6px 12px;font-weight:700;white-space:nowrap;cursor:pointer}.planning-primary:hover{background:#3299d1}.planning-primary:disabled{opacity:.45;cursor:default}
-    .planning-results{position:absolute;left:0;right:0;top:39px;z-index:20;display:none;max-height:min(390px,55vh);overflow:auto;padding:4px;border:1px solid rgba(125,211,252,.36);border-radius:6px;background:#182236;box-shadow:0 12px 28px rgba(0,0,0,.48)}.planning-results[data-open="true"]{display:block}
-    .planning-option{display:flex;width:100%;min-width:0;align-items:center;gap:8px;border:0;border-bottom:1px solid rgba(152,167,233,.22);border-radius:4px;background:transparent;color:#eef2f7;padding:6px 7px;text-align:left;cursor:pointer}.planning-option:last-child{border-bottom:0}.planning-option:hover,.planning-option[data-active="true"]{background:#35425f}.planning-option-icon,.planning-picker-icon,.planning-goal-icon{display:grid;width:32px;height:32px;flex:0 0 32px;place-items:center;border-radius:5px;background:rgba(255,255,255,.05)}.planning-option-icon svg,.planning-picker-icon svg,.planning-goal-icon svg{width:28px;height:28px}.planning-icon-fallback{color:#aebbd2;font-size:.75rem;font-weight:700}.planning-option-copy{min-width:0;flex:1}.planning-option-copy strong,.planning-option-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.planning-option-copy strong{font-size:.76rem}.planning-option-copy small{margin-top:2px;color:#94a3b8;font-size:.61rem}
-    .planning-picker-button{display:flex;align-items:center;gap:7px;text-align:left;cursor:pointer}.planning-picker-icon{width:28px;height:28px;flex-basis:28px}.planning-picker-icon svg{width:25px;height:25px}.planning-picker-copy{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.planning-picker-arrow{color:#94a3b8}
-    .planning-content-grid,.planning-results-column{display:grid;grid-template-columns:1fr;gap:10px;min-width:0}.planning-section{overflow:visible}.planning-section-heading{display:flex;align-items:center;justify-content:space-between}.planning-section-heading h3{margin:0;font-size:.82rem}.planning-empty{padding:18px 11px;color:#94a3b8;font-size:.72rem;text-align:center}
-    .planning-goal{display:grid;grid-template-columns:18px 34px minmax(150px,1fr) minmax(216px,280px) 28px;align-items:center;gap:7px;padding:8px 9px;border-bottom:1px solid rgba(255,255,255,.065);font-size:.72rem;content-visibility:auto;contain-intrinsic-size:48px}.planning-goal:last-child{border-bottom:0}.planning-goal[data-enabled="false"]{opacity:.5}.planning-goal-values{display:flex;min-width:0;align-items:center;justify-content:center;gap:5px;color:#94a3b8;white-space:nowrap}.planning-goal-arrow{color:#64748b}.planning-goal input[type="number"]{width:70px;height:30px;border:1px solid rgba(255,255,255,.14);border-radius:5px;background:#18243a;color:#eef2f7;padding:4px 6px;text-align:center}.planning-remove{grid-column:-2/-1;grid-row:1;width:28px;height:28px;border:0;border-radius:5px;background:transparent;color:#ff8d96;font-size:1.05rem;cursor:pointer}.planning-remove:hover{background:rgba(224,90,100,.16)}
-    .planning-policy-switch{display:inline-grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;min-width:216px;padding:2px;border:1px solid rgba(255,255,255,.12);border-radius:6px;background:#111b2b}.planning-policy-switch button{min-width:0;min-height:26px;overflow:hidden;border:0;border-radius:4px;background:transparent;color:#94a3b8;padding:3px 4px;font-size:clamp(.52rem,.72vw,.61rem);line-height:1.15;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}.planning-policy-switch button[data-active="true"]{background:#287fb4;color:#fff}.planning-policy-mixed{display:inline-flex;width:100%;min-width:216px;min-height:30px;align-items:center;justify-content:center;border:1px dashed rgba(255,255,255,.18);border-radius:6px;color:#ffad62;font-size:.65rem}.planning-step,.planning-material{border-bottom:1px solid rgba(255,255,255,.065);content-visibility:auto;contain-intrinsic-size:54px}.planning-step:last-child,.planning-material:last-child{border-bottom:0}.planning-step summary{display:grid;grid-template-columns:30px minmax(130px,1fr) minmax(92px,.4fr) minmax(216px,.85fr);align-items:center;gap:8px;padding:8px 9px;cursor:pointer;font-size:.72rem}.planning-material summary{display:flex;align-items:center;gap:8px;padding:8px 9px;cursor:pointer;font-size:.72rem}.planning-row-icon{display:grid;width:30px;height:30px;flex:0 0 30px;place-items:center;border-radius:5px;background:rgba(255,255,255,.05)}.planning-row-icon svg{width:27px;height:27px}.planning-step-name,.planning-material-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}.planning-step-count{color:#94a3b8;white-space:nowrap}.planning-source-list{display:grid;gap:5px;padding:0 9px 9px 47px}.planning-source-row{display:grid;grid-template-columns:minmax(140px,1fr) minmax(92px,.4fr) minmax(216px,.85fr);align-items:center;gap:8px;padding:6px;border-radius:5px;background:rgba(255,255,255,.035);color:#94a3b8;font-size:.64rem}.planning-source-copy{display:flex;min-width:0;align-items:center;gap:7px}.planning-source-copy strong{overflow:hidden;color:#d8e0ec;text-overflow:ellipsis;white-space:nowrap}.planning-source-icon{display:grid;width:26px;height:26px;flex:0 0 26px;place-items:center}.planning-source-icon svg{width:24px;height:24px}.planning-material-actions button{border:0;border-radius:5px;background:rgba(255,255,255,.08);color:#b8c2d3;padding:5px 8px;font-size:.66rem;font-weight:700;cursor:pointer}.planning-material[data-missing="true"] summary strong{color:#ffad62}.planning-material[data-missing="false"] summary strong{color:#43d17f}.planning-material summary strong{font-size:.67rem;white-space:nowrap}
-    .planning-material-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:0 9px 8px}.planning-material-grid>div{min-width:0;padding:6px;border-radius:5px;background:rgba(255,255,255,.045)}.planning-material-grid span,.planning-material-grid small{display:block;overflow:hidden;color:#94a3b8;font-size:.58rem;text-overflow:ellipsis;white-space:nowrap}.planning-material-grid b{display:block;margin:2px 0;color:#e8c87f;font-size:.78rem}.planning-material-actions{display:flex;align-items:center;gap:6px;padding:0 9px 9px}.planning-material-actions span{min-width:0;flex:1;overflow:hidden;color:#94a3b8;font-size:.61rem;text-align:right;text-overflow:ellipsis;white-space:nowrap}.planning-material-actions button:disabled{opacity:.45;cursor:default}.planning-warning{margin:8px;padding:8px;border:1px solid rgba(255,173,98,.35);border-radius:6px;color:#ffad62;font-size:.67rem}.planning-footer{margin-top:10px;color:#94a3b8;font-size:.67rem;text-align:right}
-    @media(max-width:900px){.planning-editor-grid,.planning-content-grid{grid-template-columns:1fr}.planning-editor-grid{gap:8px}.planning-add-body{flex-wrap:wrap}.planning-search-wrap,.planning-house-wrap{flex:1 1 calc(100% - 180px)}.planning-material-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.planning-goal{grid-template-columns:18px 34px minmax(130px,1fr) minmax(210px,260px) 28px}.planning-step summary{grid-template-columns:30px minmax(0,1fr) auto}.planning-step summary>.planning-policy-switch,.planning-step summary>.planning-policy-mixed{grid-column:2/4}.planning-source-row{grid-template-columns:minmax(0,1fr) auto}.planning-source-row>.planning-policy-switch{grid-column:1/3;min-width:0}}
-    @media(max-width:760px){#${PANEL_ID2}{min-height:0;padding:10px 8px calc(22px + env(safe-area-inset-bottom,0px));overflow-y:auto;-webkit-overflow-scrolling:touch}.planning-add-title .planning-policy-switch{width:min(100%,238px);min-width:224px}.planning-count-input{width:70px;flex-basis:70px}.planning-level-select{width:84px;flex-basis:84px}.planning-goal{grid-template-columns:18px 34px minmax(0,1fr) 28px}.planning-goal>.planning-policy-switch,.planning-goal>.planning-policy-mixed{grid-column:2/5;min-width:0}.planning-goal-values{justify-content:flex-start}.planning-policy-switch button{font-size:.54rem}.planning-add-title .planning-policy-switch button{font-size:.58rem}}
-    @media(max-width:420px){.planning-add-title{display:grid;grid-template-columns:1fr}.planning-add-title .planning-policy-switch{width:100%;min-width:0}}
-  `),
-			(document.head ?? document.documentElement).appendChild(style));
-	}
-	function createOption(candidate, kind, onSelect) {
-		let button = document.createElement("button");
-		((button.type = "button"), (button.className = "planning-option"));
-		let icon = kind === "item" ? itemIcon(candidate.hrid, candidate.name) : houseIcon(candidate),
-			meta = kind === "item" ? candidate.hrid : `${t4("当前", "Current")} ${currentHouseLevel2(candidate.hrid)} · ${t4("最高", "Max")} ${maxHouseLevel2(candidate.hrid)}`,
-			iconHost = document.createElement("span");
-		((iconHost.className = "planning-option-icon"), (iconHost.innerHTML = icon));
-		let copy = document.createElement("span");
-		copy.className = "planning-option-copy";
-		let name = document.createElement("strong");
-		name.textContent = candidate.name;
-		let detail = document.createElement("small");
+	function policyOptions(value, { material = !1, craft = !1 } = {}) {
+		let options = [
+			["train", t4("火车模式", "Train mode")],
+			["chain", t4("全链条制作", "Full chain")],
+			["single", t4("单步制作", "One step")],
+			["buy", t4("直接购买", "Buy")],
+		];
 		return (
-			(detail.textContent = meta),
-			copy.append(name, detail),
-			button.append(iconHost, copy),
-			button.addEventListener("pointerdown", (event) => event.preventDefault()),
-			button.addEventListener("click", () => onSelect(candidate)),
-			button
+			material && options.unshift(["inherit", t4("跟随目标", "Follow goal")]),
+			options
+				.filter(([key]) => !(craft && key === "buy"))
+				.map(([key, label]) => option(key, label, value))
+				.join("")
 		);
 	}
-	function createItemPicker(host, onSelect, cleanup4) {
-		let candidates = itemCandidates(),
-			input = document.createElement("input");
-		((input.type = "search"), (input.className = "planning-search-input"), (input.placeholder = t4("搜索物品名称、英文名或 HRID", "Search name or HRID")), input.setAttribute("aria-label", t4("选择规划物品", "Choose planning item")));
-		let results = document.createElement("div");
-		results.className = "planning-results";
-		let selected = null,
-			shown = [],
-			activeIndex = 0,
-			close = () => {
-				results.dataset.open = "false";
-			},
-			choose = (candidate) => {
-				candidate && ((selected = candidate), (input.value = candidate.name), close(), onSelect(candidate));
-			},
-			render = () => {
-				let query = input.value.trim().toLowerCase();
-				((shown = candidates.filter((candidate) => !query || candidate.name.toLowerCase().includes(query) || candidate.english.toLowerCase().includes(query) || candidate.hrid.toLowerCase().includes(query)).slice(0, 80)),
-					(activeIndex = Math.min(activeIndex, Math.max(0, shown.length - 1))),
-					results.replaceChildren(
-						...shown.map((candidate, index) => {
-							let option = createOption(candidate, "item", choose);
-							return ((option.dataset.active = String(index === activeIndex)), option);
-						}),
-					),
-					(results.dataset.open = String(shown.length > 0)));
-			},
-			syncActive = () => {
-				([...results.children].forEach((option, index) => {
-					option.dataset.active = String(index === activeIndex);
-				}),
-					results.children[activeIndex]?.scrollIntoView?.({ block: "nearest" }));
-			};
-		(input.addEventListener("focus", render),
-			input.addEventListener("input", () => {
-				((selected = null), (activeIndex = 0), render());
-			}),
-			input.addEventListener("keydown", (event) => {
-				event.key === "ArrowDown" || event.key === "ArrowUp"
-					? (event.preventDefault(), results.dataset.open !== "true" && render(), (activeIndex = Math.max(0, Math.min(shown.length - 1, activeIndex + (event.key === "ArrowDown" ? 1 : -1)))), syncActive())
-					: event.key === "Enter"
-						? (event.preventDefault(), choose(shown[activeIndex] ?? resolveItemInput(input.value, candidates)))
-						: event.key === "Escape" && close();
-			}));
-		let outside = (event) => {
-			host.contains(event.target) || close();
-		};
-		return (
-			document.addEventListener("pointerdown", outside, !0),
-			cleanup4.push(() => document.removeEventListener("pointerdown", outside, !0)),
-			host.append(input, results),
-			{
-				input,
-				getSelected: () => selected ?? resolveItemInput(input.value, candidates),
-				clear() {
-					((selected = null), (input.value = ""), close());
-				},
-			}
-		);
+	function actionButton(action, label, text = label, disabled = !1) {
+		return `<button type="button" data-action="${action}" title="${escapeHtml2(label)}" aria-label="${escapeHtml2(label)}" ${disabled ? "disabled" : ""}>${escapeHtml2(text)}</button>`;
 	}
-	function createHousePicker(host, onSelect, cleanup4) {
-		let candidates = houseCandidates(),
-			button = document.createElement("button");
-		((button.type = "button"), (button.className = "planning-picker-button"), button.setAttribute("aria-label", t4("选择房屋", "Choose house")));
-		let results = document.createElement("div");
-		results.className = "planning-results";
-		let selected = candidates[0] ?? null,
-			paintButton = () => {
-				button.replaceChildren();
-				let copy = document.createElement("span");
-				if (((copy.className = "planning-picker-copy"), !selected)) {
-					((copy.textContent = t4("暂无房屋", "No houses")), button.append(copy));
-					return;
-				}
-				let icon = document.createElement("span");
-				((icon.className = "planning-picker-icon"), (icon.innerHTML = houseIcon(selected)), (copy.textContent = selected.name));
-				let arrow = document.createElement("span");
-				((arrow.className = "planning-picker-arrow"), (arrow.textContent = "▾"), button.append(icon, copy, arrow));
-			},
-			close = () => {
-				results.dataset.open = "false";
-			},
-			choose = (candidate) => {
-				((selected = candidate), paintButton(), close(), onSelect(candidate));
-			},
-			renderOptions = () => {
-				results.replaceChildren(...candidates.map((candidate) => createOption(candidate, "house", choose)));
-			};
-		button.addEventListener("click", (event) => {
-			event.stopPropagation();
-			let opening = results.dataset.open !== "true";
-			(opening && renderOptions(), (results.dataset.open = String(opening)));
-		});
-		let outside = (event) => {
-			host.contains(event.target) || close();
-		};
-		return (
-			document.addEventListener("pointerdown", outside, !0),
-			cleanup4.push(() => document.removeEventListener("pointerdown", outside, !0)),
-			paintButton(),
-			host.append(button, results),
-			{
-				getSelected: () => selected,
-				refresh() {
-					(paintButton(),
-						results.querySelectorAll(".planning-option-copy small").forEach((meta, index) => {
-							let candidate = candidates[index];
-							meta.textContent = `${t4("当前", "Current")} ${currentHouseLevel2(candidate.hrid)} · ${t4("最高", "Max")} ${maxHouseLevel2(candidate.hrid)}`;
-						}));
-				},
-			}
-		);
-	}
-	function createPlanningEditor(host, cleanup4) {
-		let grid = document.createElement("div");
-		grid.className = "planning-editor-grid";
-		let title = (zh, en, kind) => {
-				let heading = document.createElement("div");
-				heading.className = "planning-add-title";
-				let copy = document.createElement("span");
-				copy.textContent = t4(zh, en);
-				let defaultPolicy = planning.getDefaultPolicy(kind),
-					policy = createPolicyControl(defaultPolicy, (next) => {
-						((defaultPolicy = next), planning.setDefaultPolicy(kind, next));
-					});
-				return (heading.append(copy, policy), { heading, getPolicy: () => defaultPolicy });
-			},
-			itemCard = document.createElement("section");
-		itemCard.className = "planning-add-card";
-		let itemTitle = title("添加物品目标", "Add item target", "item");
-		itemCard.append(itemTitle.heading);
-		let itemBody = document.createElement("div");
-		itemBody.className = "planning-add-body";
-		let itemSearch = document.createElement("div");
-		itemSearch.className = "planning-search-wrap";
-		let chosenItem = null,
-			itemPicker = createItemPicker(
-				itemSearch,
-				(candidate) => {
-					chosenItem = candidate;
-				},
-				cleanup4,
-			),
-			itemCount = document.createElement("input");
-		((itemCount.type = "number"), (itemCount.min = "1"), (itemCount.step = "1"), (itemCount.value = "1"), (itemCount.className = "planning-count-input"), itemCount.setAttribute("aria-label", t4("最终持有量", "Final quantity")));
-		let itemAdd = document.createElement("button");
-		((itemAdd.type = "button"), (itemAdd.className = "planning-primary"), (itemAdd.textContent = t4("添加", "Add")));
-		let submitItem = () => {
-			let candidate = chosenItem ?? itemPicker.getSelected();
-			if (!candidate) {
-				(itemPicker.input.setCustomValidity?.(t4("请先选择有效物品", "Choose a valid item")), itemPicker.input.reportValidity?.());
-				return;
-			}
-			(itemPicker.input.setCustomValidity?.(""),
-				planning.upsertGoal({
-					kind: "item",
-					targetHrid: candidate.hrid,
-					target: itemCount.value,
-					policy: itemTitle.getPolicy(),
-				}),
-				(chosenItem = null),
-				itemPicker.clear(),
-				(itemCount.value = "1"));
-		};
-		(itemAdd.addEventListener("click", submitItem),
-			itemCount.addEventListener("keydown", (event) => {
-				event.key === "Enter" && submitItem();
-			}),
-			itemBody.append(itemSearch, itemCount, itemAdd),
-			itemCard.append(itemBody));
-		let houseCard = document.createElement("section");
-		houseCard.className = "planning-add-card";
-		let houseTitle = title("添加房屋目标", "Add house target", "house");
-		houseCard.append(houseTitle.heading);
-		let houseBody = document.createElement("div");
-		houseBody.className = "planning-add-body";
-		let houseWrap = document.createElement("div");
-		houseWrap.className = "planning-house-wrap";
-		let level = document.createElement("select");
-		((level.className = "planning-level-select"), level.setAttribute("aria-label", t4("房屋目标等级", "House target level")));
-		let levelSignature = "",
-			levelHouseHrid = "",
-			refreshLevels = (candidate) => {
-				let signature = candidate ? `${candidate.hrid}:${currentHouseLevel2(candidate.hrid)}:${maxHouseLevel2(candidate.hrid)}` : "none";
-				if (signature === levelSignature) return;
-				let previous = candidate?.hrid === levelHouseHrid ? String(level.value ?? "") : "";
-				if (((levelSignature = signature), (levelHouseHrid = candidate?.hrid ?? ""), level.replaceChildren(), !candidate)) {
-					level.disabled = !0;
-					return;
-				}
-				let current = currentHouseLevel2(candidate.hrid);
-				for (let targetLevel = current + 1; targetLevel <= maxHouseLevel2(candidate.hrid); targetLevel += 1) {
-					let option = document.createElement("option");
-					((option.value = String(targetLevel)), (option.textContent = `${t4("等级", "Level")} ${targetLevel}`), level.append(option));
-				}
-				((level.disabled = level.options.length === 0), [...level.options].some((option) => option.value === previous) && (level.value = previous));
-			},
-			housePicker = createHousePicker(houseWrap, refreshLevels, cleanup4);
-		refreshLevels(housePicker.getSelected());
-		let houseAdd = document.createElement("button");
-		return (
-			(houseAdd.type = "button"),
-			(houseAdd.className = "planning-primary"),
-			(houseAdd.textContent = t4("添加", "Add")),
-			houseAdd.addEventListener("click", () => {
-				let candidate = housePicker.getSelected();
-				!candidate ||
-					!level.value ||
-					planning.upsertGoal({
-						kind: "house",
-						targetHrid: candidate.hrid,
-						target: level.value,
-						policy: houseTitle.getPolicy(),
-					});
-			}),
-			houseBody.append(houseWrap, level, houseAdd),
-			houseCard.append(houseBody),
-			grid.append(itemCard, houseCard),
-			host.append(grid),
-			{
-				refresh() {
-					(housePicker.refresh(), refreshLevels(housePicker.getSelected()));
-				},
-			}
-		);
-	}
-	function renderGoals(host, goals) {
-		host.replaceChildren();
-		let section = document.createElement("section");
-		section.className = "planning-section";
-		let heading = document.createElement("h3");
-		if (((heading.textContent = `${t4("规划目标", "Planning goals")} · ${goals.length}`), section.append(heading), !goals.length)) {
-			let empty = document.createElement("div");
-			((empty.className = "planning-empty"), (empty.textContent = t4("从上方选择物品或房屋开始规划。", "Choose an item or house above to begin.")), section.append(empty));
+	function startEditor(host, kind, itemHrid) {
+		let editor = host.querySelector(".up-editor"),
+			house = kind === "house",
+			rooms = house ? houseCandidates().filter((room2) => currentHouseLevel2(room2.hrid) < maxHouseLevel2(room2.hrid)) : [];
+		if (house && !rooms.length) {
+			editor.textContent = t4("没有可升级的房屋", "No available upgrades");
+			return;
 		}
-		for (let goal of goals) {
-			let row = document.createElement("article");
-			((row.className = "planning-goal"), (row.dataset.enabled = String(goal.enabled)));
-			let toggle = document.createElement("input");
-			((toggle.type = "checkbox"),
-				(toggle.checked = goal.enabled),
-				(toggle.title = t4("启用目标", "Enable goal")),
-				toggle.addEventListener("change", () => {
-					planning.updateGoal(goal.id, { enabled: toggle.checked });
-				}));
-			let icon = document.createElement("span");
-			((icon.className = "planning-goal-icon"), (icon.innerHTML = goalIcon(goal)), (icon.title = goalLabel(goal)), icon.setAttribute("role", "img"), icon.setAttribute("aria-label", goalLabel(goal)));
-			let values = document.createElement("div");
-			values.className = "planning-goal-values";
-			let current = document.createElement("span");
-			((current.className = "planning-goal-current"),
-				(current.dataset.goalId = goal.id),
-				(current.textContent = `${t4("当前", "Current")} ${number(goal.kind === "house" ? currentHouseLevel2(goal.targetHrid) : procurement2.getInventoryCount(goal.targetHrid, 0))}`));
-			let arrow = document.createElement("span");
-			((arrow.className = "planning-goal-arrow"), (arrow.textContent = "→"));
-			let target = document.createElement("input");
-			((target.type = "number"),
-				(target.min = "1"),
-				(target.max = goal.kind === "house" ? String(maxHouseLevel2(goal.targetHrid)) : ""),
-				(target.step = "1"),
-				(target.value = String(goal.target)),
-				(target.title = goal.kind === "house" ? t4("目标等级", "Target level") : t4("最终持有量", "Final quantity")),
-				target.addEventListener("change", () => {
-					planning.updateGoal(goal.id, { target: target.value });
-				}),
-				values.append(current, arrow, target));
-			let policy = createPolicyControl(goal.policy, (next) => {
-					planning.setGoalPolicy(goal.id, next);
-				}),
-				remove = document.createElement("button");
-			((remove.type = "button"),
-				(remove.className = "planning-remove"),
-				(remove.textContent = "×"),
-				(remove.title = t4("删除", "Remove")),
-				remove.setAttribute("aria-label", t4(`删除${goalLabel(goal)}目标`, `Remove ${goalLabel(goal)} goal`)),
-				remove.addEventListener("click", () => planning.removeGoal(goal.id)),
-				row.append(toggle, icon, values, policy, remove),
-				section.append(row));
-		}
-		host.append(section);
-	}
-	function updateGoalCurrentValues(host, goals) {
-		let nodes = new Map([...host.querySelectorAll(".planning-goal-current")].map((node) => [node.dataset.goalId, node]));
-		for (let goal of goals) {
-			let node = nodes.get(goal.id);
-			if (!node) continue;
-			let current = goal.kind === "house" ? currentHouseLevel2(goal.targetHrid) : procurement2.getInventoryCount(goal.targetHrid, 0);
-			node.textContent = `${t4("当前", "Current")} ${number(current)}`;
-		}
-	}
-	function renderSteps(host, result) {
-		host.replaceChildren();
-		let section = document.createElement("section");
-		section.className = "planning-section";
-		let heading = document.createElement("h3");
-		if (((heading.textContent = `${t4("第 2 步：选择制作方式", "Step 2: Choose production methods")} · ${result.nodes.length}`), section.append(heading), !result.nodes.length)) {
-			let empty = document.createElement("div");
-			((empty.className = "planning-empty"), (empty.textContent = t4("当前没有需要制作的物品。", "Nothing to produce.")), section.append(empty));
-		}
-		for (let node of result.nodes) {
-			let row = document.createElement("details");
-			row.className = "planning-step";
-			let summary = document.createElement("summary"),
-				icon = document.createElement("span");
-			((icon.className = "planning-row-icon"), (icon.innerHTML = itemIcon(node.itemHrid)));
-			let label = document.createElement("span");
-			((label.className = "planning-step-name"), (label.textContent = node.name));
-			let required = document.createElement("span");
-			((required.className = "planning-step-count"), (required.textContent = `${t4("所需", "Required")} ${number(node.requiredAfterSupply ?? node.requiredOutput)}`));
-			let policy = createPolicyControl(node.policy, (next) => {
-				for (let goalId of new Set(node.branches.map((branch) => branch.goalId))) planning.setNodePolicy(goalId, node.itemHrid, next);
+		let label = house ? t4("房屋升级", "Upgrade room") : itemName(itemHrid);
+		editor.innerHTML = `
+   <form class="up-edit">
+    <div class="up-line"><strong>${house ? "" : icon(itemHrid, label)} ${escapeHtml2(label)}</strong>
+    ${actionButton("cancel", t4("取消", "Cancel"), "×")}</div>
+    <div class="up-line">
+     ${
+				house
+					? `<select class="up-room" aria-label="${t4("房屋", "Room")}">${rooms.map((r) => option(r.hrid, r.name)).join("")}</select>`
+					: `<select class="up-mode" aria-label="${t4("目标类型", "Goal type")}">
+     ${option("craft", t4("再制作", "Make more"))}${option("item", t4("持有至", "Own at least"))}</select>`
+			}
+     <label>${house ? t4("升至", "To Lv.") : t4("数量", "Quantity")}
+      <input type="number" min="1" step="1" value="1" required class="up-amount">
+     </label>
+     <button class="up-main" type="submit">${t4("加入计划", "Add to plan")}</button>
+    </div>
+    <div class="up-line up-default" ${house ? "" : "hidden"}>
+     <label>${t4("新目标默认方式", "Default for new goals")}
+      <select>${policyOptions(planning.getDefaultPolicy(house ? "house" : "item"))}</select>
+     </label>
+    </div>
+    <div role="alert"></div>
+   </form>`;
+		let form = editor.querySelector("form"),
+			amount = form.querySelector("input"),
+			room = form.querySelector(".up-room"),
+			goalType = form.querySelector(".up-mode"),
+			defaults = form.querySelector(".up-default"),
+			policy = defaults.querySelector("select");
+		goalType &&
+			(goalType.onchange = () => {
+				defaults.hidden = goalType.value === "craft";
 			});
-			summary.append(icon, label, required, policy);
-			let sources = document.createElement("div");
-			sources.className = "planning-source-list";
-			let goals = new Map(result.goals.map((goal) => [goal.id, goal]));
-			for (let branch of node.branches) {
-				let source = document.createElement("div");
-				source.className = "planning-source-row";
-				let sourceCopy = document.createElement("span");
-				sourceCopy.className = "planning-source-copy";
-				let sourceIcon = document.createElement("span");
-				sourceIcon.className = "planning-source-icon";
-				let goal = goals.get(branch.goalId);
-				goal && (sourceIcon.innerHTML = goalIcon(goal));
-				let name = document.createElement("strong");
-				((name.textContent = goal ? goalLabel(goal) : branch.goalId), (name.title = name.textContent), sourceCopy.append(sourceIcon, name));
-				let count = document.createElement("span");
-				count.textContent = `${t4("所需", "Required")} ${number(branch.remaining ?? branch.requiredOutput)}`;
-				let branchPolicy = createPolicyControl(branch.policy, (next) => {
-					planning.setNodePolicy(branch.goalId, node.itemHrid, next);
-				});
-				if ((source.append(sourceCopy, count, branchPolicy), goal?.type === "house" || goal?.kind === "house" || goal?.houseHrid)) {
-					let remove = document.createElement("button");
-					((remove.type = "button"), (remove.textContent = t4("删除该房屋目标", "Remove house goal")), remove.addEventListener("click", () => planning.removeGoal(goal.id)), source.append(remove));
+		function setRoom() {
+			((amount.min = String(currentHouseLevel2(room.value) + 1)),
+				(amount.max = String(maxHouseLevel2(room.value))),
+				(amount.value = String(planning.getGoals().find((g) => g.kind === "house" && g.targetHrid === room.value)?.target ?? amount.min)));
+		}
+		(house && ((room.onchange = setRoom), setRoom()),
+			(editor.querySelector('[data-action="cancel"]').onclick = () => editor.replaceChildren()),
+			(form.onsubmit = (event) => {
+				event.preventDefault();
+				let target = amount.valueAsNumber;
+				if (!Number.isSafeInteger(target) || target <= 0) return;
+				let mode = house ? "house" : goalType.value;
+				if (
+					(mode !== "craft" && policy.value !== planning.getDefaultPolicy(mode) && planning.setDefaultPolicy(mode, policy.value),
+					!(mode === "craft"
+						? planning.addCraftGoal(runtime.api.resolveProductionActionByItemHrid(itemHrid), target, { units: !0, itemHrid })
+						: planning.upsertGoal({
+								kind: mode,
+								targetHrid: house ? room.value : itemHrid,
+								target,
+							})))
+				) {
+					form.querySelector('[role="alert"]').textContent = t4("未找到可用配方", "Recipe unavailable");
+					return;
 				}
-				sources.append(source);
-			}
-			(row.append(summary, sources), section.append(row));
-		}
-		host.append(section);
-	}
-	function renderMaterials(host, result) {
-		host.replaceChildren();
-		let section = document.createElement("section");
-		section.className = "planning-section";
-		let heading = document.createElement("div");
-		heading.className = "planning-section-heading";
-		let title = document.createElement("h3");
-		title.textContent = `${t4("基础材料", "Base materials")} · ${result.materials.length}`;
-		let addAll = document.createElement("button");
-		if (
-			((addAll.type = "button"),
-			(addAll.className = "planning-primary"),
-			(addAll.textContent = t4("一键补齐", "Add all")),
-			(addAll.disabled = !result.materials.some((material) => material.purchasable && material.addableShortage > 0)),
-			addAll.addEventListener("click", () => {
-				planning.addShortagesToCart(result.materials);
+				(editor.replaceChildren(), renderUnifiedGoals(host));
 			}),
-			heading.append(title, addAll),
-			section.append(heading),
-			!result.materials.length)
-		) {
-			let empty = document.createElement("div");
-			((empty.className = "planning-empty"), (empty.textContent = t4("当前没有基础材料需求。", "No base materials needed.")), section.append(empty));
-		}
-		for (let material of result.materials) {
-			let row = document.createElement("details");
-			((row.className = "planning-material"), (row.dataset.missing = String(material.remainingShortage > 0)));
-			let summary = document.createElement("summary"),
-				icon = document.createElement("span");
-			((icon.className = "planning-row-icon"), (icon.innerHTML = itemIcon(material.itemHrid, material.name)));
-			let name = document.createElement("span");
-			((name.className = "planning-material-name"), (name.textContent = material.name), (name.title = material.itemHrid));
-			let missing = document.createElement("strong");
-			((missing.textContent = material.remainingShortage ? `${t4("还需", "Need")} ${wholeNumber(material.remainingShortage)}` : t4("已覆盖", "Covered")), summary.append(icon, name, missing));
-			let grid = document.createElement("div");
-			grid.className = "planning-material-grid";
-			let metric3 = (label, value, sub = "") => {
-				let cell = document.createElement("div");
-				return ((cell.innerHTML = `<span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}`), cell);
-			};
-			grid.append(
-				metric3(t4("规划需求", "Required"), wholeNumber(material.required)),
-				metric3(t4("库存", "Inventory"), wholeNumber(material.owned), `${t4("项目占用", "Project")} ${wholeNumber(material.projectInventory)} · ${t4("规划使用", "Planning")} ${wholeNumber(material.inventoryUsed)}`),
-				metric3(
-					t4("购物车", "Cart"),
-					wholeNumber(material.cart.total),
-					`${t4("项目", "Project")} ${wholeNumber(material.cart.project)} · ${t4("规划", "Planning")} ${wholeNumber(material.cart.planning)} · ${t4("手工", "Manual")} ${wholeNumber(material.cart.manual)}`,
-				),
-				metric3(t4("材料缺口", "Shortage"), wholeNumber(material.remainingShortage)),
-			);
-			let actions = document.createElement("div");
-			actions.className = "planning-material-actions";
-			let add = document.createElement("button");
-			((add.type = "button"),
-				(add.textContent = material.purchasable ? t4("加入购物车", "Add to cart") : t4("不可购买", "Not tradable")),
-				(add.disabled = !material.purchasable || !material.addableShortage),
-				add.addEventListener("click", () => planning.addShortagesToCart([material])));
-			let source = document.createElement("span");
-			((source.textContent = `${t4("来源", "Sources")}: ${goalSources(material.sourceIds, result.goals)}`), actions.append(add, source), row.append(summary, grid, actions), section.append(row));
-		}
-		host.append(section);
+			amount.focus(),
+			amount.select());
 	}
-	function isCompactViewport2() {
-		return window.matchMedia?.("(max-width:760px)")?.matches ?? Number(window.innerWidth) <= 760;
+	function renderGoal(goal, index, all, result, overrides, open) {
+		let isHouse = goal.kind === "house",
+			craft = goal.kind === "craft",
+			current = isHouse ? currentHouseLevel2(goal.targetHrid) : craft ? goal.progress : procurement2.getInventoryCount(goal.targetHrid),
+			done = current >= goal.target,
+			caption = isHouse ? t4("等级", "Level") : craft ? t4("已制作", "Made") : t4("持有", "Owned"),
+			title = goalLabel(goal),
+			settings2 = result.nodes.flatMap((node) => {
+				if (node.itemHrid === goal.targetHrid) return [];
+				let sources = node.branches.filter((b) => b.goalId === goal.id);
+				if (!sources.length) return [];
+				let key = node.itemHrid,
+					label = itemName(key),
+					amount = sources.reduce((total, src) => total + src.remaining, 0),
+					choices = new Set(sources.map((s) => s.policy)),
+					decision = amount <= 0 ? t4("已备齐", "Ready") : choices.size > 1 ? t4("混合", "Mixed") : choices.has("buy") ? t4("购买", "Buy") : node.recipeKind === "exchange" ? t4("商店兑换", "Shop") : t4("自制", "Make");
+				return [
+					`<label class="up-material">${icon(key, label)}<span>${escapeHtml2(label)}
+   <small>${decision}${amount > 0 ? " ×" + wholeNumber(amount) : ""}</small></span>
+   <select data-material="${escapeHtml2(key)}" aria-label="${escapeHtml2(label)}">${policyOptions(overrides?.[key] ?? "inherit", { material: !0 })}</select></label>`,
+				];
+			}),
+			info = goal.enabled ? (done ? t4("已完成", "Done") : `${caption} ${wholeNumber(current)}/${wholeNumber(goal.target)}`) : t4("暂停备料", "Paused"),
+			goalType = isHouse ? t4("目标等级", "Level") : craft ? t4("制作总数", "Total to make") : t4("持有目标", "Stock target");
+		return `<div class="up-goal" data-index="${index}" data-paused="${!goal.enabled}">
+  <div class="up-line">
+   <label class="up-caption"><input type="checkbox" data-enabled aria-label="${escapeHtml2(t4("本次备料", "Include") + " · " + title)}" ${goal.enabled ? "checked" : ""}>
+   ${goalIcon(goal)}<span>${escapeHtml2(title)}<small>${info}</small></span></label>
+   <label class="up-target"><span>${goalType}</span><input type="number" data-target required step="1" min="${craft ? Math.max(1, current) : 1}" ${isHouse ? `max="${maxHouseLevel2(goal.targetHrid)}"` : ""} value="${goal.target}"></label>
+  </div>
+  <div class="up-line up-tools">
+   <select data-policy aria-label="${escapeHtml2(t4("制作方式", "Policy") + " · " + title)}">${policyOptions(goal.policy, { craft })}</select>
+   <div class="up-buttons">
+    ${actionButton("up", t4("上移", "Move up"), "↑", !index)}
+    ${actionButton("down", t4("下移", "Move down"), "↓", index === all.length - 1)}
+    ${actionButton("remove", t4("删除目标", "Remove goal"), "×")}
+   </div>
+  </div>
+  ${settings2.length ? `<details ${open ? "open" : ""}><summary>${t4("材料来源", "Material sources")} · ${settings2.length}</summary>${settings2.join("")}</details>` : ""}
+ </div>`;
+	}
+	function mountGoals(host) {
+		((host.dataset.character = procurement2.activeCharacterId),
+			(host.innerHTML = `<style>${planningStyles}</style>
+ <div class="up-panel">
+  <div class="up-line up-heading">
+   <strong>${t4("本次计划", "Plan")}</strong>
+   <div class="up-buttons">
+   ${actionButton("craft", t4("＋ 制作", "＋ Craft"))}
+   ${actionButton("house", t4("＋ 房屋", "＋ Room"))}
+   </div>
+  </div>
+  <div class="up-editor"></div><div class="up-list"></div><div class="up-materials"></div>
+ </div>`));
+		let panel = host.querySelector(".up-panel"),
+			goalFor = (target) => planning.getGoals()[Number(target.closest("[data-index]")?.dataset.index)];
+		((panel.onclick = (event) => {
+			let btn = event.target.closest("button[data-action]");
+			if (!btn) return;
+			let op = btn.dataset.action;
+			if (op === "craft")
+				return runtime.api.pickUnifiedItem?.({
+					filter: (id2) => planning.isCraftableItem(id2),
+					onSelect: (id2) => startEditor(host, "craft", id2),
+				});
+			if (op === "house") return startEditor(host, "house");
+			let goal = goalFor(btn);
+			goal && (op === "remove" ? planning.removeGoal(goal.id) : (op === "up" || op === "down") && planning.moveGoal(goal.id, op === "up" ? -1 : 1), renderUnifiedGoals(host));
+		}),
+			(panel.onchange = (event) => {
+				let el4 = event.target,
+					goal = goalFor(el4);
+				if (goal) {
+					if (el4.hasAttribute("data-enabled")) planning.updateGoal(goal.id, { enabled: el4.checked });
+					else if (el4.hasAttribute("data-policy")) planning.setGoalPolicy(goal.id, el4.value);
+					else if (el4.dataset.material) planning.setNodePolicy(goal.id, el4.dataset.material, el4.value);
+					else if (el4.hasAttribute("data-target")) {
+						if (!el4.validity.valid || !Number.isSafeInteger(el4.valueAsNumber)) {
+							el4.value = goal.target;
+							return;
+						}
+						planning.updateGoal(goal.id, { target: el4.valueAsNumber });
+					}
+					renderUnifiedGoals(host);
+				}
+			}));
+	}
+	function renderUnifiedGoals(host) {
+		if (!host) return;
+		(!host.querySelector(".up-panel") || host.dataset.character !== procurement2.activeCharacterId) && mountGoals(host);
+		let list = host.querySelector(".up-list"),
+			goals = planning.getGoals(),
+			result = planning.calculate(),
+			overrides = procurement2.getPlanningData().overrides,
+			open = new Set([...list.querySelectorAll("details[open]")].map((el4) => el4.closest("[data-index]").dataset.index)),
+			html =
+				goals.map((goal, i) => renderGoal(goal, i, goals, result, overrides[goal.id], open.has(String(i)))).join("") ||
+				`<p class="up-empty">${t4("添加制作或房屋目标，购物车会合并计算缺料。", "Add a craft or room to calculate shared shortages.")}</p>`,
+			active3 = host.getRootNode().activeElement,
+			draft = active3?.matches("[data-target]") && list.contains(active3) ? active3 : null;
+		if (list.upMarkup !== html) {
+			let prior = draft?.closest("[data-index]").dataset.index;
+			if (((list.innerHTML = html), (list.upMarkup = html), draft)) {
+				let next = list.querySelector(`[data-index="${prior}"] [data-target]`);
+				next && draft.defaultValue === next.defaultValue && ((next.value = draft.value), next.focus({ preventScroll: !0 }));
+			}
+		}
+		let materials = host.querySelector(".up-materials"),
+			rows2 = result.materials,
+			text = rows2
+				.map((row) => {
+					let label = itemName(row.itemHrid),
+						need = row.remainingShortage;
+					return `<div class="up-material">${icon(row.itemHrid, label)}<span>${escapeHtml2(label)}
+    <small>${t4("需求", "Need")} ${wholeNumber(row.required)} · ${t4("可用", "Available")} ${wholeNumber(row.availableInventory)}</small></span>
+    <span class="up-balance">${need > 0 ? `${row.purchasable ? t4("待买", "Buy") : t4("缺少", "Missing")} ${wholeNumber(need)}` : t4("已备齐", "Ready")}</span></div>`;
+				})
+				.join(""),
+			summary =
+				`<small role="alert">${result.warnings.length ? t4("部分配方不可用或存在循环，请检查材料来源。", "Check unavailable or cyclic recipes.") : ""}</small>` +
+				(text ? `<details ${materials.querySelector("details")?.open ? "open" : ""}><summary>${t4("全部用料", "All materials")} · ${rows2.length}</summary>${text}</details>` : "");
+		materials.upMarkup !== summary && ((materials.innerHTML = summary), (materials.upMarkup = summary));
+	}
+	function renderUnifiedTrain(host) {
+		if (!host) return;
+		let { steps, warnings } = planning.calculate(),
+			active3 = runtime.api.getUnifiedTrainState?.(),
+			current = active3?.steps?.[active3.index],
+			disabled = runtime.settings.settingsMap.semiAutoTrain?.isTrue === !1,
+			buttons = "";
+		disabled
+			? (buttons = actionButton("enable", t4("启用火车", "Enable train")))
+			: current
+				? (buttons = actionButton("resume", t4("返回当前站", "Current stop")) + actionButton("stop", t4("停止火车", "Stop train")))
+				: (buttons = actionButton("start", t4("启动火车", "Start train"), void 0, !steps.length || !!warnings.length));
+		let stations = steps
+				.map((step, i) => {
+					let queued = step.kind === "exchange" ? 0 : Math.min(step.actionCount, runtime.api.getUnifiedQueuedCount?.(step.id) ?? 0),
+						label = itemName(step.itemHrid),
+						hint = step.kind === "exchange" ? t4("商店", "Shop") : queued ? t4(`已入队 ${queued}`, `${queued} queued`) : t4("制作", "Craft");
+					return `<div class="up-stop" data-current="${current?.outputHrid === step.itemHrid}"><b>${i + 1}</b>${icon(step.itemHrid, label)}
+   <span>${escapeHtml2(label)} <strong>×${wholeNumber(step.actionCount)}</strong><small>${hint}</small></span></div>`;
+				})
+				.join(""),
+			markup = `<style>${planningStyles}</style><div class="up-panel">
+  <div class="up-line up-heading"><strong>${t4("火车制作", "Train")} · ${steps.length}</strong><div class="up-buttons">${buttons}</div></div>
+  <div class="up-route">${stations || `<small>${t4("当前没有待制作步骤", "No pending production steps")}</small>`}</div>
+ </div>`;
+		host.upMarkup !== markup &&
+			((host.upMarkup = markup),
+			(host.innerHTML = markup),
+			(host.onclick = async (event) => {
+				switch (event.target.closest("button")?.dataset.action) {
+					case "enable":
+						(await runtime.settings.set("semiAutoTrain", !0), renderUnifiedTrain(host));
+						break;
+					case "start":
+						runtime.api.startUnifiedTrain?.(planning.calculate().steps);
+						break;
+					case "resume":
+						runtime.api.returnToUnifiedTrain?.();
+						break;
+					case "stop":
+						runtime.api.stopUnifiedTrain?.();
+						break;
+				}
+			}));
 	}
 	function createPlanningUi({ scope }) {
-		let active3 = !1,
-			tab = null,
-			host = null,
-			panel = null,
-			shell2 = null,
-			navigationBranch = null,
-			lastActiveNativeTab = null,
-			hiddenNodes = /* @__PURE__ */ new Map(),
-			restoreNative = () => {
-				for (let [node, state] of hiddenNodes) ((node.hidden = state.hidden), state.styleDisplay === null ? node.style.removeProperty("display") : (node.style.display = state.styleDisplay));
-				hiddenNodes.clear();
-			},
-			clearTabOverride = () => {
-				if (navigationBranch) {
-					delete navigationBranch.dataset.mwitoolsPlanningActive;
-					for (let property of ["--mwi-planning-idle-background", "--mwi-planning-idle-border", "--mwi-planning-idle-color", "--mwi-planning-idle-shadow"]) navigationBranch.style.removeProperty(property);
-				}
-			},
-			captureIdleStyle = () => {
-				if (!navigationBranch || typeof getComputedStyle != "function") return;
-				let idle = navigationBranch.querySelector(`button:not(#${TAB_ID2}):not([aria-selected="true"]):not(.Mui-selected)`);
-				if (!idle) return;
-				let style = getComputedStyle(idle),
-					background = style.background || style.backgroundColor;
-				(background && background !== "transparent" && navigationBranch.style.setProperty("--mwi-planning-idle-background", background),
-					style.borderColor && navigationBranch.style.setProperty("--mwi-planning-idle-border", style.borderColor),
-					style.color && navigationBranch.style.setProperty("--mwi-planning-idle-color", style.color),
-					style.boxShadow && style.boxShadow !== "none" && navigationBranch.style.setProperty("--mwi-planning-idle-shadow", style.boxShadow));
-			},
-			ensurePanel = () => (panel || !host?.isConnected ? !1 : ((panel = new PlanningPanel(host)), !0)),
-			syncViewport = () => {
-				if (!host) return;
-				if (!isCompactViewport2() || !active3) {
-					(host.style.removeProperty("height"), host.style.removeProperty("max-height"));
-					return;
-				}
-				let available2 = `calc(100dvh - ${Math.max(0, Math.round(host.getBoundingClientRect().top))}px - env(safe-area-inset-bottom,0px))`;
-				((host.style.height = available2), (host.style.maxHeight = available2));
-			},
-			setActive = (next) => {
-				let nextActive = !!next,
-					activating = nextActive && !active3;
-				if (
-					(nextActive && !active3 && captureIdleStyle(),
-					(active3 = nextActive),
-					tab &&
-						((tab.dataset.active = String(active3)),
-						tab.setAttribute("aria-selected", String(active3)),
-						tab.classList.toggle("Mui-selected", active3),
-						tab.hasAttribute("data-selected") && (tab.dataset.selected = String(active3)),
-						tab.hasAttribute("data-state") && (tab.dataset.state = active3 ? "active" : "inactive"),
-						active3 || tab.blur()),
-					navigationBranch && active3)
-				) {
-					let selected = navigationBranch.querySelector(`button[aria-selected="true"]:not(#${TAB_ID2}):not(#${ASSET_TAB_ID}),button.Mui-selected:not(#${TAB_ID2}):not(#${ASSET_TAB_ID})`);
-					selected && (lastActiveNativeTab = selected);
-				}
-				if ((host && (host.hidden = !active3), !active3)) {
-					(restoreNative(), clearTabOverride(), syncViewport());
-					return;
-				}
-				navigationBranch.dataset.mwitoolsPlanningActive = "true";
-				let panelCreated = ensurePanel();
-				for (let node of [...(shell2?.children ?? [])])
-					node === navigationBranch ||
-						node === host ||
-						node.tagName === "STYLE" ||
-						(hiddenNodes.has(node) ||
-							hiddenNodes.set(node, {
-								hidden: node.hidden,
-								styleDisplay: node.style.display || null,
-							}),
-						(node.hidden = !0),
-						(node.style.display = "none"));
-				(syncViewport(), !panelCreated && (activating || panel?.updatePending) && panel?.update());
-			},
-			teardown = () => {
-				(setActive(!1), panel?.destroy(), (panel = null), tab?.remove(), host?.remove(), (tab = null), (host = null), (shell2 = null), (navigationBranch = null), (lastActiveNativeTab = null));
-			},
-			mount = (anchor, found) => {
-				(({ shell: shell2, navigationBranch } = found),
-					(tab = makeCharacterTab(anchor, TAB_ID2, PANEL_ID2, t4("规划", "Planning"))),
-					tab.addEventListener("click", (event) => {
-						(event.preventDefault(), event.stopPropagation(), setActive(!active3));
-					}),
-					anchor.insertAdjacentElement("afterend", tab),
-					(host = document.createElement("section")),
-					(host.id = PANEL_ID2),
-					(host.hidden = !0),
-					shell2.appendChild(host));
-			},
+		let tab = null,
 			ensureMounted = () => {
 				let loadout = findCharacterManagementLoadoutTab(),
-					assetTab = document.getElementById(ASSET_TAB_ID),
-					anchor = assetTab?.parentElement === loadout?.parentElement ? assetTab : loadout,
-					found = anchor && findPanelShell(anchor);
-				if (!anchor || !found) {
-					(tab || host) && teardown();
+					asset = document.getElementById(ASSET_TAB_ID),
+					anchor = asset?.parentElement === loadout?.parentElement ? asset : loadout;
+				if (!anchor || !findPanelShell(anchor)) {
+					(tab?.remove(), (tab = null));
 					return;
 				}
-				let correctlyMounted = tab?.previousElementSibling === anchor && tab?.parentElement === anchor.parentElement && host?.parentElement === found.shell;
-				if (tab?.isConnected && host?.isConnected && correctlyMounted) {
-					let otherSelected = navigationBranch?.querySelector(`button[aria-selected="true"]:not(#${TAB_ID2}):not(#${ASSET_TAB_ID}),button.Mui-selected:not(#${TAB_ID2}):not(#${ASSET_TAB_ID})`);
-					(otherSelected && otherSelected !== lastActiveNativeTab) || tab.getAttribute("aria-selected") !== "true" ? active3 && setActive(!1) : active3 && syncViewport();
-					return;
-				}
-				(teardown(), mount(anchor, found));
+				(tab?.isConnected && tab.previousElementSibling === anchor) ||
+					(tab?.remove(),
+					(tab = makeCharacterTab(anchor, TAB_ID2, PANEL_ID2, t4("规划", "Planning"))),
+					(tab.tabIndex = 0),
+					tab.removeAttribute("aria-selected"),
+					(tab.onclick = async (event) => {
+						if ((event.preventDefault(), event.stopPropagation(), !runtime.api.openUnifiedPanel && runtime.settings.get("procurementAssistant") === !1)) {
+							if (!window.confirm(t4("需要启用购物车与采购才能查看计划，是否启用？", "Enable Shopping cart & procurement to view your plans?"))) return;
+							await runtime.settings.set("procurementAssistant", !0);
+						}
+						runtime.api.openUnifiedPanel?.("plans", !0);
+					}),
+					anchor.insertAdjacentElement("afterend", tab));
 			};
-		(addStyles4(), ensureMounted(), watchCharacterTabs(scope, ensureMounted));
-		let closeFromOtherTab = (event) => {
-			active3 && !event.target.closest(`#${TAB_ID2}`) && !event.target.closest(`#${PANEL_ID2}`) && navigationBranch?.contains(event.target) && setActive(!1);
-		};
-		(scope.event(document, "pointerdown", closeFromOtherTab, !0),
-			scope.event(document, "click", closeFromOtherTab, !0),
-			scope.event(window, "resize", syncViewport),
-			scope.event(document, "keydown", (event) => {
-				active3 && isCompactViewport2() && event.key === "Escape" && setActive(!1);
-			}));
-		for (let messageType of ["community_buffs_updated", "consumable_buffs_updated", "action_type_consumable_slots_updated", "equipment_buffs_updated", "personal_buffs_updated", "guild_buffs_updated"])
-			scope.add(runtime.onMessage(messageType, () => panel?.scheduleUpdate()));
 		return (
-			scope.add(runtime.onMessage("house_rooms_updated", () => panel?.refreshHouses())),
-			scope.add(runtime.onMessage("init_character_data", () => panel?.refreshCatalog())),
+			ensureMounted(),
+			watchCharacterTabs(scope, ensureMounted),
 			{
-				update() {
-					panel?.scheduleUpdate();
-				},
 				destroy() {
-					(teardown(), document.getElementById(STYLE_ID4)?.remove());
-				},
-				getDiagnostics() {
-					return {
-						panelMounted: !!panel,
-						updateCount: panel?.updateCount ?? 0,
-					};
+					(tab?.remove(), (tab = null));
 				},
 			}
 		);
 	}
 	var TAB_ID2,
 		PANEL_ID2,
-		STYLE_ID4,
 		ASSET_TAB_ID,
 		procurement2,
 		planning,
-		spriteBaseCache,
-		POLICY_OPTIONS,
-		PlanningPanel,
 		init_planning2 = __esm({
 			"src/features/planning.js"() {
-				init_frame_scheduler();
+				init_game_assets();
+				init_planning_styles();
 				init_localization();
 				init_game_localization();
 				init_runtime();
 				init_character_tabs();
-				((TAB_ID2 = "mwitools-planning-tab"),
-					(PANEL_ID2 = "mwitools-planning-panel"),
-					(STYLE_ID4 = "mwitools-planning-style"),
-					(ASSET_TAB_ID = "mwitools-asset-history-tab"),
-					(procurement2 = runtime.api.procurement),
-					(planning = runtime.api.planning),
-					(spriteBaseCache = /* @__PURE__ */ new Map()));
-				POLICY_OPTIONS = Object.freeze([
-					["chain", "全链条制作", "Full chain"],
-					["single", "单步制作", "One step"],
-					["buy", "直接购买", "Buy"],
-				]);
-				PlanningPanel = class {
-					constructor(host) {
-						((this.host = host),
-							(this.cleanup = []),
-							(this.signatures = {}),
-							(this.route = "targets"),
-							(this.result = planning.getResult()),
-							(this.decisionResult = planning.getDecisionResult()),
-							(this.catalogDirty = !1),
-							(this.houseDirty = !1),
-							(this.updatePending = !1),
-							(this.updateCount = 0),
-							this.build(),
-							(this.catalogSignature = catalogSignature()),
-							(this.unsubscribe = [
-								procurement2.on("planning:change", () => this.scheduleUpdate()),
-								procurement2.on("cart:change", () => this.scheduleUpdate()),
-								procurement2.on("plan:change", () => this.scheduleUpdate()),
-								procurement2.on("inventory:change", () => this.scheduleUpdate()),
-							]),
-							(this.updateScheduler = createFrameScheduler(() => this.update())),
-							this.update());
-					}
-					build() {
-						this.host.replaceChildren();
-						let tabs = document.createElement("nav");
-						tabs.className = "planning-subtabs";
-						let targetTab = document.createElement("button");
-						((targetTab.type = "button"), (targetTab.dataset.route = "targets"), (targetTab.textContent = t4("目标", "Targets")));
-						let listTab = document.createElement("button");
-						((listTab.type = "button"),
-							(listTab.dataset.route = "list"),
-							(listTab.textContent = t4("清单", "List")),
-							targetTab.addEventListener("click", () => this.setRoute("targets")),
-							listTab.addEventListener("click", () => this.setRoute("list")),
-							tabs.append(targetTab, listTab),
-							(this.targetPage = document.createElement("div")),
-							(this.targetPage.className = "planning-page"),
-							(this.targetPage.dataset.page = "targets"));
-						let stageOneTitle = document.createElement("h2");
-						((stageOneTitle.className = "planning-stage-title"), (stageOneTitle.textContent = t4("第 1 步：选择目标", "Step 1: Choose targets")));
-						let intro = document.createElement("p");
-						((intro.className = "planning-intro"),
-							(intro.textContent = t4(
-								"设置目标不会自动重算。房屋成本固定；计算第 2 步时，制作链才会读取当前茶饮、装备、社区 Buff、暴饮之囊、库存和安全余量。",
-								"Editing targets does not recalculate automatically. House costs stay fixed; calculating Step 2 reads current buffs, inventory, and safety margins.",
-							)));
-						let calculateBar = document.createElement("div");
-						((calculateBar.className = "planning-calculate-bar"),
-							(this.targetStatus = document.createElement("span")),
-							(this.targetCalculate = document.createElement("button")),
-							(this.targetCalculate.type = "button"),
-							(this.targetCalculate.className = "planning-primary"),
-							(this.targetCalculate.textContent = t4("计算第 2 步", "Calculate Step 2")),
-							this.targetCalculate.addEventListener("click", () => this.calculateDecisions()),
-							calculateBar.append(this.targetStatus, this.targetCalculate),
-							(this.editorHost = document.createElement("div")),
-							(this.goalsHost = document.createElement("div")),
-							(this.decisionStage = document.createElement("div")),
-							(this.decisionStage.className = "planning-stage"),
-							(this.stepsHost = document.createElement("div")));
-						let stageTwoBar = document.createElement("div");
-						((stageTwoBar.className = "planning-calculate-bar"),
-							(this.decisionStatus = document.createElement("span")),
-							(this.materialCalculate = document.createElement("button")),
-							(this.materialCalculate.type = "button"),
-							(this.materialCalculate.className = "planning-primary"),
-							(this.materialCalculate.textContent = t4("计算第 3 步", "Calculate Step 3")),
-							this.materialCalculate.addEventListener("click", () => this.calculateMaterials()),
-							stageTwoBar.append(this.decisionStatus, this.materialCalculate),
-							this.decisionStage.append(this.stepsHost, stageTwoBar),
-							this.targetPage.append(stageOneTitle, intro, this.editorHost, this.goalsHost, calculateBar, this.decisionStage),
-							(this.listPage = document.createElement("div")),
-							(this.listPage.className = "planning-page planning-results-column"),
-							(this.listPage.dataset.page = "list"));
-						let listBar = document.createElement("div");
-						listBar.className = "planning-calculate-bar";
-						let stageThreeTitle = document.createElement("strong");
-						((stageThreeTitle.textContent = t4("第 3 步：基础材料清单", "Step 3: Base-material list")),
-							(this.listStatus = document.createElement("span")),
-							listBar.append(stageThreeTitle, this.listStatus),
-							(this.materialsHost = document.createElement("div")),
-							(this.warningHost = document.createElement("div")),
-							(this.footer = document.createElement("div")),
-							(this.footer.className = "planning-footer"),
-							this.listPage.append(listBar, this.materialsHost, this.warningHost, this.footer),
-							this.host.append(tabs, this.targetPage, this.listPage),
-							(this.editor = createPlanningEditor(this.editorHost, this.cleanup)),
-							this.setRoute(this.route),
-							this.renderDecision(!0),
-							this.renderResult(!0));
-					}
-					setRoute(route) {
-						this.route = route === "list" ? "list" : "targets";
-						for (let button of this.host.querySelectorAll(".planning-subtabs button")) button.dataset.active = String(button.dataset.route === this.route);
-						((this.targetPage.hidden = this.route !== "targets"), (this.listPage.hidden = this.route !== "list"));
-					}
-					blurCalculationControl() {
-						let activeElement = document.activeElement;
-						activeElement && this.host.contains(activeElement) && activeElement.blur?.();
-					}
-					scrollStageWithinPanel(stage) {
-						if (!stage || !this.host) return;
-						let panelRect = this.host.getBoundingClientRect?.(),
-							stageRect = stage.getBoundingClientRect?.();
-						if (!panelRect || !stageRect) return;
-						let target = Number(this.host.scrollTop || 0) + stageRect.top - panelRect.top - 8;
-						this.host.scrollTop = Math.max(0, target);
-					}
-					calculateDecisions() {
-						(this.blurCalculationControl(), (this.decisionResult = planning.calculateDecisions()), (this.signatures.decisions = null), this.renderDecision(!0), this.updateStatus(), this.scrollStageWithinPanel(this.decisionStage));
-					}
-					calculateMaterials() {
-						(this.blurCalculationControl(), (this.result = planning.calculateMaterials()), (this.signatures.materials = null), this.renderResult(!0), this.updateStatus(), this.setRoute("list"), (this.host.scrollTop = 0));
-					}
-					scheduleUpdate({ catalog = !1, house = !1 } = {}) {
-						if (((this.catalogDirty ||= catalog), (this.houseDirty ||= house), this.host.hidden)) {
-							this.updatePending = !0;
-							return;
-						}
-						this.updateScheduler?.schedule();
-					}
-					update() {
-						if (!this.host?.isConnected) return;
-						if (((this.updatePending = !1), (this.updateCount += 1), this.catalogDirty)) {
-							let nextCatalogSignature = catalogSignature();
-							if (((this.catalogDirty = !1), this.catalogSignature !== nextCatalogSignature)) {
-								let route = this.route,
-									result = this.result,
-									decisionResult2 = this.decisionResult;
-								(this.cleanup.forEach((dispose) => dispose()),
-									(this.cleanup = []),
-									(this.signatures = {}),
-									(this.route = route),
-									(this.result = result),
-									(this.decisionResult = decisionResult2),
-									this.build(),
-									(this.catalogSignature = nextCatalogSignature));
-							}
-						}
-						this.houseDirty && ((this.houseDirty = !1), this.editor?.refresh());
-						let goals = planning.getGoals(),
-							goalsSignature = JSON.stringify(goals);
-						this.signatures.goals !== goalsSignature ? (renderGoals(this.goalsHost, goals), (this.signatures.goals = goalsSignature)) : updateGoalCurrentValues(this.goalsHost, goals);
-						let currentDecision = planning.getDecisionResult();
-						(currentDecision !== this.decisionResult ? ((this.decisionResult = currentDecision), this.renderDecision(!0)) : currentDecision && this.renderDecision(), this.updateStatus());
-					}
-					updateStatus() {
-						let dirty = planning.isDirty(),
-							diagnostics = planning.getDiagnostics(),
-							listCopy = dirty ? t4("目标已更改，等待计算", "Targets changed; calculation pending") : diagnostics.lastCalculatedAt ? t4("当前清单已计算", "List is up to date") : t4("尚未计算", "Not calculated yet");
-						((this.listStatus.className = dirty ? "planning-dirty" : "planning-clean"), (this.listStatus.textContent = listCopy));
-						let decisionReady = !!this.decisionResult;
-						((this.targetStatus.className = decisionReady ? "planning-clean" : "planning-dirty"),
-							(this.targetStatus.textContent = decisionReady ? t4("第 2 步已生成", "Step 2 is ready") : t4("等待计算第 2 步", "Step 2 is pending")),
-							(this.decisionStatus.className = "planning-dirty"),
-							(this.decisionStatus.textContent = t4("调整策略不会自动计算材料", "Policy edits do not calculate materials automatically")));
-					}
-					renderDecision(force = !1) {
-						let result = this.decisionResult;
-						if (((this.decisionStage.hidden = !result), !result)) {
-							(this.stepsHost.replaceChildren(), (this.signatures.decisions = null));
-							return;
-						}
-						let signature = JSON.stringify(result.nodes);
-						(force || this.signatures.decisions !== signature) && (renderSteps(this.stepsHost, result), (this.signatures.decisions = signature));
-					}
-					renderResult(force = !1) {
-						let result = this.result;
-						if (!result) {
-							if (!force && this.signatures.empty) return;
-							this.materialsHost.replaceChildren();
-							let empty = document.createElement("div");
-							((empty.className = "planning-empty planning-section"),
-								(empty.textContent = t4("请在“目标”页点击开始计算。", "Choose Start calculation on the Targets tab.")),
-								this.materialsHost.append(empty),
-								this.warningHost.replaceChildren(),
-								(this.footer.textContent = ""),
-								(this.signatures.empty = !0));
-							return;
-						}
-						this.signatures.empty = !1;
-						let materialsSignature = JSON.stringify(result.materials);
-						if (((force || this.signatures.materials !== materialsSignature) && (renderMaterials(this.materialsHost, result), (this.signatures.materials = materialsSignature)), this.warningHost.replaceChildren(), result.warnings.length)) {
-							let warning = document.createElement("div");
-							((warning.className = "planning-warning"),
-								(warning.textContent = t4(
-									`有 ${result.warnings.length} 条链路出现循环或超过深度限制，已作为基础材料显示。`,
-									`${result.warnings.length} paths contained a cycle or exceeded the depth limit and were shown as base materials.`,
-								)),
-								this.warningHost.append(warning));
-						}
-						this.footer.textContent = t4(`规划 ${result.goals.length} 项 · 基础材料 ${result.materials.length} 种`, `${result.goals.length} goals · ${result.materials.length} base materials`);
-					}
-					refreshCatalog() {
-						this.scheduleUpdate({ catalog: !0, house: !0 });
-					}
-					refreshHouses() {
-						this.scheduleUpdate({ house: !0 });
-					}
-					destroy() {
-						(this.updateScheduler?.cancel(), this.unsubscribe?.forEach((unsubscribe) => unsubscribe?.()), this.cleanup.forEach((dispose) => dispose()), (this.cleanup = []));
-					}
-				};
+				((TAB_ID2 = "mwitools-planning-tab"), (PANEL_ID2 = "mwitools-procurement-host"), (ASSET_TAB_ID = "mwitools-asset-history-tab"), (procurement2 = runtime.api.procurement), (planning = runtime.api.planning));
+				Object.assign(runtime.api, { renderUnifiedGoals, renderUnifiedTrain });
 				runtime.features.register({
 					id: "planningPage",
 					setting: "planningPage",
@@ -15193,8 +14897,8 @@ ${preview}`,
 	// src/features/public-api.js
 	function finiteOrNull3(value) {
 		if (value == null) return null;
-		let number3 = Number(value);
-		return Number.isFinite(number3) ? number3 : null;
+		let number2 = Number(value);
+		return Number.isFinite(number2) ? number2 : null;
 	}
 	function cloneForConsumer(value) {
 		if (value == null) return value ?? null;
@@ -15317,12 +15021,12 @@ ${preview}`,
 	}
 	function validExperienceRate(value) {
 		if (value == null || value === "") return null;
-		let number3 = Number(value);
-		return Number.isFinite(number3) && number3 >= 0 ? number3 : null;
+		let number2 = Number(value);
+		return Number.isFinite(number2) && number2 >= 0 ? number2 : null;
 	}
 	function formatExperienceRate(value) {
-		let number3 = validExperienceRate(value);
-		return number3 == null ? "—" : number3 >= 1e6 ? roundedCompact(number3, 1e6, "M") : roundedCompact(number3, 1e3, "K");
+		let number2 = validExperienceRate(value);
+		return number2 == null ? "—" : number2 >= 1e6 ? roundedCompact(number2, 1e6, "M") : roundedCompact(number2, 1e3, "K");
 	}
 	function compareRateRows(left, right, mode) {
 		let leftRate = validExperienceRate(left?.xpPerHour),
@@ -15334,14 +15038,14 @@ ${preview}`,
 		return mode === "official" ? leftRank - rightRank : leftValid !== rightValid ? (leftValid ? -1 : 1) : (leftValid && (mode === "ascending" ? leftRate - rightRate : rightRate - leftRate)) || leftRank - rightRank;
 	}
 	function ensureStyles(documentRef) {
-		if (documentRef.getElementById(STYLE_ID5)) return;
+		if (documentRef.getElementById(STYLE_ID4)) return;
 		let mount = documentRef.head || documentRef.documentElement;
 		if (!mount) {
 			documentRef.addEventListener("readystatechange", () => ensureStyles(documentRef), { once: !0 });
 			return;
 		}
 		let style = documentRef.createElement("style");
-		((style.id = STYLE_ID5),
+		((style.id = STYLE_ID4),
 			(style.textContent = `
     [${BADGE_CONTAINER_ATTRIBUTE}]{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:1px;margin-inline-start:2px;vertical-align:middle;min-width:0;max-width:calc(100% - 2px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
     [${BADGE_CONTAINER_ATTRIBUTE}][data-mwi-leaderboard-placement="profile"]{display:flex;flex-wrap:wrap;flex-basis:100%;width:100%;max-width:100%;overflow:visible;margin-block-start:4px;margin-inline-start:0}
@@ -15365,16 +15069,16 @@ ${preview}`,
 	function createBadgeIcon(documentRef, category, customIconBaseUrl = "") {
 		let miscSymbol = MISC_CATEGORY_SYMBOLS[category];
 		if (customIconBaseUrl && !miscSymbol) {
-			let icon2 = documentRef.createElement("img");
-			return ((icon2.className = "mwi-lb-badge-icon"), (icon2.src = `${customIconBaseUrl}/${encodeURIComponent(category)}.png`), (icon2.alt = ""), icon2.setAttribute("aria-hidden", "true"), icon2);
+			let icon3 = documentRef.createElement("img");
+			return ((icon3.className = "mwi-lb-badge-icon"), (icon3.src = `${customIconBaseUrl}/${encodeURIComponent(category)}.png`), (icon3.alt = ""), icon3.setAttribute("aria-hidden", "true"), icon3);
 		}
 		let spriteKind = miscSymbol ? "misc" : "skills",
 			symbol = miscSymbol || category,
-			icon = documentRef.createElementNS("http://www.w3.org/2000/svg", "svg");
-		(icon.classList.add("mwi-lb-badge-icon"), icon.setAttribute("viewBox", "0 0 40 40"), icon.setAttribute("aria-hidden", "true"));
+			icon2 = documentRef.createElementNS("http://www.w3.org/2000/svg", "svg");
+		(icon2.classList.add("mwi-lb-badge-icon"), icon2.setAttribute("viewBox", "0 0 40 40"), icon2.setAttribute("aria-hidden", "true"));
 		let use = documentRef.createElementNS("http://www.w3.org/2000/svg", "use"),
 			href = getGameSpriteHref(spriteKind, symbol);
-		return (href && (use.setAttribute("href", href), icon.append(use)), icon);
+		return (href && (use.setAttribute("href", href), icon2.append(use)), icon2);
 	}
 	function createOverlay(options = {}) {
 		let documentRef = options.document ?? (typeof document < "u" ? document : null);
@@ -15480,8 +15184,8 @@ ${preview}`,
 							let badge = documentRef.createElement("span"),
 								animated = state.showEffects && item.rank <= 5;
 							((badge.className = `mwi-lb-badge mwi-lb-badge--${item.tier}${animated ? " mwi-lb-badge--top-five" : ""}`), animated && badge.style.setProperty("--mwi-lb-effect-delay", `${-((nameIndex + badgeIndex) % 5)}s`));
-							let icon = createBadgeIcon(documentRef, item.category, iconBaseUrl);
-							badge.append(icon, documentRef.createTextNode(String(item.rank)));
+							let icon2 = createBadgeIcon(documentRef, item.category, iconBaseUrl);
+							badge.append(icon2, documentRef.createTextNode(String(item.rank)));
 							let label = categoryLabel(item.label, item.category),
 								typeLabel = item.leaderboardType === "ironcow" ? t5("铁牛排行榜", "Iron Cow leaderboard") : t5("标准排行榜", "Standard leaderboard");
 							return ((badge.title = runtime.config.isZH ? `${label}·${typeLabel}第 ${item.rank} 名` : `${label} · ${typeLabel} rank ${item.rank}`), badge);
@@ -15586,7 +15290,7 @@ ${preview}`,
 				},
 				destroy() {
 					state.destroyed ||
-						((state.destroyed = !0), observer.disconnect(), removeBadges(), removeRateColumn(), (activeInstances = Math.max(0, activeInstances - 1)), activeInstances === 0 && documentRef.getElementById(STYLE_ID5)?.remove());
+						((state.destroyed = !0), observer.disconnect(), removeBadges(), removeRateColumn(), (activeInstances = Math.max(0, activeInstances - 1)), activeInstances === 0 && documentRef.getElementById(STYLE_ID4)?.remove());
 				},
 			}
 		);
@@ -15877,7 +15581,7 @@ ${preview}`,
 		LEGACY_LEADERBOARD_CACHE_KEY,
 		LEADERBOARD_TYPES,
 		LEADERBOARD_REFRESH_INTERVAL,
-		STYLE_ID5,
+		STYLE_ID4,
 		BADGE_CONTAINER_ATTRIBUTE,
 		RATE_HEADER_ATTRIBUTE,
 		RATE_CELL_ATTRIBUTE,
@@ -15904,7 +15608,7 @@ ${preview}`,
 					(LEGACY_LEADERBOARD_CACHE_KEY = "MWITools_leaderboard_overlay_cache_v2"),
 					(LEADERBOARD_TYPES = ["standard", "ironcow"]),
 					(LEADERBOARD_REFRESH_INTERVAL = 900 * 1e3),
-					(STYLE_ID5 = "mwi-leaderboard-overlay-style"),
+					(STYLE_ID4 = "mwi-leaderboard-overlay-style"),
 					(BADGE_CONTAINER_ATTRIBUTE = "data-mwi-leaderboard-badges"),
 					(RATE_HEADER_ATTRIBUTE = "data-mwi-leaderboard-rate-header"),
 					(RATE_CELL_ATTRIBUTE = "data-mwi-leaderboard-rate-cell"),
@@ -16072,9 +15776,9 @@ ${preview}`,
 		});
 	}
 	function ensureBuffStyles(scope) {
-		if (document.getElementById(STYLE_ID6)) return;
+		if (document.getElementById(STYLE_ID5)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID6),
+		((style.id = STYLE_ID5),
 			(style.textContent = `
 	.mwi-has-buffbar{height:auto!important;min-height:0;overflow:visible!important}
 	.mwi-buff-shell{width:100%;height:21px;box-sizing:border-box;margin-top:4px}
@@ -16356,15 +16060,15 @@ ${preview}`,
 			((chip.className = `mwi-chip ${effect.kind === "buff" ? "mwi-buff" : "mwi-debuff"}`), (chip.dataset.effectKey = effectKey(effect.kind, effect.abilityHrid)));
 			let iconWrap = document.createElement("span");
 			iconWrap.className = "mwi-icon-wrap";
-			let icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-			(icon.setAttribute("role", "img"),
-				icon.setAttribute("aria-label", runtime.config.isZH ? "技能" : "Ability"),
-				icon.setAttribute("class", "Icon_icon__2LtL_ mwi-icon"),
-				icon.setAttribute("width", "100%"),
-				icon.setAttribute("height", "100%"));
+			let icon2 = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+			(icon2.setAttribute("role", "img"),
+				icon2.setAttribute("aria-label", runtime.config.isZH ? "技能" : "Ability"),
+				icon2.setAttribute("class", "Icon_icon__2LtL_ mwi-icon"),
+				icon2.setAttribute("width", "100%"),
+				icon2.setAttribute("height", "100%"));
 			let use = document.createElementNS("http://www.w3.org/2000/svg", "use"),
 				spriteRef = getGameSpriteHref("abilities", effect.abilityHrid);
-			spriteRef ? (use.setAttribute("href", spriteRef), use.setAttribute("xlink:href", spriteRef), icon.appendChild(use), iconWrap.appendChild(icon)) : (iconWrap.textContent = "?");
+			spriteRef ? (use.setAttribute("href", spriteRef), use.setAttribute("xlink:href", spriteRef), icon2.appendChild(use), iconWrap.appendChild(icon2)) : (iconWrap.textContent = "?");
 			let countdown = document.createElement("span");
 			return ((countdown.className = "mwi-countdown"), iconWrap.append(countdown), chip.append(iconWrap), chip);
 		}
@@ -16410,9 +16114,9 @@ ${preview}`,
 			return String(unitEl?.querySelector('[class*="CombatUnit_name"]')?.textContent ?? "").trim();
 		}
 		function formatCombatRate(value) {
-			let number3 = Number(value) || 0,
-				absolute = Math.abs(number3);
-			return absolute >= 1e6 ? `${(number3 / 1e6).toFixed(1)}M` : absolute >= 1e3 ? `${(number3 / 1e3).toFixed(1)}K` : number3.toFixed(1);
+			let number2 = Number(value) || 0,
+				absolute = Math.abs(number2);
+			return absolute >= 1e6 ? `${(number2 / 1e6).toFixed(1)}M` : absolute >= 1e3 ? `${(number2 / 1e3).toFixed(1)}K` : number2.toFixed(1);
 		}
 		function updateBarTitle(bar, state) {
 			if (state.side !== "players") {
@@ -16574,7 +16278,7 @@ ${preview}`,
 			removeAllBuffBars,
 		};
 	}
-	var STYLE_ID6,
+	var STYLE_ID5,
 		STATIC_EFFECT_CAPACITY,
 		MARQUEE_SPEED_PX_PER_SECOND,
 		abilityEffectIndexSource,
@@ -16588,7 +16292,7 @@ ${preview}`,
 			"src/features/battle-buffs.js"() {
 				init_runtime();
 				init_game_assets();
-				((STYLE_ID6 = "mwi-buff-style"), (STATIC_EFFECT_CAPACITY = 3), (MARQUEE_SPEED_PX_PER_SECOND = 24), (abilityEffectIndexSource = null), (abilityEffectIndex = null));
+				((STYLE_ID5 = "mwi-buff-style"), (STATIC_EFFECT_CAPACITY = 3), (MARQUEE_SPEED_PX_PER_SECOND = 24), (abilityEffectIndexSource = null), (abilityEffectIndex = null));
 				((BUFFS = dynamicCollection("buffs")),
 					(DEBUFFS = dynamicCollection("debuffs")),
 					(TEAM_BUFFS = dynamicCollection("teamBuffs")),
@@ -17402,8 +17106,8 @@ ${preview}`,
 			.replaceAll("'", "&#39;");
 	}
 	function positiveNumber3(value) {
-		let number3 = Number(value);
-		return Number.isFinite(number3) && number3 > 0 ? number3 : 0;
+		let number2 = Number(value);
+		return Number.isFinite(number2) && number2 > 0 ? number2 : 0;
 	}
 	function formatNumber2(value, digits = 2) {
 		return Number.isFinite(Number(value)) ? (runtime.api.numberFormatter?.(Number(value), digits) ?? String(value)) : "—";
@@ -17426,8 +17130,8 @@ ${preview}`,
 	function findVisibleItemSelector(documentRef = document) {
 		return [...documentRef.querySelectorAll(ITEM_SELECTOR)].filter(isVisible).at(-1);
 	}
-	function itemHridFromIcon(icon) {
-		return resolveEntityFromElement("item", icon);
+	function itemHridFromIcon(icon2) {
+		return resolveEntityFromElement("item", icon2);
 	}
 	function guildCreditHrids() {
 		let result = /* @__PURE__ */ new Set();
@@ -17697,14 +17401,14 @@ ${preview}`,
 		let advisor = document.createElement("aside");
 		return ((advisor.className = "advisor"), advisor.setAttribute("role", "complementary"), advisor.setAttribute("aria-live", "polite"), shadow2.append(style, advisor), host);
 	}
-	function rankRowMarkup(option, index, { current = !1, separate = !1 } = {}) {
-		let name = itemName2(option.itemHrid),
-			pricePrefix = option.estimated ? "≈" : "";
+	function rankRowMarkup(option2, index, { current = !1, separate = !1 } = {}) {
+		let name = itemName2(option2.itemHrid),
+			pricePrefix = option2.estimated ? "≈" : "";
 		return `<div class="rank-row${index === 0 ? " best" : ""}${separate ? " current-row" : ""}">
     <span class="rank">${separate ? "—" : index + 1}</span>
-    ${itemIconMarkup(option.itemHrid, name)}
-    <span class="copy"><span class="name-line"><span class="name" title="${escapeHtml3(name)}">${escapeHtml3(name)}</span>${current ? `<span class="tag">${escapeHtml3(t6("当前", "Current"))}</span>` : ""}</span><span class="ratio">${escapeHtml3(formatExact(option.itemCount))} ${escapeHtml3(t6("个物品", "items"))} → ${escapeHtml3(formatExact(option.creditCount))} ${escapeHtml3(t6("点信用", "credits"))}</span></span>
-    <span class="price" title="${escapeHtml3(formatExact(option.costPerCredit))}">${pricePrefix}${escapeHtml3(formatNumber2(option.costPerCredit))}<small>${escapeHtml3(t6("每信用点", "per credit"))}</small></span>
+    ${itemIconMarkup(option2.itemHrid, name)}
+    <span class="copy"><span class="name-line"><span class="name" title="${escapeHtml3(name)}">${escapeHtml3(name)}</span>${current ? `<span class="tag">${escapeHtml3(t6("当前", "Current"))}</span>` : ""}</span><span class="ratio">${escapeHtml3(formatExact(option2.itemCount))} ${escapeHtml3(t6("个物品", "items"))} → ${escapeHtml3(formatExact(option2.creditCount))} ${escapeHtml3(t6("点信用", "credits"))}</span></span>
+    <span class="price" title="${escapeHtml3(formatExact(option2.costPerCredit))}">${pricePrefix}${escapeHtml3(formatNumber2(option2.costPerCredit))}<small>${escapeHtml3(t6("每信用点", "per credit"))}</small></span>
   </div>`;
 	}
 	function replacementSummaryMarkup(result, best) {
@@ -17731,9 +17435,9 @@ ${preview}`,
 			creditName = itemName2(context.creditItemHrid),
 			selectedInTop = top.some(({ itemHrid }) => itemHrid === context.selectedItemHrid),
 			ranking = top
-				.map((option, index) =>
-					rankRowMarkup(option, index, {
-						current: option.itemHrid === context.selectedItemHrid,
+				.map((option2, index) =>
+					rankRowMarkup(option2, index, {
+						current: option2.itemHrid === context.selectedItemHrid,
 					}),
 				)
 				.join(""),
@@ -17900,11 +17604,11 @@ ${preview}`,
 		let procurement4 = runtime.api.procurement,
 			count = runtime.api.getGuildCreditRecommendationCount?.() ?? 3,
 			owned = ranked
-				.map((option) => ({
-					...option,
-					owned: procurement4?.getInventoryCount?.(option.itemHrid, 0) ?? 0,
+				.map((option2) => ({
+					...option2,
+					owned: procurement4?.getInventoryCount?.(option2.itemHrid, 0) ?? 0,
 				}))
-				.filter((option) => option.owned >= option.itemCount)
+				.filter((option2) => option2.owned >= option2.itemCount)
 				.slice(0, count);
 		if (owned.length) {
 			let section = document.createElement("section"),
@@ -17912,9 +17616,9 @@ ${preview}`,
 					`<div class="current-heading">${escapeHtml3(t6("仓库可兑换前 N 名", "Top owned exchange materials"))}</div>` +
 					owned
 						.map(
-							(option, index) =>
-								rankRowMarkup(option, index) +
-								`<div class="ratio">${escapeHtml3(t6("持有", "Owned"))} ${formatExact(option.owned)} · ${escapeHtml3(t6("可兑换批次", "Available batches"))} ${formatExact(Math.floor(option.owned / option.itemCount))}</div>`,
+							(option2, index) =>
+								rankRowMarkup(option2, index) +
+								`<div class="ratio">${escapeHtml3(t6("持有", "Owned"))} ${formatExact(option2.owned)} · ${escapeHtml3(t6("可兑换批次", "Available batches"))} ${formatExact(Math.floor(option2.owned / option2.itemCount))}</div>`,
 						)
 						.join("");
 			((section.innerHTML = ownedMarkup), advisor.append(section));
@@ -18093,10 +17797,10 @@ ${preview}`,
 						.charAt(0) || "?",
 				)}</span>`;
 	}
-	function addStyles5() {
-		if (document.getElementById(STYLE_ID7)) return;
+	function addStyles4() {
+		if (document.getElementById(STYLE_ID6)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID7),
+		((style.id = STYLE_ID6),
 			(style.textContent = `#${PANEL_ID3}{position:fixed;z-index:2147483000;width:min(760px,calc(100vw - 24px));max-height:min(78vh,760px);box-sizing:border-box;overflow:auto;pointer-events:none;color:var(--color-text-primary,#f2f2f2);border:1px solid rgba(255,255,255,.16);border-radius:10px;background:linear-gradient(145deg,rgba(35,39,47,.985),rgba(19,22,28,.985));box-shadow:0 18px 48px rgba(0,0,0,.48),0 2px 8px rgba(0,0,0,.3);font-family:inherit;font-size:calc(12px * var(--mwi-ui-font-scale,1) * var(--mwi-hover-font-scale,1));line-height:1.35;scrollbar-width:thin}#${PANEL_ID3} *{box-sizing:border-box}.mwi-profit-header{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.1)}.mwi-profit-header-icon{display:grid;width:38px;height:38px;flex:0 0 38px;place-items:center;border-radius:8px;background:rgba(255,255,255,.065)}.mwi-profit-header-main{min-width:0}.mwi-profit-title{color:#fff;font-size:calc(14px * var(--mwi-hover-font-scale,1));font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mwi-profit-subtitle{margin-top:2px;color:var(--color-text-secondary,#aeb4bf);font-size:calc(11px * var(--mwi-hover-font-scale,1))}.mwi-profit-status{margin-left:auto;padding:3px 8px;border:1px solid currentColor;border-radius:999px;font-size:max(calc(.6875rem * var(--mwi-hover-font-scale,1)),calc(10px * var(--mwi-hover-font-scale,1)));font-weight:650;white-space:nowrap}.mwi-profit-status.complete{color:#7bd69a;background:rgba(66,185,108,.1)}.mwi-profit-status.partial{color:#e7bd68;background:rgba(221,164,51,.1)}.mwi-profit-status.incomplete{color:#ef8c86;background:rgba(218,73,65,.1)}.mwi-profit-status.waiting{color:#9fb8df;background:rgba(74,119,187,.1)}.mwi-profit-body{display:grid;grid-template-columns:minmax(0,1fr) 138px minmax(0,1fr);gap:10px;padding:12px;align-items:stretch}.mwi-profit-card{min-width:0;padding:10px;border:1px solid rgba(255,255,255,.095);border-radius:8px;background:rgba(255,255,255,.035)}.mwi-profit-card.cost{border-top:2px solid rgba(239,124,111,.72)}.mwi-profit-card.income{border-top:2px solid rgba(83,201,132,.72)}.mwi-profit-card-title{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;color:#fff;font-size:calc(11px * var(--mwi-hover-font-scale,1));font-weight:700;letter-spacing:.04em}.mwi-profit-card-total{color:var(--color-text-secondary,#aeb4bf);font-size:calc(10px * var(--mwi-hover-font-scale,1));font-weight:600}.mwi-profit-item{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:7px;align-items:center;padding:7px 0;border-top:1px solid rgba(255,255,255,.065)}.mwi-profit-item:first-of-type{border-top:0}.mwi-profit-item-name{min-width:0;color:#edf0f4;font-size:calc(11px * var(--mwi-hover-font-scale,1));font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mwi-profit-item-meta{margin-top:2px;color:var(--color-text-secondary,#9ba2ad);font-size:calc(9.5px * var(--mwi-hover-font-scale,1))}.mwi-profit-item-value{min-width:64px;text-align:right}.mwi-profit-item-value strong{display:block;color:#fff;font-size:calc(11px * var(--mwi-hover-font-scale,1))}.mwi-profit-item-value span{display:block;margin-top:2px;color:var(--color-text-secondary,#9ba2ad);font-size:calc(9.5px * var(--mwi-hover-font-scale,1))}.mwi-profit-kind{display:inline-block;margin-right:4px;padding:0 4px;border-radius:3px;background:rgba(255,255,255,.075);color:#bdc5d1;font-size:calc(8.5px * var(--mwi-hover-font-scale,1))}.mwi-profit-player{display:flex;min-width:0;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:9px 7px;border:1px solid rgba(255,255,255,.095);border-radius:8px;background:rgba(255,255,255,.025);text-align:center}.mwi-profit-player-title{color:#fff;font-size:calc(11px * var(--mwi-hover-font-scale,1));font-weight:700}.mwi-profit-teas{display:flex;min-height:28px;align-items:center;justify-content:center;gap:4px}.mwi-profit-tea{display:grid;width:27px;height:27px;place-items:center;border-radius:6px;background:rgba(255,255,255,.07)}.mwi-profit-no-tea{color:var(--color-text-secondary,#9ba2ad);font-size:calc(9.5px * var(--mwi-hover-font-scale,1))}.mwi-profit-effects{display:flex;flex-wrap:wrap;justify-content:center;gap:3px}.mwi-profit-effect{padding:2px 5px;border-radius:999px;color:#d5dbe4;background:rgba(255,255,255,.07);font-size:calc(9px * var(--mwi-hover-font-scale,1))}.mwi-profit-flow{color:var(--color-primary,#70a8ff);font-size:calc(24px * var(--mwi-hover-font-scale,1));line-height:1}.mwi-profit-stat-list{width:100%}.mwi-profit-stat{display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-top:1px solid rgba(255,255,255,.055);color:var(--color-text-secondary,#a4abb6);font-size:calc(9.5px * var(--mwi-hover-font-scale,1))}.mwi-profit-stat strong{color:#edf0f4;font-weight:650}.mwi-profit-valuations{display:flex;flex-direction:column;gap:4px;padding:0 12px 10px}.mwi-profit-valuation-row{display:grid;grid-template-columns:126px repeat(6,minmax(0,1fr));min-width:0;overflow:hidden;border:1px solid rgba(255,255,255,.1);border-left:3px solid var(--mwi-valuation-color);border-radius:7px;background:rgba(255,255,255,.03)}.mwi-profit-valuation-row[data-mode=fair]{--mwi-valuation-color:#74a9ef}.mwi-profit-valuation-row[data-mode=conservative]{--mwi-valuation-color:#e1b65d}.mwi-profit-valuation-row[data-mode=aggressive]{--mwi-valuation-color:#68c98e}.mwi-profit-valuation-row.mwi-loot-valuation-row{grid-template-columns:126px repeat(3,minmax(0,1fr))}.mwi-profit-valuation-row.mwi-loot-valuation-row.has-entry-key{grid-template-columns:126px repeat(4,minmax(0,1fr))}.mwi-profit-valuation-row.incomplete{opacity:.72}.mwi-profit-valuation-name{display:flex;min-width:0;flex-direction:column;justify-content:center;gap:1px;padding:5px 8px;border-right:1px solid rgba(255,255,255,.08)}.mwi-profit-valuation-title{color:#fff;font-size:calc(10.5px * var(--mwi-hover-font-scale,1));font-weight:750;line-height:1.2}.mwi-profit-valuation-state{color:var(--mwi-valuation-color);font-size:calc(.6875rem * var(--mwi-hover-font-scale,1));line-height:1.15}.mwi-profit-valuation-metric{min-width:0;padding:5px 4px;border-left:1px solid rgba(255,255,255,.055);text-align:center}.mwi-profit-valuation-name+.mwi-profit-valuation-metric{border-left:0}.mwi-profit-valuation-label{min-height:2.2em;color:var(--color-text-secondary,#9da5b0);font-size:calc(.6875rem * var(--mwi-hover-font-scale,1));line-height:1.1}.mwi-profit-valuation-value{margin-top:2px;color:#fff;font-size:calc(10.5px * var(--mwi-hover-font-scale,1));font-weight:700;overflow-wrap:anywhere}.mwi-profit-valuation-metric.profit{background:rgba(55,160,97,.075)}.mwi-profit-valuation-metric.profit .mwi-profit-valuation-value{color:#82dfa4}.mwi-profit-warning{margin:0 12px 12px;padding:8px 10px;border:1px solid rgba(224,177,75,.25);border-radius:7px;background:rgba(195,139,30,.09);color:#e3c276;font-size:calc(10px * var(--mwi-hover-font-scale,1))}.mwi-profit-hint{margin:0 12px 12px;color:var(--color-text-secondary,#8b93a0);font-size:calc(9.5px * var(--mwi-hover-font-scale,1));line-height:1.35}#${PANEL_ID3}.mwi-profit-pinned{pointer-events:auto}.mwi-profit-close{flex:0 0 auto;width:22px;height:22px;margin-left:auto;padding:0;border:1px solid rgba(255,255,255,.16);border-radius:5px;background:rgba(255,255,255,.06);color:#e7e9ef;font-size:calc(14px * var(--mwi-hover-font-scale,1));line-height:1;cursor:pointer}.mwi-profit-close:hover{background:rgba(255,255,255,.14)}.mwi-loot-controls{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:10px 12px 0;padding:8px 10px;border:1px solid rgba(255,255,255,.08);border-radius:7px;background:rgba(0,0,0,.12)}.mwi-loot-controls.has-key{grid-template-columns:repeat(3,minmax(0,1fr))}.mwi-loot-control{display:grid;min-width:0;min-height:38px;grid-template-columns:minmax(0,1fr) 36px;grid-template-rows:auto 20px;align-items:center;gap:2px 7px;padding:0 7px;border-left:1px solid rgba(255,255,255,.07)}.mwi-loot-control:first-child{padding-left:0;border-left:0}.mwi-loot-control-label{min-width:0;grid-column:1 / 3;color:#edf0f4;font-size:calc(10.5px * var(--mwi-hover-font-scale,1));font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mwi-loot-control-state{min-width:0;color:var(--color-text-secondary,#aeb4bf);font-size:calc(9.5px * var(--mwi-hover-font-scale,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mwi-loot-switch{position:relative;width:36px;height:20px;flex:0 0 36px}.mwi-loot-switch input{position:absolute;opacity:0;pointer-events:none}.mwi-loot-switch span{position:absolute;inset:0;border-radius:999px;cursor:pointer;background:#555;transition:.16s}.mwi-loot-switch span::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.16s}.mwi-loot-switch input:checked+span{background:var(--color-primary,#70a8ff)}.mwi-loot-switch input:checked+span::after{transform:translateX(16px)}.mwi-loot-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;margin-top:8px}.mwi-loot-cell{position:relative;display:flex;min-width:0;align-items:center;gap:6px;padding:5px 7px;border:1px solid rgba(255,255,255,.08);border-radius:6px;background:rgba(255,255,255,.03)}.mwi-loot-cell.unpriced{opacity:.6}.mwi-loot-cell.best-redemption{border-color:rgba(255,193,74,.86);background:linear-gradient(135deg,rgba(255,185,55,.16),rgba(255,255,255,.035));box-shadow:0 0 0 1px rgba(255,184,55,.12),0 0 14px rgba(255,171,42,.12)}.mwi-loot-best-badge{position:absolute;top:-6px;right:-4px;z-index:1;padding:1px 5px;border:1px solid rgba(255,211,112,.72);border-radius:999px;background:#7b5410;color:#fff3cf;font-size:calc(8px * var(--mwi-hover-font-scale,1));font-weight:750;line-height:1.35;white-space:nowrap}.mwi-loot-cell-icon{position:relative;flex:0 0 26px;width:26px;height:26px}.mwi-loot-cell-icon .mwi-profit-icon,.mwi-loot-cell-icon .mwi-profit-icon-fallback{width:26px;height:26px}.mwi-loot-cell-chance{position:absolute;right:-3px;bottom:-3px;padding:0 3px;border-radius:6px;background:rgba(15,18,28,.92);color:#cbd3f4;font-size:calc(8px * var(--mwi-hover-font-scale,1));line-height:1.3;box-shadow:0 0 0 1px rgba(255,255,255,.1)}.mwi-loot-cell-main{min-width:0}.mwi-loot-cell-name{overflow:hidden;color:#edf0f4;font-size:calc(10.5px * var(--mwi-hover-font-scale,1));font-weight:600;text-overflow:ellipsis;white-space:nowrap}.mwi-loot-cell-value{margin-top:1px;color:#82dfa4;font-size:calc(10px * var(--mwi-hover-font-scale,1));font-weight:650}.mwi-loot-cell.unpriced .mwi-loot-cell-value{color:var(--color-text-secondary,#9ba2ad)}.mwi-profit-state{margin:12px;padding:18px;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:rgba(255,255,255,.03);color:var(--color-text-secondary,#acb3be);text-align:center}.mwi-profit-icon,.mwi-profit-icon-fallback{width:26px;height:26px}.mwi-profit-icon-fallback{display:grid;place-items:center;border-radius:5px;background:rgba(255,255,255,.09);color:#fff;font-weight:700}.mwi-profit-header-icon .mwi-profit-icon,.mwi-profit-header-icon .mwi-profit-icon-fallback{width:32px;height:32px}.mwi-profit-tea .mwi-profit-icon,.mwi-profit-tea .mwi-profit-icon-fallback{width:23px;height:23px}@media(max-width:760px){#${PANEL_ID3}{max-height:72vh}.mwi-profit-body{grid-template-columns:1fr}.mwi-profit-player{order:-1;flex-direction:row;flex-wrap:wrap}.mwi-profit-flow{transform:rotate(90deg)}.mwi-profit-stat-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px}.mwi-profit-valuation-row{grid-template-columns:repeat(2,minmax(0,1fr))}.mwi-profit-valuation-name{grid-column:1 / 3;border-right:0;border-bottom:1px solid rgba(255,255,255,.08)}.mwi-profit-valuation-metric{border-top:1px solid rgba(255,255,255,.055)}.mwi-profit-valuation-name+.mwi-profit-valuation-metric{border-left:0}}`),
 			(document.head ?? document.documentElement).appendChild(style));
 	}
@@ -18498,7 +18202,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		if (runtime.api.shouldSuppressMarketFeatures?.()) return (hideProductionProfitPanel(), null);
 		let actionHrid = options.actionHrid ?? runtime.api.resolveProductionActionByItemHrid?.(itemHrid);
 		if (!anchor?.isConnected || !actionHrid) return (hideProductionProfitPanel(), null);
-		(hideProductionProfitPanel(), addStyles5());
+		(hideProductionProfitPanel(), addStyles4());
 		let projection = runtime.api.projectAction(actionHrid, 1),
 			primaryItemHrid = itemHrid ?? runtime.api.getExpectedOutputs?.(projection.detail)?.[0]?.itemHrid;
 		if (!primaryItemHrid) return null;
@@ -18532,7 +18236,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		if (!pinned && activePanel?.pinned) return null;
 		let chest = runtime.api.projectLootChest?.(itemHrid);
 		if (!anchor?.isConnected || !chest) return (hideProductionProfitPanel(), null);
-		(hideProductionProfitPanel(), addStyles5());
+		(hideProductionProfitPanel(), addStyles4());
 		let panel = createPanelElement();
 		return (
 			panel.classList.toggle("mwi-profit-pinned", sticky),
@@ -18576,7 +18280,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		activePanel?.pinned || activePanel?.sticky || hideProductionProfitPanel();
 	}
 	var PANEL_ID3,
-		STYLE_ID7,
+		STYLE_ID6,
 		VIEWPORT_MARGIN2,
 		PANEL_GAP2,
 		activePanel,
@@ -18586,7 +18290,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				init_runtime();
 				init_localization();
 				init_game_assets();
-				((PANEL_ID3 = "mwitools-production-profit-panel"), (STYLE_ID7 = "mwitools-production-profit-panel-style"), (VIEWPORT_MARGIN2 = 12), (PANEL_GAP2 = 10), (activePanel = null));
+				((PANEL_ID3 = "mwitools-production-profit-panel"), (STYLE_ID6 = "mwitools-production-profit-panel-style"), (VIEWPORT_MARGIN2 = 12), (PANEL_GAP2 = 10), (activePanel = null));
 				VALUATION_ROWS = [
 					{
 						mode: "fair",
@@ -19752,7 +19456,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			parts = [t8(`${days}天`, `${days}d`)];
 		return (hours > 0 && parts.push(t8(`${hours}小时`, `${hours}h`)), minutes > 0 && parts.push(t8(`${minutes}分`, `${minutes}m`)), parts.join(runtime.config.isZH ? "" : " "));
 	}
-	function number2(value) {
+	function number(value) {
 		return runtime.api.createFormattedNumber(value);
 	}
 	function outputItemName(itemHrid) {
@@ -19805,12 +19509,12 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			exactCount = runtime.api.formatExactNumber?.(normalizedCount) ?? String(normalizedCount);
 		((item.title = `${name} ×${exactCount}`), item.setAttribute("aria-label", item.title), item.append(nativeProductionItem(panel, output.itemHrid, name) ?? fallbackProductionItem(output.itemHrid, name)));
 		let count = document.createElement("span");
-		return ((count.className = "mwi-production-output-count"), count.append("×", number2(output.expectedCount)), item.append(count), item);
+		return ((count.className = "mwi-production-output-count"), count.append("×", number(output.expectedCount)), item.append(count), item);
 	}
-	function addStyles6() {
-		if (document.getElementById(STYLE_ID8)) return;
+	function addStyles5() {
+		if (document.getElementById(STYLE_ID7)) return;
 		let style = document.createElement("style");
-		style.id = STYLE_ID8;
+		style.id = STYLE_ID7;
 		let productionFont = runtime.config.isZH ? "inherit" : 'ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif';
 		((style.textContent = `
     .mwi-action-dashboard-host { position:relative!important; }
@@ -19886,18 +19590,18 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			.trim()
 			.match(/^(\d[\d.,]*(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)\s*s$/i)?.[1];
 		if (!token) return null;
-		let number3 = runtime.api.parseGameNumber(token);
-		return Number.isFinite(number3) && number3 > 0 ? number3 : null;
+		let number2 = runtime.api.parseGameNumber(token);
+		return Number.isFinite(number2) && number2 > 0 ? number2 : null;
 	}
 	function parseProductionQuickPresets(value, { integer = !1, fallback = [] } = {}) {
 		let result = [],
 			seen = /* @__PURE__ */ new Set();
 		for (let token of String(value ?? "").split(/[,;\s]+/)) {
 			if (!token) continue;
-			let number3 = Number(token);
-			if (!Number.isFinite(number3) || number3 <= 0 || (integer && !Number.isSafeInteger(number3))) continue;
-			let key = String(number3);
-			seen.has(key) || (seen.add(key), result.push(number3));
+			let number2 = Number(token);
+			if (!Number.isFinite(number2) || number2 <= 0 || (integer && !Number.isSafeInteger(number2))) continue;
+			let key = String(number2);
+			seen.has(key) || (seen.add(key), result.push(number2));
 		}
 		return result.length ? result : [...fallback];
 	}
@@ -19990,7 +19694,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		};
 	}
 	function renderActionDashboard() {
-		addStyles6();
+		addStyles5();
 		let host = document.querySelector('div[class*="Header_actionName"]'),
 			current = orderCharacterActions(runtime.state.currentActionsHridList)[0];
 		if (!host || !current) return (clearActionDashboard(), null);
@@ -20244,7 +19948,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		return (row.append(caption, buttons), row);
 	}
 	function renderProductionQuickInputs() {
-		addStyles6();
+		addStyles5();
 		let context = resolveActiveProductionPanelContext(),
 			panel = context?.panel ?? null,
 			input = context?.input ?? null,
@@ -20384,7 +20088,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		return ((content.className = "mwi-production-value"), value?.nodeType ? content.append(value) : (content.textContent = value), box.append(caption, content), box);
 	}
 	function renderProductionPanel() {
-		addStyles6();
+		addStyles5();
 		let summaryMode = runtime.settings.getPreference?.("productionSummaryMode") ?? (runtime.settings.get("productionSummary") ? "collapsed" : "off");
 		if (!runtime.settings.get("productionSummary") || summaryMode === "off") {
 			(document.querySelectorAll("#mwi-production-summary").forEach((card2) => card2.remove()), document.querySelectorAll(".mwi-max-action-button").forEach((button) => button.remove()), renderProductionDuration());
@@ -20463,14 +20167,14 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			grid.append(
 				outputMetric,
 				metric(t8("当前拥有", "Owned"), projection.outputs?.length ? projection.outputs.map((output) => runtime.api.numberFormatter(output.owned)).join(" · ") : "—"),
-				metric(t8("库存最多可做", "Max craftable"), projection.maxCraftable === 1 / 0 ? "∞" : number2(projection.maxCraftable)),
+				metric(t8("库存最多可做", "Max craftable"), projection.maxCraftable === 1 / 0 ? "∞" : number(projection.maxCraftable)),
 			),
 			showProfit &&
 				grid.append(
-					metric(t8("每次净利润", "Per action"), number2(projection.netProfitPerAction)),
-					metric(t8("每小时净利润", "Per hour"), number2(projection.profitPerHour)),
-					metric(t8("每天净利润", "Per day"), number2(projection.profitPerHour === null ? null : projection.profitPerHour * 24)),
-					metric(t8("本次总净利润", "Total profit"), projection.netProfitPerAction === null ? number2(null) : projection.effectivelyInfinite ? "∞" : number2(projection.totalProfit)),
+					metric(t8("每次净利润", "Per action"), number(projection.netProfitPerAction)),
+					metric(t8("每小时净利润", "Per hour"), number(projection.profitPerHour)),
+					metric(t8("每天净利润", "Per day"), number(projection.profitPerHour === null ? null : projection.profitPerHour * 24)),
+					metric(t8("本次总净利润", "Total profit"), projection.netProfitPerAction === null ? number(null) : projection.effectivelyInfinite ? "∞" : number(projection.totalProfit)),
 				),
 			body.append(grid),
 			showProfit && projection.status === "incomplete")
@@ -20491,7 +20195,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	}
 	var PRODUCTION_PROFILE_MESSAGES,
 		PRODUCTION_PANEL_REBUILD_MESSAGES,
-		STYLE_ID8,
+		STYLE_ID7,
 		DEFAULT_QUICK_HOURS,
 		DEFAULT_QUICK_COUNTS,
 		ACTION_SURFACE_SELECTOR,
@@ -20532,7 +20236,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 					"character_abilities_updated",
 				])),
 					(PRODUCTION_PANEL_REBUILD_MESSAGES = /* @__PURE__ */ new Set(["abilities_updated", "character_abilities_updated"])),
-					(STYLE_ID8 = "mwitools-action-dashboard-style"),
+					(STYLE_ID7 = "mwitools-action-dashboard-style"),
 					(DEFAULT_QUICK_HOURS = [0.5, 1, 2, 3, 4, 5, 6, 10, 12, 24]),
 					(DEFAULT_QUICK_COUNTS = [10, 100, 300, 500, 1e3, 2e3]),
 					(ACTION_SURFACE_SELECTOR = 'div[class*="Header_actionName"],div[class*="SkillActionDetail_regularComponent"],div[class*="SkillActionDetail_skillActionDetail"]'),
@@ -20582,7 +20286,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 					setting: "totalActionTime",
 					scope: "character",
 					initialize({ scope }) {
-						addStyles6();
+						addStyles5();
 						let refreshTimer2 = null,
 							render = () => {
 								let mounted = renderActionDashboard();
@@ -20672,6 +20376,321 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			},
 		});
 
+	// src/features/procurement-picker.js
+	function favoritesFor(key) {
+		try {
+			let ids = JSON.parse(sharedStorage.getItem(key) ?? "[]");
+			return new Set(Array.isArray(ids) ? ids : []);
+		} catch {
+			return /* @__PURE__ */ new Set();
+		}
+	}
+	function createItemPicker(shadow2, { t: t20, renderItemIcon: renderItemIcon3 }) {
+		let api = runtime.api.procurement,
+			dialog = document.createElement("dialog");
+		((dialog.className = "item-picker"),
+			dialog.setAttribute("aria-label", t20("选择物品", "Choose an item")),
+			(dialog.innerHTML = `
+    <div class="picker-header">${t20("选择物品", "Choose an item")}<button type="button" aria-label="${t20("关闭", "Close")}">×</button></div>
+    <input type="search" class="picker-search" autocomplete="off" aria-label="${t20("搜索物品", "Search items")}" placeholder="${t20("搜索物品名称", "Search items by name")}">
+    <div class="picker-items">
+      <div class="picker-favorites"><div class="picker-label">${t20("收藏", "Favorites")}</div><div class="picker-grid"></div></div>
+      <div class="picker-label"><span class="picker-result-count"></span><span>${t20("右键或长按切换收藏", "Right-click or hold to favorite")}</span></div>
+      <div class="picker-grid picker-all"></div>
+    </div>
+    <div class="picker-caption" aria-live="polite"></div>`),
+			shadow2.append(dialog));
+		let search = dialog.querySelector(".picker-search"),
+			list = dialog.querySelector(".picker-items"),
+			top = list.querySelector(".picker-favorites"),
+			grid = list.querySelector(".picker-all"),
+			caption = dialog.querySelector(".picker-caption"),
+			key = `MWITools_itemPicker_v1:${runtime.api.getMarketEnvironment?.() ?? "production"}:${api.activeCharacterId}`,
+			favorites = favoritesFor(key),
+			candidates = [],
+			select,
+			timer = null,
+			held = null;
+		function cancelHold() {
+			(clearTimeout(timer), (timer = null));
+		}
+		function close() {
+			(cancelHold(), dialog.close ? dialog.close() : dialog.removeAttribute("open"), top.querySelector(".picker-grid").replaceChildren(), grid.replaceChildren(), (candidates = []), (select = null));
+		}
+		function tile(item) {
+			let button = document.createElement("button");
+			return (
+				(button.type = "button"),
+				(button.className = "picker-item"),
+				(button.dataset.itemHrid = item.itemHrid),
+				(button.dataset.favorite = String(favorites.has(item.itemHrid))),
+				(button.title = item.name),
+				button.setAttribute("aria-label", item.name),
+				(button.innerHTML = renderItemIcon3(item)),
+				button
+			);
+		}
+		function renderFavorites() {
+			let pinned = search.value.trim() ? [] : candidates.filter((x) => favorites.has(x.itemHrid));
+			((top.hidden = !pinned.length), top.querySelector(".picker-grid").replaceChildren(...pinned.map(tile)));
+		}
+		function render() {
+			let term = search.value.trim().toLocaleLowerCase();
+			renderFavorites();
+			let items = candidates.filter((x) => x.search.includes(term));
+			((list.querySelector(".picker-result-count").textContent = term ? t20(`匹配 ${items.length} 项`, `${items.length} matches`) : t20(`全部物品 · ${items.length}`, `All items · ${items.length}`)),
+				grid.replaceChildren(...items.map(tile)),
+				(list.scrollTop = 0),
+				(caption.textContent = items.length ? "" : t20("没有匹配的物品", "No matching items")));
+		}
+		function toggle(button) {
+			let id2 = button.dataset.itemHrid;
+			(favorites.has(id2) ? favorites.delete(id2) : favorites.add(id2), sharedStorage.setItem(key, JSON.stringify([...favorites])));
+			for (let node of grid.children) node.dataset.itemHrid === id2 && (node.dataset.favorite = String(favorites.has(id2)));
+			(renderFavorites(), (caption.textContent = button.title + " · " + (favorites.has(id2) ? t20("已收藏", "Favorited") : t20("已取消收藏", "Removed from favorites"))));
+		}
+		((search.oninput = render),
+			(search.onkeydown = (event) => {
+				event.key === "Enter" && !event.isComposing && grid.childElementCount === 1 && (event.preventDefault(), grid.firstElementChild.click());
+			}),
+			(dialog.querySelector(".picker-header button").onclick = close),
+			(dialog.oncancel = (event) => {
+				(event.preventDefault(), close());
+			}),
+			(dialog.onclick = (event) => {
+				if (event.target === dialog) {
+					let r = dialog.getBoundingClientRect();
+					(event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) && close();
+				}
+			}));
+		let target = (event) => event.target.closest(".picker-item");
+		((list.onfocusin = list.onpointerover =
+			(event) => {
+				let button = target(event);
+				button && (caption.textContent = button.title);
+			}),
+			(list.oncontextmenu = (event) => {
+				let button = target(event);
+				button && (event.preventDefault(), cancelHold(), held !== button && toggle(button));
+			}),
+			(list.onpointerdown = (event) => {
+				(cancelHold(), (held = null));
+				let button = target(event);
+				!button ||
+					event.button !== 0 ||
+					(timer = setTimeout(() => {
+						((held = button), toggle(button));
+					}, 500));
+			}),
+			(list.onpointerup = list.onpointercancel = list.onpointerleave = list.onscroll = cancelHold),
+			(list.onpointerout = (event) => {
+				target(event) && !target(event).contains(event.relatedTarget) && cancelHold();
+			}),
+			(list.onclick = (event) => {
+				let button = target(event);
+				if (!button || held === button) {
+					held = null;
+					return;
+				}
+				let callback = select;
+				(close(), callback?.(button.dataset.itemHrid));
+			}));
+		function open({ filter = () => !0, onSelect } = {}) {
+			((select = onSelect),
+				(held = null),
+				(search.value = ""),
+				(candidates = Object.entries(runtime.state.initData_itemDetailMap ?? {})
+					.filter(([itemHrid]) => filter(itemHrid))
+					.map(([itemHrid, detail]) => {
+						let name = api.resolveItemName(itemHrid);
+						return {
+							itemHrid,
+							name,
+							sortIndex: detail?.sortIndex ?? 1 / 0,
+							search: `${name} ${detail?.name ?? ""} ${itemHrid}`.toLocaleLowerCase(),
+						};
+					})
+					.sort((a, b) => a.sortIndex - b.sortIndex)),
+				render(),
+				dialog.open || (dialog.showModal ? dialog.showModal() : dialog.setAttribute("open", "")),
+				search.focus());
+		}
+		return { open, close };
+	}
+	function editManualItem(container, itemHrid, { t: t20, renderItemIcon: renderItemIcon3 }) {
+		let api = runtime.api.procurement,
+			detail = runtime.state.initData_itemDetailMap?.[itemHrid],
+			item = { itemHrid, name: api.resolveItemName(itemHrid) },
+			form = document.createElement("form");
+		((form.className = "manual-entry"),
+			(form.innerHTML = `
+    <div class="manual-meta">${renderItemIcon3(item)}<span></span></div>
+    <div class="manual-fields">
+      <label>${t20("额外购买", "Extra quantity")}<input class="manual-count" inputmode="numeric" value="1" autocomplete="off"></label>
+      <label class="manual-level">${t20("强化等级", "Upgrade")}<select></select></label>
+      <label>${t20("最低备货", "Min. stock")}<input class="manual-stock" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+    </div>
+    <div class="error" role="alert" hidden></div>
+    <div class="manual-actions"><button type="button">${t20("取消", "Cancel")}</button><button class="confirm" type="submit">${t20("加入购物车", "Add to cart")}</button></div>`),
+			(form.querySelector(".manual-meta > span:last-child").textContent = item.name));
+		let level = form.querySelector("select"),
+			count = form.querySelector(".manual-count"),
+			stock = form.querySelector(".manual-stock"),
+			error = form.querySelector(".error"),
+			maximum = detail?.enhancementCosts?.length
+				? Math.max(
+						0,
+						...Object.keys(
+							runtime.state.initData_enhancementLevelTotalBonusMultiplierTable ?? {
+								20: 0,
+							},
+						).map(Number),
+					)
+				: 0;
+		for (let i = 0; i <= maximum; i++) {
+			let option2 = document.createElement("option");
+			((option2.value = String(i)), (option2.textContent = `+${i}`), level.append(option2));
+		}
+		form.querySelector(".manual-level").hidden = !maximum;
+		function updateStock() {
+			stock.value = api.getCartItem(itemHrid, Number(level.value))?.threshold ?? "";
+		}
+		((level.onchange = updateStock),
+			updateStock(),
+			(form.querySelector('button[type="button"]').onclick = () => form.remove()),
+			(form.onsubmit = (event) => {
+				event.preventDefault();
+				let quantity = count.value.trim() ? parseCompactNumber(count.value) : 0,
+					threshold = stock.value.trim() ? parseCompactNumber(stock.value) : 0;
+				if (!Number.isSafeInteger(quantity) || quantity < 0 || !Number.isSafeInteger(threshold) || threshold < 0 || !(quantity || threshold)) {
+					((error.hidden = !1), (error.textContent = t20("请输入有效的购买量或最低备货量", "Enter an extra quantity or minimum stock")));
+					return;
+				}
+				let enhancementLevel = Number(level.value),
+					before = api.getCartItem(itemHrid, enhancementLevel);
+				(quantity && api.addToCart({ ...item, enhancementLevel, quantity, source: "manual" }),
+					threshold !== (before?.threshold ?? 0) &&
+						api.updateCartItem(itemHrid, enhancementLevel, {
+							threshold: threshold || null,
+						}),
+					form.remove());
+			}),
+			container.replaceChildren(form),
+			count.focus(),
+			count.select());
+	}
+	var pickerStyles,
+		init_procurement_picker = __esm({
+			"src/features/procurement-picker.js"() {
+				init_runtime();
+				init_shared_storage();
+				init_market();
+				pickerStyles = `
+  .item-picker{position:fixed;inset:0;margin:auto;width:min(604px,calc(100vw - 20px));height:min(548px,calc(100dvh - 36px));max-width:none;max-height:none;padding:16px;border:1px solid var(--line);border-radius:12px;color:var(--text);background:var(--panel);box-shadow:0 12px 48px #0007;pointer-events:auto}
+  .item-picker[open]{display:flex;flex-direction:column;gap:10px}
+  .item-picker::backdrop{background:#070c19a8}
+  .picker-header,.picker-label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .picker-header{font-weight:650;font-size:16px}.picker-header button{width:30px;height:30px;font-size:20px}
+  .picker-search,.manual-entry input,.manual-entry select{padding:8px 10px;min-width:0;border:1px solid var(--line);border-radius:6px;color:var(--text);background:var(--card)}
+  .picker-search{width:100%;font-size:14px}
+  .picker-items{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+  .picker-label{color:var(--muted);font-size:12px;margin:4px 0 9px}
+  .picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:5px}
+  .picker-favorites{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+  .picker-item{position:relative;display:grid;place-items:center;min-height:48px;padding:5px;border-radius:6px;background:var(--card);border:1px solid transparent;touch-action:pan-y;user-select:none;-webkit-touch-callout:none}
+  .picker-item:hover,.picker-item:focus-visible{border-color:#aabfff;background:#303e61}
+  .picker-item svg{height:36px;width:36px;pointer-events:none}
+  .picker-item[data-favorite=true]::after{content:"★";font-size:15px;position:absolute;bottom:0;right:3px;color:var(--gold);text-shadow:0 1px 3px #000}
+  .picker-caption{font-size:12px;min-height:18px;color:var(--muted)}
+  .manual-entry{margin:0 10px 6px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:8px;font-size:12px}
+  .manual-meta,.manual-fields,.manual-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .manual-meta{font-weight:600;overflow-wrap:anywhere}.manual-meta svg{width:25px;height:25px}
+  .manual-fields{margin:8px 0;align-items:end}.manual-fields label{flex:1;min-width:64px;color:var(--muted)}
+  .manual-entry input,.manual-entry select{display:block;width:100%;background:var(--panel);margin-top:4px;padding:6px;font-size:13px}
+  .manual-actions{justify-content:end}
+  .manual-actions button{padding:6px 12px;border-radius:5px;font-weight:600;background:var(--panel)}
+  .manual-actions .confirm{background:var(--accent);color:#fff}
+  .manual-entry .error{color:#fca5a5;margin-bottom:6px}
+  @media(pointer:coarse){.picker-search,.manual-entry input,.manual-entry select{font-size:16px}.manual-actions button{min-height:40px}}
+`;
+			},
+		});
+
+	// src/features/procurement-panel.css.js
+	var panelStyles,
+		init_procurement_panel_css = __esm({
+			"src/features/procurement-panel.css.js"() {
+				panelStyles = `
+  [hidden]{display:none!important}
+  .drawer[data-open=true]{z-index:2147481900}
+  .drawer[data-expanded=true]{width:min(956px,calc(100vw - 30px));height:min(750px,calc(100dvh - 80px))}
+  .drawer[data-expanded=true] .resize{display:none}
+  .drawer[data-expanded=true]:not([data-settings=true]) .tabs{display:none}
+  .header{gap:6px;padding-inline:12px}
+  .title{flex:1;min-width:0;overflow-wrap:anywhere}
+  .pin,.close,.expand,.settings-toggle,.add-manual,.manual-done,.legacy-footer button{border-radius:6px;min-height:30px;padding:5px 8px;color:var(--text);font-size:12px;background:color-mix(in srgb,var(--text) 8%,transparent)}
+  .pin{color:var(--muted);padding-inline:5px}.pin svg,.settings-toggle svg{width:16px;height:16px;vertical-align:middle}
+  .pin[aria-pressed=true],.settings-toggle[aria-pressed=true]{color:var(--gold)}
+  .close{font-size:18px;margin-left:0;padding:2px;background:none}
+  .add-manual{color:#fff;background:var(--accent);font-weight:600}
+  .expand:hover,.add-manual:hover,.pin:hover,.settings-toggle:hover,.manual-done:hover{background:color-mix(in srgb,var(--accent) 75%,white)}
+  .workspace{min-height:0;flex:1 1 auto;display:flex;flex-direction:column;font-size:13px}
+  .goal-pane,.train-pane,.settings-pane{overflow:auto;overscroll-behavior:contain;min-width:0;min-height:0;padding:10px 12px 12px;flex:1 1 auto}
+  .cart-pane{display:flex;min-width:0;min-height:0;flex:1 1 auto;flex-direction:column;overflow:auto;overscroll-behavior:contain;container-type:inline-size}
+  .cart-pane .body{overscroll-behavior:contain;min-height:96px}
+  .cart-toolbar,.legacy-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px 4px;font-size:13px;font-weight:600}
+  .legacy-footer{border-top:1px solid var(--line);margin-top:10px;padding-inline:2px}
+  .drawer[data-expanded=true] .workspace:not([data-settings=true]){display:grid;grid-template-columns:minmax(0,1.07fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(105px,31%)}
+  .drawer[data-expanded=true] .goal-pane{border-right:1px solid var(--line)}
+  .drawer[data-expanded=true] .train-pane{grid-column:1/-1;border-top:1px solid var(--line)}
+  .cart-row{grid-template-columns:17px 21px 34px minmax(0,1fr) auto 22px;column-gap:5px;row-gap:4px;padding:8px 0}
+  .cart-row .item-icon{width:34px;height:34px;grid-row:1/span 2}
+  .cart-row .item-icon svg{width:29px;height:29px}
+  .cart-row .star,.cart-row .cart-drag,.cart-row .delete{width:100%}
+  .cart-row .row-bottom{flex-wrap:wrap;white-space:normal;column-gap:9px;row-gap:4px;overflow-wrap:anywhere}
+  .cart-row .item-name{font-size:13px;white-space:normal;overflow-wrap:anywhere}
+  .cart-row .qty{width:60px;font-size:12px}
+  .cart-row .step{width:23px}
+  .cart-row .threshold{width:50px;font-size:12px}
+  .cart-row .row-controls{align-items:center}
+  .cart-row .manual-label{font-size:10.5px;color:var(--muted);padding-inline-start:5px}
+  .cart-row .cart-total{grid-row:1;grid-column:5;justify-self:end;color:#7edbbd;font-size:14px;font-weight:700;overflow-wrap:anywhere;max-width:100%}
+  .cart-row .cart-breakdown,.cart-row .projection{font-size:11px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+  .cart-row .projection{grid-column:1/-1}
+  .cart-row .manual-done{min-height:26px;padding:3px 6px;font-size:11px}
+  .cart-row .cart-details{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:space-between}
+  .cart-row .cart-details>*{margin:0}
+  .cart-row .cart-details .row-controls{margin-left:auto}
+  .panel-footer{padding:8px 12px;flex-wrap:wrap;min-height:0;gap:6px}
+  .panel-footer .clear{padding:6px 10px}
+  .footer-summary{font-size:12px;color:var(--text);overflow-wrap:anywhere;max-width:45%}
+  .footer-total{margin-left:auto;text-align:right}
+  @media(max-width:760px){
+    .drawer{height:min(68%,600px);height:min(68dvh,600px);max-height:90dvh}
+    .drawer[data-tall=true]{height:90dvh}
+    .drawer[data-market=true]:not([data-tall=true]){height:40dvh}
+    .header{gap:4px}.header .head-count{display:none}
+    .tab{font-size:11px}.title{font-size:13px}
+    .tabs{margin-inline:8px}
+    .panel-footer{padding-block:6px}
+  }
+  @media(max-height:500px){.drawer{min-height:0;max-height:95dvh}.drawer[data-expanded=true]{top:10px;height:95dvh}}
+  @media(pointer:coarse){
+    .cart-row .qty,.cart-row .threshold{font-size:16px;min-height:36px}
+    .cart-row .step{width:34px;min-height:36px}
+    .cart-row{row-gap:7px}
+    .add-manual,.tab{min-height:36px}
+  }
+  @container(max-width:335px){
+    .cart-row .row-bottom{grid-column:3/7}
+    .cart-row .item-icon{grid-row:1}
+    .cart-row .cart-total{font-size:12px}
+    .cart-row .cart-details{gap:4px}
+  }
+`;
+			},
+		});
+
 	// src/features/procurement.js
 	function t9(zh, en) {
 		return runtime.config.isZH ? zh : en;
@@ -20696,10 +20715,10 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			.replaceAll('"', "&quot;")
 			.replaceAll("'", "&#39;");
 	}
-	function addStyles7() {
-		if (document.getElementById(STYLE_ID9)) return;
+	function addStyles6() {
+		if (document.getElementById(STYLE_ID8)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID9),
+		((style.id = STYLE_ID8),
 			(style.textContent = `
     .mwi-procurement-badge{position:static!important;display:inline-flex;max-width:78px;min-height:16px;align-items:center;margin-left:4px;padding:0 4px;border:1px solid rgba(255,255,255,.16);border-radius:3px;background:rgba(15,18,28,.72);font:600 calc(.6875rem * var(--mwi-ui-font-scale,1))/1.35 Roboto,Arial,sans-serif;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto}
     .mwi-procurement-panel{min-width:330px!important;max-width:min(420px,calc(100vw - 24px))!important}
@@ -20761,7 +20780,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
     ::-webkit-scrollbar{width:7px}::-webkit-scrollbar-thumb{border-radius:4px;background:color-mix(in srgb,var(--muted) 28%,transparent)}
     .handle{position:fixed;right:0;z-index:1002;display:flex;width:32px;height:62px;align-items:center;justify-content:center;border-radius:9px 0 0 9px;background:var(--panel);color:var(--text);box-shadow:-2px 2px 10px rgba(0,0,0,.3);cursor:pointer;opacity:.86;pointer-events:auto;touch-action:none;user-select:none;transition:opacity .15s}
     .handle:hover{opacity:1}.handle .icon{width:16px;height:16px}.handle[data-has-items="true"]{box-shadow:-2px 2px 10px rgba(0,0,0,.3),inset 2px 0 0 var(--gold)}
-    .handle-badge{position:absolute;top:9px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px var(--panel)}
+    .handle-badge{position:absolute;top:3px;right:3px;min-width:16px;padding-inline:3px;border-radius:9px;line-height:16px;font-size:10px;text-align:center;font-weight:700;background:var(--gold);color:var(--panel);box-shadow:0 0 0 2px var(--panel)}
     .handle-badge::after{content:"";position:absolute;inset:-3px;border:1.5px solid var(--gold);border-radius:50%;opacity:.6;animation:badge-pulse 1.6s ease-out infinite}@keyframes badge-pulse{0%{transform:scale(.7);opacity:.7}100%{transform:scale(1.9);opacity:0}}
     .drawer{position:fixed;top:56px;right:10px;z-index:1001;display:flex;width:var(--drawer-width,360px);max-width:calc(100vw - 26px);min-height:320px;max-height:calc(100vh - 96px);flex-direction:column;border-radius:10px;background:var(--panel);color:var(--text);box-shadow:0 10px 32px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--line) 70%,transparent);pointer-events:auto;transform:translateX(calc(100% + 18px));transition:transform .2s ease}
     .drawer[data-open="true"]{transform:translateX(0)}.resize{position:absolute;left:-3px;top:0;bottom:0;width:7px;border-radius:10px 0 0 10px;cursor:ew-resize;touch-action:none}.resize:hover{background:color-mix(in srgb,var(--accent) 25%,transparent)}
@@ -20841,10 +20860,21 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			delta = (anchor.getBoundingClientRect?.().top ?? bodyTop) - bodyTop - (state.offset || 0);
 		body.scrollTop = Math.max(0, (body.scrollTop || 0) + delta);
 	}
-	function rememberBodyScroll(body, tab = body?.dataset.tab) {
-		if (!body || !tab) return;
-		let state = tab === "cart" ? captureCartScroll(body) : { scrollTop: body.scrollTop || 0 };
-		cartScrollStates.set(tab, state);
+	function openUnifiedPanel(tab = "plans", expanded = !0) {
+		return shadow ? ((activeTab = tab), (wideRequested = expanded), (drawerOpen = !0), renderShell(), !0) : !1;
+	}
+	function pickManualItem() {
+		picker.open({
+			filter: (id2) => id2 !== "/items/coin" && runtime.state.initData_itemDetailMap?.[id2]?.isTradable === !0,
+			onSelect: (id2) => {
+				((activeTab = "cart"),
+					renderShell(),
+					editManualItem(shadow.querySelector(".manual-mount"), id2, {
+						t: t9,
+						renderItemIcon: renderItemIcon2,
+					}));
+			},
+		});
 	}
 	function renderShell() {
 		if (!shadow) return;
@@ -20859,17 +20889,59 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			drawer.style.setProperty("--drawer-width", `${settings2.drawerWidth}px`),
 			(drawer.dataset.open = String(drawerOpen)),
 			(handle.dataset.hasItems = String(activeCount > 0)),
-			handle.setAttribute("aria-expanded", String(drawerOpen)),
-			(handle.querySelector(".handle-badge").hidden = activeCount === 0),
-			(shadow.querySelector(".head-count").textContent = activeCount ? t9(`缺 ${activeCount} 项`, `${activeCount} missing`) : t9("无缺料", "All set")));
-		for (let button of shadow.querySelectorAll(".tab")) button.dataset.active = String(button.dataset.tab === activeTab);
-		let body = shadow.querySelector(".body"),
-			scrollState = null;
-		(body.dataset.tab !== activeTab
-			? (rememberBodyScroll(body), abandonCartDrag(), body.replaceChildren(), (body.dataset.tab = activeTab), (body.scrollTop = cartScrollStates.get(activeTab)?.scrollTop ?? 0), (scrollState = cartScrollStates.get(activeTab) ?? null))
-			: activeTab === "cart" && (scrollState = captureCartScroll(body)),
-			activeTab === "plans" ? renderPlans(body) : activeTab === "settings" ? renderProcurementSettings(body) : renderCart(body, scrollState),
-			activeTab === "cart" && cartScrollStates.set("cart", captureCartScroll(body)));
+			handle.setAttribute("aria-expanded", String(drawerOpen)));
+		let badge = handle.querySelector(".handle-badge");
+		((badge.hidden = activeCount === 0), (badge.textContent = activeCount > 99 ? "99+" : activeCount ? String(activeCount) : ""));
+		let countLabel = activeCount ? t9(`待买 ${activeCount} 种`, `${activeCount} pending`) : t9("无需采购", "All set");
+		((shadow.querySelector(".head-count").textContent = countLabel), (handle.title = `${t9("购物车（可拖动）", "Shopping cart (drag to move)")} · ${countLabel}`), handle.setAttribute("aria-label", handle.title));
+		let expanded = wideRequested && window.innerWidth > 760,
+			settingsMode = activeTab === "settings";
+		((drawer.dataset.expanded = String(expanded)),
+			(drawer.dataset.tall = String(wideRequested)),
+			(drawer.dataset.market = String(marketVisible || marketSessionActive)),
+			(drawer.dataset.settings = String(settingsMode)),
+			(drawer.inert = !drawerOpen));
+		let toggle = shadow.querySelector(".expand");
+		((toggle.textContent = wideRequested ? t9("收窄", "Compact") : t9("展开", "Expand")),
+			toggle.setAttribute("aria-pressed", String(wideRequested)),
+			shadow.querySelector(".settings-toggle").setAttribute("aria-pressed", String(settingsMode)),
+			(shadow.querySelector(".workspace").dataset.settings = String(settingsMode)));
+		for (let button of shadow.querySelectorAll(".tab")) ((button.dataset.active = String(button.dataset.tab === activeTab)), button.setAttribute("aria-pressed", button.dataset.active));
+		let cart2 = shadow.querySelector(".cart-pane"),
+			goals = shadow.querySelector(".goal-pane"),
+			train = shadow.querySelector(".train-pane"),
+			options = shadow.querySelector(".settings-pane");
+		if (
+			((cart2.hidden = settingsMode || (!expanded && activeTab !== "cart")),
+			(goals.hidden = settingsMode || (!expanded && activeTab !== "plans")),
+			(train.hidden = settingsMode || (!expanded && activeTab !== "train")),
+			(options.hidden = !settingsMode),
+			cart2.hidden && abandonCartDrag(),
+			settingsMode)
+		) {
+			renderProcurementSettings(options);
+			return;
+		}
+		if (
+			(options.childElementCount && options.replaceChildren(),
+			goals.hidden || (drawerOpen && runtime.api.renderUnifiedGoals?.(goals.querySelector(".unified-goals")), renderPlans(goals.querySelector(".legacy-plans"))),
+			!train.hidden && drawerOpen && runtime.api.renderUnifiedTrain?.(train),
+			!cart2.hidden)
+		)
+			renderCart(shadow.querySelector(".body"));
+		else {
+			let footer = prepareFooter("summary"),
+				text = footerSummary();
+			footer.textContent !== text && (footer.textContent = text);
+		}
+	}
+	function footerSummary() {
+		let steps = runtime.api.planning?.getResult?.()?.steps?.length ?? 0,
+			pending2 = pendingItems(),
+			first = pending2[0],
+			label = first ? `${first.name}${first.enhancementLevel ? ` +${first.enhancementLevel}` : ""}` : "",
+			buying = pending2.length === 1 ? `${t9("待买", "Buy")} ${label} ×${exactNumber(first.quantity)}` : pending2.length ? t9(`待买 ${pending2.length} 种`, `${pending2.length} pending`) : t9("无需采购", "All set");
+		return steps ? `${t9(`制作 ${steps} 站`, `${steps} ${steps === 1 ? "stop" : "stops"}`)} · ${buying}` : buying;
 	}
 	function prepareFooter(mode) {
 		let footer = shadow.querySelector(".panel-footer");
@@ -20919,12 +20991,18 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
     <button class="star">${STAR_ICON}</button>
     <button class="item-icon"></button>
     <button class="item-name"></button>
-    <div class="row-controls"><button class="step" data-step="-1">−</button><input class="qty" inputmode="numeric" aria-label="${t9("待购数量", "Quantity")}"><button class="step" data-step="1">＋</button></div>
+    <strong class="cart-total"></strong>
     <button class="delete" title="${t9("删除", "Remove")}">×</button>
-    <div class="row-bottom"><span class="owned"></span><span class="price"></span><label class="threshold-wrap">${t9("常备", "Min")}<input class="threshold" inputmode="numeric" placeholder="0"></label></div>`));
+    <div class="row-bottom"><span class="owned"></span><span class="price"></span><label class="threshold-wrap">${t9("常备", "Min")}<input class="threshold" inputmode="numeric" placeholder="0"></label></div>
+    <span class="projection" hidden></span>
+    <div class="cart-details">
+      <span class="cart-breakdown"></span>
+      <div class="row-controls"><span class="manual-label">${t9("额外", "Extra")}</span><button class="step" data-step="-1" aria-label="${t9("减少手动数量", "Decrease extra quantity")}">−</button><input class="qty" inputmode="numeric" aria-label="${t9("手动购买量", "Extra quantity")}"><button class="step" data-step="1" aria-label="${t9("增加手动数量", "Increase extra quantity")}">＋</button></div>
+      <button class="manual-done" type="button">${t9("额外已买", "Mark bought")}</button>
+    </div>`));
 		let setQuantity = (quantity) => {
 			let item = latestCartItem(row);
-			item && procurement3.setCartItemQuantity(item.itemHrid, quantity, item.enhancementLevel);
+			item && Number.isSafeInteger(quantity) && quantity >= 0 && procurement3.setManualQuantity(item.itemHrid, quantity, item.enhancementLevel);
 		};
 		row.querySelector(".star").addEventListener("click", () => {
 			let item = latestCartItem(row);
@@ -20944,23 +21022,29 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			item && removeCartItemAndAdvance(item);
 		});
 		let quantityInput = row.querySelector(".qty");
-		quantityInput.addEventListener("change", () => {
-			setQuantity(runtime.api.parseCompactNumber?.(quantityInput.value));
-		});
+		(quantityInput.addEventListener("change", () => {
+			(setQuantity(parseCompactNumber(quantityInput.value)), (quantityInput.value = latestCartItem(row)?.allocations?.manual ?? 0));
+		}),
+			(row.querySelector(".manual-done").onclick = () => setQuantity(0)));
 		for (let step of row.querySelectorAll(".step")) {
 			let update = () => {
 				let item = latestCartItem(row);
 				if (!item) return stopActiveHoldRepeat();
-				setQuantity(item.quantity + Number(step.dataset.step));
+				setQuantity((item.allocations?.manual ?? 0) + Number(step.dataset.step));
 			};
 			(step.addEventListener("click", update), installHoldRepeat(step, update));
 		}
 		row.querySelector(".threshold").addEventListener("change", (event) => {
 			let item = latestCartItem(row);
-			item &&
-				procurement3.updateCartItem(item.itemHrid, item.enhancementLevel, {
-					threshold: event.target.value ? runtime.api.parseCompactNumber?.(event.target.value) : null,
-				});
+			if (!item) return;
+			let threshold = event.target.value.trim() ? parseCompactNumber(event.target.value) : 0;
+			if (!Number.isSafeInteger(threshold) || threshold < 0) {
+				event.target.value = item.threshold ?? "";
+				return;
+			}
+			procurement3.updateCartItem(item.itemHrid, item.enhancementLevel, {
+				threshold: threshold || null,
+			});
 		});
 		let dragHandle = row.querySelector(".cart-drag");
 		return (
@@ -20977,19 +21061,42 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			row
 		);
 	}
-	function updateCartRow(row, item, { marketEnabled, pricesEnabled, price }) {
+	function hasPlanningShare(item) {
+		return (item.allocations?.planning ?? 0) > 0;
+	}
+	function canRemoveCartItem(item) {
+		return hasPlanningShare(item) ? item.quantity > item.allocations.planning + (item.allocations.reserve ?? 0) : !0;
+	}
+	function updateCartRow(row, item, { marketEnabled, pricesEnabled, price, material }) {
 		row.dataset.cartKey = procurement3.itemKey(item.itemHrid, item.enhancementLevel);
+		let remove = row.querySelector(".delete");
+		((remove.hidden = !canRemoveCartItem(item)),
+			(remove.title = hasPlanningShare(item) ? t9("清除额外和临时采购，保留计划及补货", "Clear extras, keep planned purchases and reserves") : t9("删除", "Remove")),
+			remove.setAttribute("aria-label", remove.title));
 		let star = row.querySelector(".star");
-		((star.dataset.active = String(!!item.starred)), (star.title = t9("收藏：买齐后保留并监控常备数量", "Favorite: keep and restock")));
-		let icon = row.querySelector(".item-icon");
-		((icon.disabled = !marketEnabled), (icon.title = marketEnabled ? t9("在市场中打开", "Open in marketplace") : ""));
-		let iconMarkup2 = renderItemIcon2(item);
-		icon.mwitoolsIconMarkup !== iconMarkup2 && ((icon.innerHTML = iconMarkup2), (icon.mwitoolsIconMarkup = iconMarkup2));
+		((star.dataset.active = String(!!item.starred)), star.setAttribute("aria-pressed", star.dataset.active), (star.title = t9("收藏：买齐后保留并监控常备数量", "Favorite: keep and restock")));
+		let icon2 = row.querySelector(".item-icon");
+		((icon2.disabled = !marketEnabled), (icon2.title = marketEnabled ? t9("在市场中打开", "Open in marketplace") : ""));
+		let iconMarkup = renderItemIcon2(item);
+		icon2.mwitoolsIconMarkup !== iconMarkup && ((icon2.innerHTML = iconMarkup), (icon2.mwitoolsIconMarkup = iconMarkup));
 		let name = row.querySelector(".item-name");
 		((name.disabled = !marketEnabled), (name.title = item.name), (name.textContent = `${item.name}${item.enhancementLevel ? ` +${item.enhancementLevel}` : ""}`));
 		let quantity = row.querySelector(".qty"),
-			activeElement = row.getRootNode()?.activeElement;
-		activeElement !== quantity && (quantity.value = item.quantity);
+			activeElement = row.getRootNode()?.activeElement,
+			manual = item.allocations?.manual ?? 0,
+			reserve = item.allocations?.reserve ?? 0,
+			shortfall = Math.max(0, item.quantity - manual - reserve);
+		(activeElement !== quantity && (quantity.value = manual),
+			(row.querySelector(".cart-total").textContent = `${t9("待买", "Buy")} ${exactNumber(item.quantity)}`),
+			(row.querySelector(".cart-breakdown").textContent = `${t9("备料", "Plan")} ${exactNumber(shortfall)} · ${t9("补货", "Reserve")} ${exactNumber(reserve)}`),
+			(row.querySelector(".cart-breakdown").title = hasPlanningShare(item) ? t9("取消勾选相应计划即可移除其备料需求", "Uncheck the related goal to remove its materials") : ""));
+		let projection = row.querySelector(".projection");
+		if (((projection.hidden = !(material?.required > 0 && Number.isFinite(material.projectedStock))), !projection.hidden)) {
+			let required = Math.ceil(material.required - 1e-9),
+				remaining = Math.floor(material.projectedStock + 1e-9) + manual + reserve;
+			projection.textContent = `${t9("计划用量", "Plan needs")} ${exactNumber(required)} · ${t9("预计剩余", "After production")} ${exactNumber(remaining)}`;
+		}
+		((row.querySelector(".manual-done").hidden = !manual), (row.querySelector('[data-step="-1"]').disabled = !manual));
 		let owned = procurement3.getInventoryCount(item.itemHrid, item.enhancementLevel),
 			ownedNode = row.querySelector(".owned");
 		((ownedNode.title = exactNumber(owned)), (ownedNode.textContent = `${t9("库存", "Stock")} ${formatNumber4(owned)}`));
@@ -20998,20 +21105,22 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			(priceNode.title = price > 0 ? exactNumber(price * item.quantity) : "—"),
 			(priceNode.textContent = price > 0 ? `${formatNumber4(price)} · ${t9("计", "total")} ${formatNumber4(price * item.quantity)}` : "—"));
 		let thresholdWrap = row.querySelector(".threshold-wrap");
-		thresholdWrap.hidden = !item.starred;
+		thresholdWrap.title = t9("全部计划完成后保留的最低库存", "Minimum inventory after completing the plan");
 		let threshold = row.querySelector(".threshold");
 		activeElement !== threshold && (threshold.value = item.threshold ?? "");
 	}
 	function renderCartFooter({ marketEnabled, settings: settings2, total, unpriced }) {
 		let footer = prepareFooter("cart"),
-			totalNode = footer.querySelector(".footer-total"),
+			summary = footer.querySelector(".footer-summary");
+		(summary || ((summary = document.createElement("span")), (summary.className = "footer-summary"), footer.append(summary)), (summary.textContent = footerSummary()));
+		let totalNode = footer.querySelector(".footer-total"),
 			clear = footer.querySelector(".clear");
 		(totalNode || ((totalNode = document.createElement("span")), (totalNode.className = "footer-total"), (totalNode.innerHTML = "<span></span><strong></strong><small></small>"), footer.append(totalNode)),
 			clear ||
 				((clear = document.createElement("button")),
 				(clear.className = "clear"),
 				clear.addEventListener("click", () => {
-					(stopActiveHoldRepeat(), procurement3.clearCart());
+					(stopActiveHoldRepeat(), procurement3.clearCart({ preservePlanning: !0 }));
 				}),
 				footer.append(clear)),
 			(totalNode.hidden = !marketEnabled),
@@ -21019,7 +21128,11 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		let strong = totalNode.querySelector("strong");
 		((strong.title = unpriced ? t9("部分物品缺少价格", "Some items are unpriced") : exactNumber(total)), (strong.textContent = settings2.cartTotalEnabled && !unpriced ? formatNumber4(total) : "—"));
 		let small = totalNode.querySelector("small");
-		((small.textContent = unpriced ? `${unpriced} ${t9("项未估价", "unpriced")}` : ""), (clear.textContent = t9("清空未收藏", "Clear")));
+		small.textContent = unpriced ? `${unpriced} ${t9("项未估价", "unpriced")}` : "";
+		let items = procurement3.getCartItems();
+		((clear.hidden = !items.some((item) => !item.starred && canRemoveCartItem(item))),
+			(clear.textContent = items.some(hasPlanningShare) ? t9("清除临时采购", "Clear extras") : t9("清空未收藏", "Clear")),
+			(clear.title = t9("保留已勾选计划的备料、收藏和最低备货", "Keep planned purchases, favorites and minimum stock")));
 	}
 	function renderCart(body, scrollState = captureCartScroll(body)) {
 		let items = procurement3.getCartItems();
@@ -21027,9 +21140,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			(activeCartDrag && finishCartDrag(!0), body.replaceChildren());
 			let empty = document.createElement("div");
 			((empty.className = "empty"),
-				(empty.textContent = t9("购物清单还是空的。打开生产或房屋界面，把缺少的材料加入这里。", "Your shopping list is empty. Add missing materials from a production or housing panel.")),
+				(empty.textContent = t9("暂无待购物品。添加物品，或从计划中汇总缺料。", "No pending items. Add an item or plan a production goal.")),
 				body.append(empty),
-				prepareFooter("empty"));
+				(prepareFooter("empty").textContent = footerSummary()));
 			return;
 		}
 		body.querySelector(".empty")?.remove();
@@ -21039,6 +21152,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			currentRows = new Map([...body.querySelectorAll(".cart-row")].map((row) => [row.dataset.cartKey, row])),
 			wantedKeys = /* @__PURE__ */ new Set(),
 			desiredRows = [],
+			materials = new Map((runtime.api.planning?.getResult?.()?.materials ?? []).map((m) => [m.itemHrid, m])),
 			total = 0,
 			unpriced = 0;
 		for (let item of items) {
@@ -21046,7 +21160,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			wantedKeys.add(key);
 			let row = currentRows.get(key) ?? createCartRow(key, body),
 				price = (pricesEnabled && (runtime.api.getAskPrice?.(item.itemHrid, item.enhancementLevel) || runtime.api.getFairValue?.(item.itemHrid, item.enhancementLevel))) || 0;
-			(pricesEnabled && item.quantity > 0 && (price > 0 ? (total += price * item.quantity) : (unpriced += 1)), updateCartRow(row, item, { marketEnabled, pricesEnabled, price }), desiredRows.push(row));
+			pricesEnabled && item.quantity > 0 && (price > 0 ? (total += price * item.quantity) : (unpriced += 1));
+			let material = item.enhancementLevel ? null : materials.get(item.itemHrid);
+			(updateCartRow(row, item, { marketEnabled, pricesEnabled, price, material }), desiredRows.push(row));
 		}
 		for (let [key, row] of currentRows) wantedKeys.has(key) || (activeCartDrag?.row === row && abandonCartDrag(), row.remove());
 		(activeCartDrag
@@ -21109,13 +21225,11 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	}
 	function renderPlans(body) {
 		let plans2 = sortProductionPlans(procurement3.getPlans()),
-			footer = prepareFooter(plans2.length ? "plans" : "empty");
-		if (!plans2.length) {
-			let empty = document.createElement("div");
-			((empty.className = "empty"), (empty.textContent = t9("还没有生产项目。把生产缺料加入购物车时可以同时创建。", "No production projects yet. Create one when adding production materials.")), body.replaceChildren(empty));
+			footer = shadow.querySelector(".legacy-footer");
+		if (((footer.hidden = !plans2.length), !plans2.length)) {
+			(body.replaceChildren(), footer.replaceChildren());
 			return;
 		}
-		body.querySelector(".empty")?.remove();
 		let rows2 = new Map([...body.children].map((row) => [row.dataset.planId, row]));
 		for (let [index, plan] of plans2.entries()) {
 			let row = rows2.get(plan.id);
@@ -21150,7 +21264,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			footer.querySelector(".clear").addEventListener("click", () => {
 				for (let plan of procurement3.getPlans()) procurement3.removePlan(plan.id);
 			})),
-			(footer.querySelector("span").textContent = `${t9("生产项目", "Projects")} ${plans2.length}`),
+			(footer.querySelector("span").textContent = `${t9("原有项目", "Existing projects")} ${plans2.length}`),
 			(footer.querySelector(".clear").textContent = t9("清空项目", "Clear projects")));
 	}
 	function syncProcurementSettings(body) {
@@ -21212,8 +21326,8 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 						["99", t9("充足 99%", "Ample 99%")],
 						["99.9", t9("极高 99.9%", "Full 99.9%")],
 					]) {
-						let option = document.createElement("option");
-						((option.value = value), (option.textContent = text), (option.selected = String(settings2[id2]) === value), control.append(option));
+						let option2 = document.createElement("option");
+						((option2.value = value), (option2.textContent = text), (option2.selected = String(settings2[id2]) === value), control.append(option2));
 					}
 					control.addEventListener("change", () => procurement3.setSetting(id2, control.value));
 				} else
@@ -21277,14 +21391,29 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	function createShell(scope) {
 		((shell = document.createElement("div")), (shell.id = HOST_ID), (shadow = shell.attachShadow({ mode: "open" })));
 		let style = document.createElement("style");
-		((style.textContent = shellStyles()),
+		((style.textContent = shellStyles() + panelStyles + pickerStyles),
 			(shadow.innerHTML = `
     <button class="handle" aria-label="${t9("购物车（可拖动）", "Shopping cart (drag to move)")}" aria-expanded="false">${CART_ICON}<span class="handle-badge"></span></button>
-    <aside class="drawer" data-open="false" aria-label="${t9("购物车", "Shopping cart")}">
+    <aside class="drawer" data-open="false" aria-label="${t9("制作与采购", "Production and shopping")}">
       <div class="resize"></div>
-      <header class="header"><div class="title">${t9("购物车", "Shopping Cart")}</div><span class="head-count"></span><button class="pin" aria-label="${t9("固定展开购物车", "Keep shopping cart open")}" aria-pressed="false">📌</button><button class="close" aria-label="${t9("收起", "Collapse")}">»</button></header>
-      <nav class="tabs"><button class="tab" data-tab="cart">${t9("清单", "Cart")}</button><button class="tab" data-tab="plans">${t9("项目", "Projects")}</button><button class="tab" data-tab="settings">${t9("设置", "Settings")}</button></nav>
-      <main class="body"></main>
+      <header class="header">
+        <div class="title">${t9("制作与采购", "Production & Shopping")}</div><span class="head-count"></span>
+        <button class="expand"></button>
+        <button class="settings-toggle" aria-label="${t9("设置", "Settings")}" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg></button>
+        <button class="pin" aria-label="${t9("固定展开购物车", "Keep shopping cart open")}" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M6 3h12M8 3v7l-4 5h16l-4-5V3M12 15v7"/></svg></button>
+        <button class="close" aria-label="${t9("收起", "Collapse")}">×</button>
+      </header>
+      <nav class="tabs"><button class="tab" data-tab="plans">${t9("计划", "Plan")}</button><button class="tab" data-tab="cart">${t9("购物车", "Cart")}</button><button class="tab" data-tab="train">${t9("火车制作", "Train")}</button></nav>
+      <main class="workspace">
+        <section class="goal-pane"><div class="unified-goals"></div><div class="legacy-footer" hidden></div><div class="legacy-plans"></div></section>
+        <section class="cart-pane">
+          <div class="cart-toolbar"><span>${t9("购物车", "Shopping cart")}</span><button class="add-manual" type="button">＋ ${t9("添加物品", "Add item")}</button></div>
+          <div class="manual-mount"></div>
+          <div class="body"></div>
+        </section>
+        <section class="train-pane"></section>
+        <section class="settings-pane" hidden></section>
+      </main>
       <footer class="panel-footer"></footer>
     </aside>`),
 			shadow.prepend(style),
@@ -21292,6 +21421,20 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		let handle = shadow.querySelector(".handle"),
 			drawer = shadow.querySelector(".drawer");
 		((drawerOpen = !!procurement3.getSettings().pinDrawerEnabled),
+			(wideRequested = !1),
+			(activeTab = "cart"),
+			(marketVisible = !1),
+			(picker = createItemPicker(shadow, { t: t9, renderItemIcon: renderItemIcon2 })),
+			(runtime.api.pickUnifiedItem = picker.open),
+			(runtime.api.openUnifiedPanel = openUnifiedPanel),
+			(shadow.querySelector(".add-manual").onclick = pickManualItem),
+			(shadow.querySelector(".expand").onclick = () => {
+				((wideRequested = !wideRequested), renderShell());
+			}));
+		let previousTab = "cart";
+		((shadow.querySelector(".settings-toggle").onclick = () => {
+			(activeTab === "settings" ? (activeTab = previousTab) : ((previousTab = activeTab), (activeTab = "settings")), renderShell());
+		}),
 			shadow.querySelector(".pin").addEventListener("click", () => {
 				let pinned = !procurement3.getSettings().pinDrawerEnabled;
 				(pinned && (drawerOpen = !0), procurement3.setSetting("pinDrawerEnabled", pinned));
@@ -21311,7 +21454,10 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			handle.addEventListener("pointerup", (event) => {
 				if (!dragStart) return;
 				let moved = Math.abs(event.clientY - dragStart.y) > 5;
-				((dragStart = null), procurement3.setSetting("handleY", parseFloat(handle.style.top)), moved || (drawerOpen ? closeDrawer() : ((drawerOpen = !0), renderShell())));
+				((dragStart = null), procurement3.setSetting("handleY", parseFloat(handle.style.top)), moved || (drawerOpen ? closeDrawer() : openUnifiedPanel("cart", !1)));
+			}),
+			handle.addEventListener("click", (event) => {
+				event.detail === 0 && (drawerOpen ? closeDrawer() : openUnifiedPanel("cart", !1));
 			}),
 			shadow.querySelector(".close").addEventListener("click", closeDrawer));
 		for (let tab of shadow.querySelectorAll(".tab"))
@@ -21331,13 +21477,17 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			}),
 			scope.event(window, "resize", renderShell),
 			scope.event(document, "keydown", (event) => {
+				if (event.key === "Escape" && shadow?.querySelector(".item-picker")?.open) {
+					(event.preventDefault(), picker.close());
+					return;
+				}
 				event.key === "Escape" && drawerOpen && closeDrawer();
 			}),
 			scope.event(document, "pointerdown", (event) => {
 				!drawerOpen || procurement3.getSettings().pinDrawerEnabled || event.composedPath().includes(shell) || (stopActiveHoldRepeat(), (drawerOpen = !1), renderShell());
 			}),
 			scope.add(() => {
-				(abandonCartDrag(), cartScrollStates.clear(), shell?.remove(), (shell = null), (shadow = null));
+				(abandonCartDrag(), picker?.close(), (picker = null), (runtime.api.openUnifiedPanel = null), (runtime.api.pickUnifiedItem = null), shell?.remove(), (shell = null), (shadow = null));
 			}),
 			renderShell());
 	}
@@ -21443,7 +21593,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				owned = procurement3.getInventoryCount(itemHrid, enhancementLevel),
 				lockedDetails = procurement3.getLockedDetails(itemHrid, enhancementLevel),
 				effectiveOwned = Math.max(0, owned - lockedDetails.total),
-				cartQuantity = procurement3.getCartItem(itemHrid, enhancementLevel)?.quantity ?? 0;
+				cartQuantity = procurement3.getRequirementCartCount(itemHrid, enhancementLevel);
 			return {
 				itemHrid,
 				enhancementLevel,
@@ -21703,7 +21853,7 @@ ${locks}`
 		let root2 = document.createElement("section");
 		((root2.id = PRODUCTION_ID), (root2.dataset.mwitoolsProductionExtension = "true"));
 		let hasSelectableChain = (chain?.stages?.length ?? 0) > 1,
-			previousStepMaterials = hasSelectableChain ? procurement3.selectUpgradeChainMaterials(chain, [chain.stages[0].actionHrid]) : materials,
+			createGoal = !isEnhancing && settings2.createPlansByDefault && !!(runtime.api.planning?.addCraftGoal && runtime.api.getExpectedOutputs?.(direct.detail)?.length),
 			stageInputs = [],
 			summary = document.createElement("div");
 		summary.className = "mwi-procurement-summary-line";
@@ -21724,7 +21874,7 @@ ${locks}`
 		((add.className = "mwi-procurement-inline-button"), (add.type = "button"));
 		let selectedMaterials = () =>
 				!hasSelectableChain || !chainModeInput?.checked
-					? previousStepMaterials
+					? materials
 					: procurement3.selectUpgradeChainMaterials(
 							chain,
 							stageInputs.filter((input) => input.checked).map((input) => input.dataset.action),
@@ -21733,24 +21883,38 @@ ${locks}`
 				let scopedMaterials = selectedMaterials(),
 					missing = scopedMaterials.filter((material) => material.purchasable && material.shortage > 0),
 					addable = scopedMaterials.filter((material) => material.purchasable && material.addableShortage > 0);
-				summaryState.innerHTML = missing.length
+				((summaryState.innerHTML = missing.length
 					? `${t9("缺少", "Missing")} <strong>${missing.length}</strong> ${materialNoun(missing.length)} · ${t9("建议准备已包含安全余量", "Suggested amounts include a safety margin")}`
-					: t9("材料充足", "Materials ready");
-				let canCreateProject =
-					!isEnhancing && settings2.createPlansByDefault && scopedMaterials.some((material) => material.purchasable && material.suggested > 0) && !procurement3.hasMatchingPlan(context.actionHrid, context.count, scopedMaterials);
-				((root2.hidden = !!(!missing.length && runtime.settings.get("hideReadyProductionShortage"))),
-					(add.disabled = !canCreateProject && addable.length === 0),
-					(add.textContent = addable.length ? t9("加入购物清单", "Add to shopping list") : canCreateProject ? t9("建立制作项目", "Create production project") : t9("已在清单中", "Already listed")));
+					: t9("材料充足", "Materials ready")),
+					(root2.hidden = !!(!missing.length && runtime.settings.get("hideReadyProductionShortage"))),
+					createGoal
+						? ((add.disabled = !!(chainModeInput?.checked && !stageInputs.some((input) => input.checked))), (add.textContent = t9("加入计划", "Add to plan")))
+						: ((add.disabled = !addable.length), (add.textContent = addable.length ? t9("加入购物清单", "Add to shopping list") : t9("已在清单中", "Already listed"))));
 			};
 		if (
 			(chainModeInput?.addEventListener("change", updateSummary),
 			add.addEventListener("click", () => {
-				let scopedMaterials = selectedMaterials(),
-					project = !isEnhancing && settings2.createPlansByDefault ? procurement3.createPlan(context.actionHrid, context.count, scopedMaterials) : null,
-					result = project ? procurement3.addProjectRequirementsToCart(project.id) : procurement3.addRequirementsToCart(scopedMaterials, isEnhancing ? "enhancing" : "production");
-				showToast(
-					result.added ? t9(`已加入 ${result.added} 种材料`, `Added ${result.added} ${materialNoun(result.added)}`) : project && !project.reused ? t9("已建立制作项目", "Production project created") : t9("没有新的缺料", "No new shortages"),
-				);
+				let scopedMaterials = selectedMaterials();
+				if (createGoal) {
+					let first = chainModeInput?.checked ? stageInputs.findIndex((input) => input.checked) : 0;
+					if (first < 0) return;
+					let stage = chain?.stages?.[first],
+						goal = runtime.api.planning.addCraftGoal(stage?.actionHrid ?? context.actionHrid, stage?.count ?? context.count);
+					if (!goal) {
+						showToast(t9("暂时无法建立制作目标", "Could not create a production goal"));
+						return;
+					}
+					if (chainModeInput?.checked)
+						for (let input of stageInputs.slice(first + 1)) {
+							let detail = runtime.state.initData_actionDetailMap?.[input.dataset.action],
+								id2 = runtime.api.getExpectedOutputs?.(detail)?.[0]?.itemHrid;
+							id2 && runtime.api.planning.setNodePolicy(goal.id, id2, input.checked ? "train" : "buy");
+						}
+					openUnifiedPanel("plans", !0);
+					return;
+				}
+				let result = procurement3.addRequirementsToCart(scopedMaterials, isEnhancing ? "enhancing" : "production");
+				showToast(result.added ? t9(`已加入 ${result.added} 种材料`, `Added ${result.added} ${materialNoun(result.added)}`) : t9("没有新的缺料", "No new shortages"));
 			}),
 			summary.append(add),
 			root2.append(summary),
@@ -21861,8 +22025,8 @@ ${locks}`
 			compact = parseRequirementNumber(normalized);
 		if (Number.isFinite(compact) && compact >= 0) return compact;
 		let match = normalized.match(/-?\d+(?:\.\d+)?/),
-			number3 = Number(match?.[0]);
-		return Number.isFinite(number3) && number3 >= 0 ? number3 : null;
+			number2 = Number(match?.[0]);
+		return Number.isFinite(number2) && number2 >= 0 ? number2 : null;
 	}
 	function extractHouseRequirementsFromDom(modal) {
 		let requirementsRoot = modal.querySelector('[class*="HousePanel_itemRequirements"]');
@@ -21888,6 +22052,28 @@ ${locks}`
 				(fiber = fiber.return));
 		return requirements?.length && requirements.every((requirement) => procurement3.normalizeItemHrid(requirement?.itemHrid) && Number(requirement?.count) > 0) ? requirements : null;
 	}
+	function resolveHouseTarget(modal, requirements) {
+		let rooms = runtime.state.initData_houseRoomDetailMap;
+		if (!rooms) return null;
+		let owned = runtime.state.initData_characterHouseRoomMap ?? {},
+			levelFor = (id2) => Number(owned[id2]?.level ?? Object.values(owned).find((room) => room.houseRoomHrid === id2)?.level ?? 0) + 1,
+			candidates = Object.keys(rooms).filter((id2) => {
+				let costs = rooms[id2]?.upgradeCostsMap?.[levelFor(id2)];
+				if (!costs) return !1;
+				let entries = Object.values(costs);
+				return entries.length === requirements.length && requirements.every((input) => entries.some((cost) => cost.itemHrid === input.itemHrid && Number(cost.count) === Number(input.count)));
+			}),
+			targetHrid = candidates.length === 1 ? candidates[0] : null;
+		if (!targetHrid) {
+			let fiber = findReactFiber(modal);
+			for (let depth = 0; fiber && depth < 12 && !targetHrid; depth++, fiber = fiber.return) {
+				let props = fiber.memoizedProps,
+					id2 = props?.houseRoomHrid ?? props?.houseRoomDetail?.hrid ?? fiber.memoizedState?.houseRoomHrid;
+				candidates.includes(id2) && (targetHrid = id2);
+			}
+		}
+		return targetHrid ? { kind: "house", targetHrid, target: levelFor(targetHrid) } : null;
+	}
 	function renderHouseProcurement(modal = findActiveHouseModal()) {
 		if (!modal) return;
 		let requirements = extractHouseRequirementsFromDom(modal) ?? extractHouseRequirementsFromFiber(modal);
@@ -21898,7 +22084,7 @@ ${locks}`
 		let materials = requirements.map((input) => {
 				let owned = procurement3.getEffectiveInventory(input.itemHrid, input.enhancementLevel),
 					suggested = Math.ceil(Number(input.count) || 0),
-					cartQuantity = procurement3.getCartItem(input.itemHrid, input.enhancementLevel)?.quantity ?? 0;
+					cartQuantity = procurement3.getRequirementCartCount(input.itemHrid, input.enhancementLevel);
 				return {
 					itemHrid: procurement3.normalizeItemHrid(input.itemHrid),
 					enhancementLevel: Number(input.enhancementLevel) || 0,
@@ -21910,7 +22096,16 @@ ${locks}`
 					purchasable: procurement3.normalizeItemHrid(input.itemHrid) !== "/items/coin",
 				};
 			}),
-			signature = JSON.stringify(["housing", runtime.config.isZH, materials.map((material) => [material.itemHrid, material.suggested, material.owned, material.shortage, material.addableShortage])]);
+			houseGoal = resolveHouseTarget(modal, requirements),
+			existingGoal = houseGoal && runtime.api.planning?.getGoals().find((goal) => goal.kind === "house" && goal.targetHrid === houseGoal.targetHrid),
+			signature = JSON.stringify([
+				"housing",
+				houseGoal,
+				existingGoal?.enabled,
+				existingGoal?.target,
+				runtime.config.isZH,
+				materials.map((material) => [material.itemHrid, material.suggested, material.owned, material.shortage, material.addableShortage]),
+			]);
 		if (signature === lastProductionSignature && modal.querySelector(`#${PRODUCTION_ID}`)) return;
 		(document.getElementById(PRODUCTION_ID)?.remove(), (lastProductionSignature = signature));
 		let root2 = document.createElement("section");
@@ -21922,7 +22117,18 @@ ${locks}`
 		let addable = materials.filter((material) => material.purchasable && material.addableShortage > 0);
 		((add.textContent = addable.length ? t9("加入购物清单", "Add to shopping list") : t9("已在清单中", "Already listed")),
 			(add.disabled = addable.length === 0),
+			houseGoal && runtime.api.planning && ((add.disabled = !1), (add.textContent = existingGoal?.enabled && existingGoal.target >= houseGoal.target ? t9("查看计划", "View plan") : t9("加入计划", "Add to plan"))),
 			add.addEventListener("click", () => {
+				if (houseGoal && runtime.api.planning) {
+					(existingGoal
+						? runtime.api.planning.updateGoal(existingGoal.id, {
+								target: Math.max(existingGoal.target, houseGoal.target),
+								enabled: !0,
+							})
+						: runtime.api.planning.upsertGoal({ ...houseGoal, policy: "buy" }),
+						openUnifiedPanel("plans", !0));
+					return;
+				}
 				let result = procurement3.addRequirementsToCart(materials, "housing");
 				(showToast(result.added ? t9(`已加入 ${result.added} 种材料`, `Added ${result.added} ${materialNoun(result.added)}`) : t9("没有新的缺料", "No new shortages")),
 					(lastProductionSignature = ""),
@@ -21958,7 +22164,10 @@ ${locks}`
 		let continuing = marketSessionActive && marketSessionRequiresModal === requiresModal && (!requiresModal || marketSessionHost === resolved.host);
 		return (
 			continuing ? !marketSessionRestoreNavTarget && restoreNavTarget && (marketSessionRestoreNavTarget = restoreNavTarget) : ((marketSessionDone = /* @__PURE__ */ new Map()), (marketSessionRestoreNavTarget = restoreNavTarget)),
+			(wideRequested = !1),
+			(activeTab = "cart"),
 			(marketSessionActive = !0),
+			renderShell(),
 			(marketSessionRequiresModal = requiresModal),
 			(marketSessionStartedAt = Date.now()),
 			(marketSessionModalSeen = !1),
@@ -22060,13 +22269,13 @@ ${locks}`
 		return !!(marketSessionActive && procurement3.normalizeItemHrid(item?.itemHrid) === currentMarketTarget && (Number(item?.enhancementLevel) || 0) === currentMarketLevel);
 	}
 	function removeCartItemAndAdvance(item) {
-		if (!item) return !1;
+		if (!item || !canRemoveCartItem(item)) return !1;
 		let ordered = pendingItems(),
 			key = procurement3.itemKey(item.itemHrid, item.enhancementLevel),
 			currentIndex = ordered.findIndex((candidate) => procurement3.itemKey(candidate.itemHrid, candidate.enhancementLevel) === key),
 			shouldAdvance = isCurrentMarketItem(item),
-			removed = procurement3.removeFromCart(item.itemHrid, item.enhancementLevel);
-		if (!removed.ok || !shouldAdvance) return removed.ok;
+			removed = procurement3.removeFromCart(item.itemHrid, item.enhancementLevel, { preservePlanning: !0 });
+		if (!removed.ok || !shouldAdvance || hasPlanningShare(item)) return removed.ok;
 		let remaining = pendingItems();
 		if (!remaining.length) return (clearMarketUi({ closeModal: !0 }), !0);
 		let next = remaining[Math.max(0, currentIndex) % remaining.length];
@@ -22115,21 +22324,22 @@ ${locks}`
 	function prefillPurchaseModal() {
 		if (!(marketFeaturesSuppressed() || !procurement3.getSettings().autoPrefillEnabled))
 			for (let modal of document.querySelectorAll('[class*="MarketplacePanel_modalContent"]')) {
-				if (modal.dataset.mwitoolsProcurementPrefilled) continue;
 				let header = modal.querySelector('[class*="MarketplacePanel_header"]')?.textContent ?? "";
 				if (!/立即购买|购买挂牌|购买订单|buy|purchase/i.test(header)) continue;
-				let use = modal.querySelector("svg use"),
+				let use = modal.querySelector('[class*="Item_itemContainer"] svg use') ?? modal.querySelector("svg use"),
 					href = use?.getAttribute("href") ?? use?.getAttribute("xlink:href") ?? "",
-					itemHrid = procurement3.normalizeItemHrid(href.split("#").at(-1)),
-					item = procurement3.getCartItems().find((candidate) => candidate.itemHrid === itemHrid),
+					itemHrid = itemHridFromSpriteHref(href);
+				if (!itemHrid) continue;
+				let shownLevel = modal.querySelector('[class*="enhancementLevel"],[class*="EnhancementLevel"]')?.textContent?.match(/\d+/)?.[0] ?? header.match(/\+(\d+)\b/)?.[1],
+					level = shownLevel !== void 0 ? Number(shownLevel) : currentMarketTarget === itemHrid ? currentMarketLevel : 0,
+					item = procurement3.getCartItem(itemHrid, level),
 					input = modal.querySelector('[class*="MarketplacePanel_quantityInputs"] input');
 				if (!item?.quantity || !input) continue;
+				let key = procurement3.itemKey(itemHrid, level);
+				if (input.dataset.mwitoolsProcurementPrefilled === key) continue;
+				input.dataset.mwitoolsProcurementPrefilled = key;
 				let setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-				(setter?.call(input, String(item.quantity)),
-					setter || (input.value = String(item.quantity)),
-					input.dispatchEvent(new Event("input", { bubbles: !0 })),
-					input.dispatchEvent(new Event("change", { bubbles: !0 })),
-					(modal.dataset.mwitoolsProcurementPrefilled = "true"));
+				(setter?.call(input, String(item.quantity)), setter || (input.value = String(item.quantity)), input.dispatchEvent(new Event("input", { bubbles: !0 })), input.dispatchEvent(new Event("change", { bubbles: !0 })));
 			}
 	}
 	function nextMarketItem(detectedCurrent) {
@@ -22161,7 +22371,8 @@ ${locks}`
 		nav || ((nav = document.createElement("div")), (nav.id = MARKET_NAV_ID), document.body.appendChild(nav));
 		let progressText = t9(`待购 ${items.length}`, `${items.length} pending`),
 			rowModels = rows2.map((item) => {
-				let itemName4 = procurement3.resolveItemName(item.itemHrid) || item.name,
+				let baseName = procurement3.resolveItemName(item.itemHrid) || item.name,
+					itemName4 = item.enhancementLevel ? `${baseName} +${item.enhancementLevel}` : baseName,
 					quantity = item.done ? t9("已完成", "Completed") : exactNumber(item.quantity);
 				return {
 					item,
@@ -22175,20 +22386,20 @@ ${locks}`
 			next = nextMarketItem(detectedCurrent),
 			currentItem = items.find((item) => procurement3.itemKey(item.itemHrid, item.enhancementLevel) === currentKey),
 			nextText = t9("下一项 ›", "Next ›"),
-			removeText = t9("删除当前", "Remove"),
+			removeText = !currentItem || !canRemoveCartItem(currentItem) ? "" : hasPlanningShare(currentItem) ? t9("清除额外采购", "Clear extras") : t9("删除当前", "Remove"),
 			renderSignature = JSON.stringify({
 				progressText,
 				nextText,
 				removeText,
 				currentKey: currentItem ? currentKey : "",
 				next: next ? procurement3.itemKey(next.itemHrid, next.enhancementLevel) : "",
-				rows: rowModels.map(({ item, itemName: itemName4, quantity, current: isCurrent, iconMarkup: iconMarkup2, badge }) => ({
+				rows: rowModels.map(({ item, itemName: itemName4, quantity, current: isCurrent, iconMarkup, badge }) => ({
 					key: procurement3.itemKey(item.itemHrid, item.enhancementLevel),
 					done: !!item.done,
 					itemName: itemName4,
 					quantity,
 					current: isCurrent,
-					iconMarkup: iconMarkup2,
+					iconMarkup,
 					badge,
 				})),
 			});
@@ -22221,7 +22432,7 @@ ${locks}`
 			let removeButton = document.createElement("button");
 			((removeButton.className = "mwi-procurement-nav-remove"),
 				(removeButton.textContent = removeText),
-				(removeButton.hidden = !currentItem),
+				(removeButton.hidden = !removeText),
 				removeButton.addEventListener("click", () => {
 					currentItem && removeCartItemAndAdvance(currentItem);
 				}),
@@ -22235,7 +22446,7 @@ ${locks}`
 	}
 	function updateMarketUi(scroll = !1) {
 		let panel = findMarketPanel();
-		if (!panel) {
+		if ((!!panel !== marketVisible && ((marketVisible = !!panel), marketVisible && ((activeTab = "cart"), (wideRequested = !1)), renderShell()), !panel)) {
 			let waitingForModal = marketSessionActive && !marketSessionModalSeen && Date.now() - marketSessionStartedAt < MARKET_SESSION_OPEN_GRACE_MS;
 			clearMarketUi({ preserveSession: waitingForModal });
 			return;
@@ -22262,7 +22473,7 @@ ${locks}`
 	}
 	function subscribeProcurement(scope) {
 		let rerender = ({ reason, added, plans: plans2 } = {}) => {
-			(reason === "add" && Number(added) > 0 && procurement3.getSettings().autoExpandOnAddEnabled && ((drawerOpen = !0), (activeTab = "cart")),
+			(!drawerOpen && reason === "add" && Number(added) > 0 && procurement3.getSettings().autoExpandOnAddEnabled && ((drawerOpen = !0), (activeTab = "cart")),
 				renderShell(),
 				plans2 && (lastProductionSignature = ""),
 				renderProductionProcurement(),
@@ -22270,6 +22481,15 @@ ${locks}`
 		};
 		(scope.add(procurement3.on("cart:change", rerender)),
 			scope.add(procurement3.on("plan:change", rerender)),
+			scope.add(procurement3.on("planning:change", rerender)),
+			scope.add(procurement3.on("planning:refresh", renderShell)),
+			scope.add(procurement3.on("train:change", renderShell)),
+			scope.add(
+				procurement3.on("train:navigate", () => {
+					if (!drawerOpen) return;
+					((wideRequested = !1), (activeTab = "train"), (window.innerWidth - 760) / 2 < procurement3.getSettings().drawerWidth + 16 && (drawerOpen = !1), renderShell());
+				}),
+			),
 			scope.add(procurement3.on("inventory:change", rerender)),
 			scope.add(
 				procurement3.on("settings:change", ({ id: id2, value }) => {
@@ -22301,7 +22521,7 @@ ${locks}`
 				}),
 			));
 	}
-	var STYLE_ID9,
+	var STYLE_ID8,
 		HOST_ID,
 		MARKET_NAV_ID,
 		PRODUCTION_ID,
@@ -22313,6 +22533,9 @@ ${locks}`
 		shadow,
 		drawerOpen,
 		activeTab,
+		wideRequested,
+		marketVisible,
+		picker,
 		currentMarketTarget,
 		fulfilledNextKey,
 		marketSessionDone,
@@ -22327,7 +22550,6 @@ ${locks}`
 		lastProductionSignature,
 		activeHoldRepeatStop,
 		activeCartDrag,
-		cartScrollStates,
 		MARKET_SESSION_OPEN_GRACE_MS,
 		CART_ICON,
 		STAR_ICON,
@@ -22337,11 +22559,13 @@ ${locks}`
 		SETTING_DESCRIPTIONS,
 		init_procurement2 = __esm({
 			"src/features/procurement.js"() {
+				init_procurement_picker();
+				init_procurement_panel_css();
 				init_runtime();
 				init_market();
 				init_frame_scheduler();
 				init_game_assets();
-				((STYLE_ID9 = "mwitools-procurement-style"),
+				((STYLE_ID8 = "mwitools-procurement-style"),
 					(HOST_ID = "mwitools-procurement-host"),
 					(MARKET_NAV_ID = "mwitools-procurement-market-nav"),
 					(PRODUCTION_ID = "mwitools-procurement-production"),
@@ -22353,6 +22577,9 @@ ${locks}`
 					(shadow = null),
 					(drawerOpen = !1),
 					(activeTab = "cart"),
+					(wideRequested = !1),
+					(marketVisible = !1),
+					(picker = null),
 					(currentMarketTarget = ""),
 					(fulfilledNextKey = ""),
 					(marketSessionDone = /* @__PURE__ */ new Map()),
@@ -22367,7 +22594,6 @@ ${locks}`
 					(lastProductionSignature = ""),
 					(activeHoldRepeatStop = null),
 					(activeCartDrag = null),
-					(cartScrollStates = /* @__PURE__ */ new Map()),
 					(MARKET_SESSION_OPEN_GRACE_MS = 2500),
 					(CART_ICON =
 						'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2 3h3l2.6 12.5a2 2 0 0 0 2 1.5h8.7a2 2 0 0 0 2-1.6L22 7H6"/></svg>'),
@@ -22384,7 +22610,7 @@ ${locks}`
 						rows: [
 							["badgesEnabled", "材料缺口徽标", "Material shortage badges", "bool"],
 							["upgradeChainEnabled", "升级链材料", "Upgrade-chain materials", "bool"],
-							["createPlansByDefault", "默认建立生产项目", "Create projects by default", "bool"],
+							["createPlansByDefault", "制作页默认加入计划", "Add craft goals by default", "bool"],
 							["inventorySyncEnabled", "精确库存同步", "Exact inventory sync", "bool"],
 							["autoRestockEnabled", "收藏物资自动补货", "Favorite item restocking", "bool"],
 						],
@@ -22421,9 +22647,9 @@ ${locks}`
 					(SETTING_DESCRIPTIONS = {
 						badgesEnabled: ["直接在材料旁显示缺少或余量", "Show shortages beside materials"],
 						upgradeChainEnabled: ["展开查看升级链各阶段材料", "Show materials through upgrade chains"],
-						createPlansByDefault: ["加购缺料时同时锁定制作材料", "Create and lock a plan when adding materials"],
-						inventorySyncEnabled: ["按服务器库存变化自动扣减清单", "Update the list from live inventory changes"],
-						autoRestockEnabled: ["收藏物品低于常备数量时自动补单", "Restock favorites below their minimum"],
+						createPlansByDefault: ["关闭后仅加购当前材料缺口", "When disabled, add only this recipe’s missing materials"],
+						inventorySyncEnabled: ["同步材料缺口，确认购买后才扣减手动加购", "Sync shortages. Only confirmed purchases reduce extras."],
+						autoRestockEnabled: ["制作后仍需保留的库存，提前加入购物车", "Keep at least this much stock after production."],
 						locateEnabled: ["从清单打开市场并定位对应物品", "Open and locate items in the marketplace"],
 						autoPrefillEnabled: ["只填写待买数量，不会自动下单", "Fill quantity without placing an order"],
 						purchaseNavEnabled: ["买完后快速切换到下一项", "Move through remaining shopping items"],
@@ -22445,7 +22671,7 @@ ${locks}`
 					scope: "character",
 					initialize({ scope, characterId }) {
 						((runtime.api.openProcurementMarketplace = openMarketplace),
-							addStyles7(),
+							addStyles6(),
 							procurement3.activeCharacterId !== characterId && procurement3.loadCharacterData(characterId),
 							createShell(scope),
 							subscribeProcurement(scope),
@@ -22527,7 +22753,7 @@ ${locks}`
 							scope.add(runtime.onMessage(messageType, scheduleRender));
 						(scope.event(document, "keydown", handleShortcut, !0),
 							scope.add(() => {
-								(renderScheduler.cancel(), stopActiveHoldRepeat(), removeInventoryRefreshButtons(), clearProductionUi(), clearMarketUi(), document.getElementById(STYLE_ID9)?.remove(), (runtime.api.openProcurementMarketplace = null));
+								(renderScheduler.cancel(), stopActiveHoldRepeat(), removeInventoryRefreshButtons(), clearProductionUi(), clearMarketUi(), document.getElementById(STYLE_ID8)?.remove(), (runtime.api.openProcurementMarketplace = null));
 							}));
 					},
 				});
@@ -22564,10 +22790,10 @@ ${locks}`
 		let toast = document.createElement("div");
 		((toast.className = "mwi-train-toast"), (toast.textContent = message), document.body.appendChild(toast), setTimeout(() => toast.remove(), 2600));
 	}
-	function addStyles8() {
-		if (document.getElementById(STYLE_ID10)) return;
+	function addStyles7() {
+		if (document.getElementById(STYLE_ID9)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID10),
+		((style.id = STYLE_ID9),
 			(style.textContent = `
     .${CONTROL_CLASS}{display:flex;min-width:0;max-width:100%;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-left:auto}
     .mwi-train-button{height:24px;padding:0 8px;border:1px solid rgba(144,166,235,.55);border-radius:4px;background:#282844;color:#e8e8ef;font:600 11px/1 Roboto,Arial,sans-serif;cursor:pointer;white-space:nowrap}
@@ -22657,7 +22883,7 @@ ${locks}`
 			(indicator.id = ACTIVE_INDICATOR_ID),
 			(indicator.type = "button"),
 			indicator.addEventListener("click", () => {
-				activeTrain && (goToCurrentStep(), showTrainDetail(activeTrain, activeTrain.index));
+				activeTrain && (activeTrain.unified ? returnToUnifiedTrain() : goToCurrentStep(), activeTrain && showTrainDetail(activeTrain, activeTrain.index));
 			}),
 			document.body.appendChild(indicator));
 		let copy = runtime.config.isZH ? `🚂 正在进行火车 (${activeTrain.index + 1}/${activeTrain.steps.length}) · 返回当前站` : `🚂 Train in progress (${activeTrain.index + 1}/${activeTrain.steps.length}) · Return to current stop`;
@@ -22697,7 +22923,7 @@ ${locks}`
 			activeTrain &&
 				currentIndex !== null &&
 				box.appendChild(
-					createButton(t10("取消火车", "Cancel train"), "cancel", () => {
+					createButton(activeTrain.unified ? t10("停止火车", "Stop train") : t10("取消火车", "Cancel train"), "cancel", () => {
 						(cancelTrain(t10("用户取消", "Cancelled by user")), closeDetail());
 					}),
 				),
@@ -22886,7 +23112,7 @@ ${locks}`
 		activeTrain && (clearTrainShopHighlight(), activeTrain.inventoryUnsubscribe?.(), (activeTrain.inventoryUnsubscribe = null));
 	}
 	function clearTrainListeners() {
-		(clearTrainStepListeners(), document.removeEventListener("click", watchQueueSubmission, !0));
+		(clearTrainStepListeners(), activeTrain?.unsubscribeRoute?.(), document.removeEventListener("click", watchQueueSubmission, !0));
 	}
 	function resetTrainTimeout() {
 		if (activeTrain) {
@@ -22929,6 +23155,7 @@ ${locks}`
 		let currentIndex = activeTrain.index,
 			current = activeTrain.steps[currentIndex];
 		if (current.kind === "shop") return (showToast2(t10("商店站点无需加入市场购物车", "Shop stops do not use the market cart")), { ok: !1, added: 0, skipped: 0 });
+		if (activeTrain.unified) return (runtime.api.planning.recalculate(), activeTrain.cartStepIndexes.add(currentIndex), runtime.api.openUnifiedPanel?.("cart", !1), { ok: !0, added: 0, skipped: 0 });
 		let count = usePlannedCount ? (plannedStepCount() ?? activeStepCount(context)) : activeStepCount(context);
 		if (!count) return (showToast2(t10("请先填写本步次数", "Enter the action count first")), { ok: !1, added: 0, skipped: 0 });
 		((current.count = count), activeTrain.cartStepIndexes.add(currentIndex));
@@ -22959,6 +23186,7 @@ ${locks}`
 	}
 	function advanceTrain() {
 		if (activeTrain) {
+			if (activeTrain.unified) return refreshUnifiedTrain();
 			if ((clearQueueConfirmation(), clearTrainStepListeners(), activeTrain.index >= activeTrain.steps.length - 1)) {
 				finishTrain();
 				return;
@@ -22980,20 +23208,24 @@ ${locks}`
 		let train = activeTrain,
 			step = train?.steps[train.index];
 		if (!step?.actionHrid || (context?.actionHrid && step.actionHrid !== context.actionHrid)) return !1;
-		(activeStepCount(context), clearQueueConfirmation());
+		(train.unified || activeStepCount(context), clearQueueConfirmation());
 		let before = matchingQueuedActions(step.actionHrid),
 			unsubscribe = runtime.onMessage("actions_updated", (payload) => {
 				if (!Array.isArray(payload.endCharacterActions)) return;
-				let after = matchingQueuedActions(step.actionHrid);
-				payload.endCharacterActions.some((action) => {
-					if (action?.id == null || action.isDone === !0) return !1;
-					let id2 = String(action.id);
-					return after.has(id2) && (!before.has(id2) || after.get(id2) > before.get(id2));
-				}) &&
+				let after = matchingQueuedActions(step.actionHrid),
+					accepted = 0,
+					updates = new Set(payload.endCharacterActions.filter((action) => action?.id != null && action.isDone !== !0).map((action) => String(action.id)));
+				for (let id2 of updates) {
+					let limit = after.get(id2),
+						previous = before.get(id2) ?? 0;
+					limit > previous ? (accepted += limit - previous) : after.has(id2) && !before.has(id2) && !limit && (accepted += step.count);
+				}
+				accepted &&
 					(clearQueueConfirmation(),
-					setTimeout(() => {
-						activeTrain === train && train.steps[train.index] === step && advanceTrain();
-					}, 0));
+					!train.unified &&
+						setTimeout(() => {
+							activeTrain !== train || train.steps[train.index] !== step || advanceTrain();
+						}, 0));
 			}),
 			timeout = setTimeout(() => {
 				(clearQueueConfirmation(), showToast2(t10("游戏尚未确认入队，火车仍停在当前站", "The game did not confirm the queue action; the train is still at this stop")));
@@ -23005,14 +23237,15 @@ ${locks}`
 		let step = activeTrain.steps[activeTrain.index];
 		step.kind === "shop" ||
 			context.actionHrid !== step.actionHrid ||
-			(activeTrain.readyActionHrid !== step.actionHrid &&
+			((activeTrain.readyActionHrid !== step.actionHrid || activeTrain.readyInput !== context.input) &&
 				((activeTrain.readyActionHrid = step.actionHrid),
+				(activeTrain.readyInput = context.input),
 				Number.isFinite(step.count) &&
 					step.count > 0 &&
 					setTimeout(() => {
 						if (activeTrain?.steps?.[activeTrain.index] !== step) return;
 						let latest = panelContext();
-						latest?.actionHrid === step.actionHrid && setInput(latest.input, step.count);
+						latest?.actionHrid === step.actionHrid && latest.input === context.input && runtime.api.trainPlanning.parseTrainCount(latest.input.value) !== step.count && setInput(latest.input, step.count);
 					}, 100),
 				activeTrain.index === activeTrain.steps.length - 1 && !activeTrain.arrivalShown && ((activeTrain.arrivalShown = !0), showToast2(t10("火车已到终点，请手动加入队列", "Final stop reached; add it to the queue manually")))),
 			maybeAutoAddCurrentStep(context),
@@ -23021,7 +23254,7 @@ ${locks}`
 	function watchShopStep(step) {
 		if (!activeTrain || activeTrain.inventoryUnsubscribe) return;
 		let owned = runtime.api.procurement.getInventoryCount(step.outputHrid, 0),
-			target = owned + Math.max(0, Number(step.count) || 0);
+			target = owned + Math.max(0, Number(step.count) || 0) * (step.outputCount ?? 1);
 		if (target <= owned) {
 			advanceTrain();
 			return;
@@ -23034,12 +23267,109 @@ ${locks}`
 	}
 	function goToCurrentStep() {
 		if (!activeTrain) return;
+		activeTrain.readyActionHrid = "";
 		let step = activeTrain.steps[activeTrain.index];
 		if (!(step.kind === "shop" ? (activeTrain.navigateShop ?? navigateToTrainShop)(step) : (activeTrain.navigateAction ?? navigateToTrainAction)(step.actionHrid))) {
 			cancelTrain(t10("无法打开下一站", "Could not open the next stop"));
 			return;
 		}
-		(step.kind === "shop" && watchShopStep(step), resetTrainTimeout(), scheduleScan());
+		(activeTrain?.unified && runtime.api.procurement.emit("train:navigate"), step.kind === "shop" && watchShopStep(step), resetTrainTimeout(), scheduleScan());
+	}
+	function emitTrainChange() {
+		runtime.api.procurement.emit("train:change", getUnifiedTrainState());
+	}
+	function getUnifiedTrainState() {
+		return activeTrain?.unified ? getTrainState() : null;
+	}
+	function stopUnifiedTrain() {
+		return activeTrain?.unified ? cancelTrain() : !1;
+	}
+	function returnToUnifiedTrain() {
+		return refreshUnifiedTrain({ returning: !0 });
+	}
+	function startUnifiedTrain(steps = runtime.api.planning.calculate().steps, options = {}) {
+		if (runtime.settings.settingsMap.semiAutoTrain?.isTrue === !1) return (showToast2(t10("请先启用半自动火车", "Enable the semi-automatic train first")), !1);
+		let plan = runtime.api.planning?.getResult?.();
+		if (steps === plan?.steps && plan.warnings?.length) {
+			let warnings = plan.warnings;
+			return startTrain({
+				cycle: warnings.some((w) => w.type === "cycle"),
+				truncated: warnings.some((w) => w.type === "truncated"),
+				unavailableOutputs: warnings.filter((w) => w.type === "unavailable").map((w) => w.itemHrid),
+			});
+		}
+		let stops = runtime.api.trainPlanning.unifiedTrainStops(steps);
+		return stops.length
+			? startTrain({ unified: !0, steps: stops }, options)
+			: (stopUnifiedTrain(), showToast2(steps.length ? t10("所需制作已在游戏队列中", "All planned actions are already queued") : t10("暂无需要制作的步骤", "There are no production steps to queue")), !1);
+	}
+	function sameStop(a, b) {
+		return a.actionHrid === b.actionHrid && a.shopHrid === b.shopHrid;
+	}
+	function refreshUnifiedTrain({ returning = !1, edited = !1 } = {}) {
+		let train = activeTrain;
+		if (!train?.unified) return !1;
+		let updated = runtime.api.planning.calculate(),
+			pending2 = runtime.api.trainPlanning.unifiedTrainStops(updated.steps);
+		if (!pending2.length || updated.warnings?.length) return (edited || updated.warnings?.length ? stopUnifiedTrain() : finishTrain(), !1);
+		let current = train.steps[train.index],
+			next = pending2[0],
+			changed = !sameStop(current, next),
+			refill = changed || current.count !== next.count,
+			resized = train.steps.length - train.index !== pending2.length,
+			visited = edited ? [] : train.steps.slice(0, train.index + 1).filter((step) => !pending2.some((stop) => sameStop(step, stop)));
+		return (
+			changed && clearQueueConfirmation(),
+			refill ? ((train.readyActionHrid = ""), (train.autoCartPendingIndex = null)) : (Object.assign(current, next), (pending2[0] = current)),
+			(train.index = visited.length),
+			(train.steps = [...visited, ...pending2]),
+			(changed || pending2.length > 1) && (train.arrivalShown = !1),
+			renderActiveIndicator(),
+			returning || changed || (refill && next.kind === "shop") ? (clearTrainStepListeners(), goToCurrentStep()) : (refill || edited || resized) && (resetTrainTimeout(), scheduleScan()),
+			activeTrain === train && emitTrainChange(),
+			activeTrain === train
+		);
+	}
+	function watchUnifiedRoute() {
+		let edited = !1,
+			scheduler = createFrameScheduler(() => {
+				(refreshUnifiedTrain({ edited }), (edited = !1));
+			}),
+			subscriptions = [
+				runtime.onMessage("actions_updated", scheduler.schedule),
+				runtime.onMessage("action_completed", scheduler.schedule),
+				runtime.api.procurement.on("inventory:change", scheduler.schedule),
+				runtime.api.procurement.on("plan:change", scheduler.schedule),
+				runtime.api.procurement.on("planning:change", ({ reason }) => {
+					if (reason === "load") {
+						stopUnifiedTrain();
+						return;
+					}
+					(["goal", "node-policy", "legacy-policy", "order"].includes(reason) && (edited = !0), scheduler.schedule());
+				}),
+			];
+		return () => {
+			scheduler.cancel();
+			for (let unsubscribe of subscriptions) unsubscribe();
+		};
+	}
+	function currentCraftGoal(actionHrid) {
+		return runtime.api.planning?.getGoals?.().find((goal) => goal.kind === "craft" && goal.actionHrid === actionHrid && goal.progress < goal.target);
+	}
+	function includedInRoute(actionHrid) {
+		return runtime.api.planning?.getResult?.()?.steps?.some((step) => step.kind === "production" && step.id === actionHrid);
+	}
+	function startFromProduction(context) {
+		let planning2 = runtime.api.planning;
+		if (!planning2?.addCraftGoal) return startTrain(idlePlan(context));
+		let goal = currentCraftGoal(context.actionHrid);
+		if (goal) goal.enabled || planning2.updateGoal(goal.id, { enabled: !0 });
+		else if (!includedInRoute(context.actionHrid)) {
+			let count = runtime.api.trainPlanning.parseTrainCount(context.input.value);
+			if (!count || !planning2.addCraftGoal(context.actionHrid, count)) return !1;
+		}
+		let result = planning2.calculate();
+		return (runtime.api.openUnifiedPanel?.("train", !1), startUnifiedTrain(result.steps));
 	}
 	function startTrain(plan, options = {}) {
 		if ((cancelTrain(""), plan?.unavailableOutputs?.length)) return (showToast2(t10("当前茶饮使火车所需产物无法产出，请调整茶饮后重新规划", "Current drinks prevent a required train output; change drinks and replan")), !1);
@@ -23066,39 +23396,47 @@ ${locks}`
 					navigateAction: options.navigateAction,
 					navigateShop: options.navigateShop,
 				}),
+				activeTrain.unified && (activeTrain.unsubscribeRoute = watchUnifiedRoute()),
 				document.addEventListener("click", watchQueueSubmission, !0),
 				renderActiveIndicator(),
 				goToCurrentStep(),
-				!0)
+				activeTrain?.unified && emitTrainChange(),
+				!!activeTrain)
 			: (showToast2(t10("库存已经足够，无需开火车", "Inventory already covers this train")), !1);
 	}
 	function cancelTrain(reason = "") {
-		return activeTrain
-			? ((navigationRequestId += 1),
-				clearQueueConfirmation(),
-				clearTrainListeners(),
-				clearTimeout(activeTrain.timeout),
-				(activeTrain = null),
-				closeDetail(),
-				renderActiveIndicator(),
-				scheduleScan(),
-				reason && showToast2(`${t10("火车已停止：", "Train stopped: ")}${reason}`),
-				!0)
-			: !1;
+		if (!activeTrain) return !1;
+		let unified = activeTrain.unified;
+		return (
+			(navigationRequestId += 1),
+			clearQueueConfirmation(),
+			clearTrainListeners(),
+			clearTimeout(activeTrain.timeout),
+			(activeTrain = null),
+			closeDetail(),
+			renderActiveIndicator(),
+			scheduleScan(),
+			unified && emitTrainChange(),
+			reason && showToast2(`${t10("火车已停止：", "Train stopped: ")}${reason}`),
+			!0
+		);
 	}
 	function finishTrain() {
-		return activeTrain
-			? ((navigationRequestId += 1),
-				clearQueueConfirmation(),
-				clearTrainListeners(),
-				clearTimeout(activeTrain.timeout),
-				(activeTrain = null),
-				closeDetail(),
-				renderActiveIndicator(),
-				scheduleScan(),
-				showToast2(t10("火车已完成", "Train completed")),
-				!0)
-			: !1;
+		if (!activeTrain) return !1;
+		let unified = activeTrain.unified;
+		return (
+			(navigationRequestId += 1),
+			clearQueueConfirmation(),
+			clearTrainListeners(),
+			clearTimeout(activeTrain.timeout),
+			(activeTrain = null),
+			closeDetail(),
+			renderActiveIndicator(),
+			scheduleScan(),
+			unified && emitTrainChange(),
+			showToast2(unified ? t10("火车引导结束，已入队行动将继续执行", "Train guidance finished. Queued actions will keep running.") : t10("火车已完成", "Train completed")),
+			!0
+		);
 	}
 	function getTrainState() {
 		return activeTrain
@@ -23137,21 +23475,42 @@ ${locks}`
 		let runningStep = activeTrain?.steps?.[activeTrain.index],
 			relevantRunningPanel = activeTrain && (runningStep?.kind === "shop" || context.actionHrid === runningStep?.actionHrid),
 			plan = activeTrain ?? idlePlan(context),
+			resume = !activeTrain && !!(currentCraftGoal(context.actionHrid) || includedInRoute(context.actionHrid)),
 			shouldShow = relevantRunningPanel || (!activeTrain && plan?.steps?.length >= 1),
 			controls = host.querySelector(`:scope > .${CONTROL_CLASS}`);
 		if ((setTrainWindowWide(context.panel, shouldShow), !shouldShow)) {
 			controls?.remove();
 			return;
 		}
-		let signature = JSON.stringify([!!activeTrain, activeTrain?.index ?? -1, plan.steps.length, runningStep?.kind ?? "", activeTrain?.autoCartEnabled ?? !1, plan?.hasExplicitCount !== !1, context.actionHrid, runtime.config.isZH]);
+		let signature = JSON.stringify([
+			!!activeTrain,
+			activeTrain?.index ?? -1,
+			plan.steps.length,
+			runningStep?.kind ?? "",
+			activeTrain?.autoCartEnabled ?? !1,
+			activeTrain?.unified ?? !1,
+			resume,
+			plan?.hasExplicitCount !== !1,
+			context.actionHrid,
+			runtime.config.isZH,
+		]);
 		if (controls?.dataset.signature !== signature) {
 			if (
 				(controls?.remove(),
 				(controls = document.createElement("span")),
 				(controls.className = CONTROL_CLASS),
 				(controls.dataset.signature = signature),
-				controls.appendChild(createButton(t10("📋 详情", "📋 Details"), "detail", () => showTrainDetail(plan, activeTrain?.index ?? null))),
-				activeTrain)
+				controls.appendChild(
+					createButton(t10("📋 详情", "📋 Details"), "detail", () => {
+						if (resume && runtime.api.openUnifiedPanel) {
+							runtime.api.openUnifiedPanel("train", !0);
+							return;
+						}
+						let detail = activeTrain ?? idlePlan(context);
+						detail && showTrainDetail(detail, activeTrain?.index ?? null);
+					}),
+				),
+				activeTrain && !activeTrain.unified)
 			) {
 				let mode = document.createElement("button");
 				((mode.type = "button"),
@@ -23163,13 +23522,23 @@ ${locks}`
 						(event.preventDefault(), event.stopPropagation(), setTrainAutoCart(!activeTrain?.autoCartEnabled, context));
 					}),
 					controls.appendChild(mode));
+			}
+			if (activeTrain) {
 				let cart2 = createButton(runningStep.kind === "shop" ? t10("本步无需加购", "No cart items") : t10("🛒 本步加购", "🛒 Add step shortages"), "cart", () => addCurrentTrainStepToCart(context));
 				((cart2.disabled = runningStep.kind === "shop"),
 					controls.appendChild(cart2),
-					controls.appendChild(createButton(`🛑 ${t10("取消火车", "Cancel train")} (${activeTrain.index + 1}/${activeTrain.steps.length})`, "cancel", () => cancelTrain(t10("用户取消", "Cancelled by user")))));
+					controls.appendChild(
+						createButton(`🛑 ${activeTrain.unified ? t10("停止火车", "Stop train") : t10("取消火车", "Cancel train")} (${activeTrain.index + 1}/${activeTrain.steps.length})`, "cancel", () =>
+							cancelTrain(t10("用户取消", "Cancelled by user")),
+						),
+					));
 			} else {
-				let start3 = createButton(`🚂 ${t10("开始火车", "Start train")} (${plan.steps.length === 1 ? t10("单站计划", "Single stop") : `${plan.steps.length}${t10("步", " stops")}`})`, "start", () => startTrain(idlePlan(context)));
-				((start3.disabled = plan.hasExplicitCount === !1), start3.disabled && (start3.title = t10("请先填写生产数量", "Enter a production count first")), controls.appendChild(start3));
+				let start3 = createButton(
+					resume ? t10("🚂 继续火车", "🚂 Resume train") : `🚂 ${t10("开始火车", "Start train")} (${plan.steps.length === 1 ? t10("单站计划", "Single stop") : `${plan.steps.length}${t10("步", " stops")}`})`,
+					"start",
+					() => startFromProduction(context),
+				);
+				((start3.disabled = !resume && plan.hasExplicitCount === !1), start3.disabled && (start3.title = t10("请先填写生产数量", "Enter a production count first")), controls.appendChild(start3));
 			}
 			host.appendChild(controls);
 		}
@@ -23195,10 +23564,10 @@ ${locks}`
 			document.getElementById(ACTIVE_INDICATOR_ID)?.remove(),
 			document.querySelectorAll(`.${WIDE_WINDOW_CLASS}`).forEach((node) => node.classList.remove(WIDE_WINDOW_CLASS)),
 			clearTrainShopHighlight(),
-			document.getElementById(STYLE_ID10)?.remove(),
+			document.getElementById(STYLE_ID9)?.remove(),
 			closeDetail());
 	}
-	var STYLE_ID10,
+	var STYLE_ID9,
 		CONTROL_CLASS,
 		DETAIL_CLASS,
 		ACTIVE_INDICATOR_ID,
@@ -23218,7 +23587,7 @@ ${locks}`
 				init_runtime();
 				init_game_localization();
 				init_frame_scheduler();
-				((STYLE_ID10 = "mwitools-semi-auto-train-style"),
+				((STYLE_ID9 = "mwitools-semi-auto-train-style"),
 					(CONTROL_CLASS = "mwi-train-controls"),
 					(DETAIL_CLASS = "mwi-train-detail-modal"),
 					(ACTIVE_INDICATOR_ID = "mwi-train-active-indicator"),
@@ -23248,7 +23617,7 @@ ${locks}`
 					scope: "character",
 					dependsOn: ["procurementAssistant"],
 					initialize({ scope }) {
-						(addStyles8(), scanScheduler?.cancel());
+						(addStyles7(), scanScheduler?.cancel());
 						let scheduler = createFrameScheduler(scan);
 						((scanScheduler = scheduler), scan());
 						let observerTimer = null,
@@ -23265,12 +23634,22 @@ ${locks}`
 						};
 						(scope.event(document, "input", scheduleForProductionInput, !0),
 							scope.event(document, "change", scheduleForProductionInput, !0),
+							scope.add(runtime.api.procurement.on("planning:change", scheduleScan)),
+							scope.add(
+								runtime.onMessage("actions_updated", () => {
+									!activeTrain?.unified && runtime.api.planning?.getResult?.()?.steps?.length && emitTrainChange();
+								}),
+							),
 							scope.add(() => {
 								(clearTimeout(observerTimer), (observerTimer = null), scanScheduler === scheduler && (scanScheduler = null), scheduler.cancel(), cleanup2());
 							}));
 					},
 				});
 				Object.assign(runtime.api, {
+					startUnifiedTrain,
+					stopUnifiedTrain,
+					getUnifiedTrainState,
+					returnToUnifiedTrain,
 					semiAutoTrain: {
 						start: startTrain,
 						cancel: cancelTrain,
@@ -23576,10 +23955,10 @@ ${locks}`
 	function hasActiveTaskFilters() {
 		return activeProfessionFilters.size > 0 || combatFilterEnabled || activeDungeonFilters.size > 0;
 	}
-	function addStyles9() {
-		if (document.getElementById(STYLE_ID11)) return;
+	function addStyles8() {
+		if (document.getElementById(STYLE_ID10)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID11),
+		((style.id = STYLE_ID10),
 			(style.textContent = `@property --mwi-task-lock-angle{syntax:"<angle>"; inherits:false; initial-value:0deg;}[class*=TasksPanel_taskList]{grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))!important;gap:8px!important}[class*=TasksPanel_taskList]>*{min-width:0!important;max-width:100%!important;box-sizing:border-box!important}[class*=RandomTask_randomTask]{min-width:0!important}[class*=RandomTask_randomTask]>[class*=RandomTask_content]{gap:2px!important;padding:8px!important;font-size:.8125rem}[class*=RandomTask_randomTask] [class*=RandomTask_taskInfo]{gap:2px!important}[class*=RandomTask_randomTask] [class*=RandomTask_buttonsContainer]{margin-top:2px!important}.mwi-task-toolbar{display:flex;flex-direction:column;align-items:stretch;gap:4px;margin:4px 0 8px;padding:5px;border:1px solid rgba(255,255,255,.12);border-radius:7px;background:rgba(0,0,0,.18)}.mwi-task-toolbar-controls{display:flex;width:100%;align-items:center;gap:4px}.mwi-task-filter-groups{display:flex;width:100%;min-width:0;align-items:center;flex-wrap:nowrap;gap:4px}.mwi-task-filter-group{display:flex;align-items:center;flex-wrap:wrap;gap:3px}.mwi-task-filter-group--life,.mwi-task-filter-group--combat{flex-wrap:nowrap}.mwi-task-filter-group--combat{flex:0 0 auto}.mwi-task-dungeon-filters{display:inline-flex;align-items:center;gap:3px;padding-left:4px;border-left:1px solid rgba(255,255,255,.12)}.mwi-task-filter,.mwi-task-sort-button{position:relative;display:inline-flex;min-height:28px;align-items:center;justify-content:center;gap:4px;box-sizing:border-box;padding:3px 7px;border:1px solid rgba(255,255,255,.14);border-radius:5px;background:rgba(255,255,255,.08);color:var(--color-text-primary,#eee);font:inherit;font-size:.7rem;cursor:pointer}.mwi-task-filter{touch-action:manipulation;user-select:none;-webkit-user-select:none}.mwi-task-filter:hover,.mwi-task-sort-button:hover{background:rgba(255,255,255,.14)}.mwi-task-filter:disabled{opacity:.38;cursor:default;filter:saturate(.35)}.mwi-task-filter:focus-visible,.mwi-task-sort-button:focus-visible{outline:2px solid ${runtime.config.SCRIPT_COLOR_MAIN};outline-offset:1px}.mwi-task-filter[aria-pressed=true]{border-color:rgba(226,181,79,.62);background:rgba(226,181,79,.18);color:#f3d58b}.mwi-task-filter[aria-pressed=false]{opacity:.38;filter:saturate(.35)}.mwi-task-filter-lock{position:absolute;z-index:3;top:-5px;right:-5px;display:none;width:13px;height:13px;align-items:center;justify-content:center;border:1px solid rgba(151,211,255,.85);border-radius:50%;background:#15304a;color:#dff3ff;font:700 8px/1 system-ui,sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.55);pointer-events:none}.mwi-task-filter[data-mwitools-task-locked=true]>.mwi-task-filter-lock{display:inline-flex}.mwi-task-filter::after{content:"";position:absolute;z-index:4;inset:-4px;border-radius:9px;padding:2px;opacity:0;background:conic-gradient(from -90deg,${runtime.config.SCRIPT_COLOR_MAIN} var(--mwi-task-lock-angle),transparent var(--mwi-task-lock-angle));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}.mwi-task-filter[data-mwitools-lock-pressing=true]::after{opacity:1;animation:mwi-task-lock-progress var(--mwi-task-lock-progress-duration,${TASK_FILTER_LOCK_HOLD_MS - TASK_FILTER_LOCK_FEEDBACK_DELAY_MS}ms) linear forwards}.mwi-task-filter-icon{display:inline-flex;width:18px;height:18px;flex:0 0 18px;align-items:center;justify-content:center;font-size:13px;line-height:1}.mwi-task-filter-icon svg{width:100%;height:100%}.mwi-task-filter-label{white-space:nowrap}.mwi-task-filter-count{min-width:1.1em;color:inherit;font-weight:750;font-variant-numeric:tabular-nums;text-align:center}.mwi-task-sort-button{margin-left:auto;border-color:rgba(120,174,255,.45);color:#b8d5ff}${REROLL_OPTIONS_SELECTOR} button[data-mwitools-task-lock-disabled=true]{position:relative!important;opacity:.38!important;filter:grayscale(.72) saturate(.25)!important;cursor:not-allowed!important}.mwi-task-reroll-lock{position:absolute;z-index:4;top:3px;right:3px;display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;border-radius:50%;background:rgba(20,34,48,.94);color:#dff3ff;font:700 10px/1 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.55);pointer-events:none}${TASK_SELECTOR}[data-mwitools-filtered=true]{display:none!important}.mwi-task-bg{position:absolute;z-index:0;inset:6% 8% 6% 0;display:flex;align-items:center;justify-content:flex-end;opacity:.3;pointer-events:none}.mwi-task-bg svg{width:32%;height:100%;flex:0 0 32%}.mwi-task-dungeon-badges{position:absolute;z-index:2;top:5px;right:6px;display:flex;max-width:calc(100% - 12px);gap:3px;pointer-events:none}.mwi-task-dungeon-badge{display:grid;width:22px;height:22px;flex:0 0 22px;place-items:center;border:1px solid rgba(255,255,255,.18);border-radius:5px;background:rgba(15,20,30,.78);box-shadow:0 1px 4px rgba(0,0,0,.38)}.mwi-task-dungeon-badge svg{width:19px;height:19px}${TASK_SELECTOR}>:not(.mwi-task-bg):not(.mwi-task-dungeon-badges){position:relative;z-index:1}.mwi-task-merge-toast{position:fixed;top:56px;right:14px;z-index:2147483200;max-width:min(360px,calc(100vw - 28px));box-sizing:border-box;padding:8px 11px;border:1px solid rgba(102,205,135,.5);border-radius:6px;background:rgba(15,24,20,.97);box-shadow:0 8px 22px rgba(0,0,0,.4);color:#a8e5b7;font-size:.75rem;line-height:1.35;animation:mwi-task-toast-in .16s ease-out}@keyframes mwi-task-lock-progress{from{--mwi-task-lock-angle:0deg}to{--mwi-task-lock-angle:360deg}}@keyframes mwi-task-toast-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}@media(max-width:640px){.mwi-task-toolbar{gap:3px;padding:4px}.mwi-task-filter-groups{flex-wrap:wrap}.mwi-task-filter-group--life{min-width:0;flex:1 1 auto;flex-wrap:wrap}.mwi-task-filter,.mwi-task-sort-button{min-width:28px;min-height:28px;gap:2px;padding:3px 5px}}`),
 			(document.head ?? document.documentElement).appendChild(style));
 	}
@@ -24371,29 +24750,29 @@ ${locks}`
 			(button.dataset.iconFallback = fallback),
 			(button.title = label),
 			button.setAttribute("aria-label", label));
-		let icon = document.createElement("span");
-		icon.className = "mwi-task-filter-icon";
+		let icon2 = document.createElement("span");
+		icon2.className = "mwi-task-filter-icon";
 		let count = document.createElement("span");
-		if (((count.className = "mwi-task-filter-count"), button.append(icon), showLabel)) {
+		if (((count.className = "mwi-task-filter-count"), button.append(icon2), showLabel)) {
 			let text = document.createElement("span");
 			((text.className = "mwi-task-filter-label"), (text.textContent = label), button.append(text));
 		}
 		return (showCount && button.append(count), onLongPress && wireTaskFilterLongPress(button, onLongPress), button.addEventListener("click", onClick), button);
 	}
 	function updateTaskFilterIcon(button) {
-		let icon = button.querySelector(".mwi-task-filter-icon");
-		if (!icon) return;
+		let icon2 = button.querySelector(".mwi-task-filter-icon");
+		if (!icon2) return;
 		let href = button.dataset.iconKind ? getGameSpriteHref(button.dataset.iconKind, button.dataset.iconHrid) : "",
 			signature = href || `fallback:${button.dataset.iconFallback}`;
-		if (icon.dataset.signature === signature) return;
-		if (((icon.dataset.signature = signature), icon.replaceChildren(), !href)) {
-			icon.textContent = button.dataset.iconFallback || "•";
+		if (icon2.dataset.signature === signature) return;
+		if (((icon2.dataset.signature = signature), icon2.replaceChildren(), !href)) {
+			icon2.textContent = button.dataset.iconFallback || "•";
 			return;
 		}
 		let svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 		svg.setAttribute("aria-hidden", "true");
 		let use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-		(use.setAttribute("href", href), svg.append(use), icon.append(svg));
+		(use.setAttribute("href", href), svg.append(use), icon2.append(svg));
 	}
 	function updateTaskFilterLockIndicator(button, locked) {
 		let lock = button.querySelector(":scope > .mwi-task-filter-lock");
@@ -24823,8 +25202,8 @@ ${locks}`
 		((button.dataset.mwitoolsTaskLockDisabled = "true"), (button.disabled = !0), button.setAttribute("aria-disabled", "true"));
 		let baseLabel = rerollButtonSnapshots.get(button).ariaLabel || String(button.textContent ?? "").trim();
 		button.setAttribute("aria-label", `${baseLabel}${baseLabel ? " · " : ""}${t11("已锁定", "Locked")}`);
-		let icon = button.querySelector(":scope > .mwi-task-reroll-lock");
-		icon || ((icon = document.createElement("span")), (icon.className = "mwi-task-reroll-lock"), (icon.textContent = "🔒"), icon.setAttribute("aria-hidden", "true"), button.append(icon));
+		let icon2 = button.querySelector(":scope > .mwi-task-reroll-lock");
+		icon2 || ((icon2 = document.createElement("span")), (icon2.className = "mwi-task-reroll-lock"), (icon2.textContent = "🔒"), icon2.setAttribute("aria-hidden", "true"), button.append(icon2));
 	}
 	function restoreRerollButton(button) {
 		if (button.dataset.mwitoolsTaskLockDisabled !== "true") return;
@@ -25037,7 +25416,7 @@ ${locks}`
 			document.querySelectorAll("[data-mwitools-reset-wired]").forEach((node) => {
 				delete node.dataset.mwitoolsResetWired;
 			}),
-			document.getElementById(STYLE_ID11)?.remove(),
+			document.getElementById(STYLE_ID10)?.remove(),
 			(originalCards = []),
 			(taskListParent = null),
 			(pageClassifications = /* @__PURE__ */ new Map()),
@@ -25060,7 +25439,7 @@ ${locks}`
 			(warnedUnexpectedRerollButtons = !1),
 			resetTaskFilters());
 	}
-	var STYLE_ID11,
+	var STYLE_ID10,
 		ACTION_COUNT_INPUT_SELECTOR,
 		REROLL_OPTIONS_SELECTOR,
 		RANGED_REROLL_BUTTON_SELECTOR,
@@ -25118,7 +25497,7 @@ ${locks}`
 				init_mutation_channel();
 				init_task_mutations();
 				init_game_assets();
-				((STYLE_ID11 = "mwitools-task-style"),
+				((STYLE_ID10 = "mwitools-task-style"),
 					(ACTION_COUNT_INPUT_SELECTOR = 'div[class*="SkillActionDetail_maxActionCountInput"] input'),
 					(REROLL_OPTIONS_SELECTOR = '[class*="RandomTask_rerollOptionsContainer"]'),
 					(RANGED_REROLL_BUTTON_SELECTOR = ".RangedWayIdleTaskButton[data-more-expensive]"),
@@ -25179,7 +25558,7 @@ ${locks}`
 					setting: "taskInsights",
 					scope: "character",
 					initialize({ scope, characterId }) {
-						(ensureTaskFilterLockState(characterId), addStyles9());
+						(ensureTaskFilterLockState(characterId), addStyles8());
 						let settleDeadline = Date.now() + 2e3,
 							settleTimer = null,
 							renderScheduler = null,
@@ -25235,7 +25614,7 @@ ${locks}`
 						},
 					});
 				Object.assign(runtime.api, {
-					addTaskStyles: addStyles9,
+					addTaskStyles: addStyles8,
 					armTemporaryTaskReturn,
 					cancelTemporaryTaskReturn,
 					resumeTemporaryTaskReturn,
@@ -25253,10 +25632,10 @@ ${locks}`
 	function t12(zh, en) {
 		return runtime.config.isZH ? zh : en;
 	}
-	function addStyles10() {
-		if (document.getElementById(STYLE_ID12)) return;
+	function addStyles9() {
+		if (document.getElementById(STYLE_ID11)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID12),
+		((style.id = STYLE_ID11),
 			(style.textContent = `
     .${CONTROL_CLASS2}{flex:0 1 auto;min-width:0;max-width:100%;box-sizing:border-box;margin-right:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     button.${CONTROL_CLASS2}{height:28px;padding:0 8px;border:1px solid rgba(144,166,235,.55);border-radius:4px;background:#282844;color:#e8e8ef;font:600 11px/1 Roboto,Arial,sans-serif;cursor:pointer}
@@ -25389,12 +25768,12 @@ ${locks}`
 		return settled;
 	}
 	function cleanup3() {
-		(document.querySelectorAll(`.${CONTROL_CLASS2}`).forEach((node) => node.remove()), document.getElementById(STYLE_ID12)?.remove());
+		(document.querySelectorAll(`.${CONTROL_CLASS2}`).forEach((node) => node.remove()), document.getElementById(STYLE_ID11)?.remove());
 	}
 	function shouldRenderTaskTrainMutations(records) {
 		return lostTaskDecoration(records, `.${CONTROL_CLASS2}`) || hasTaskMutation(records);
 	}
-	var STYLE_ID12,
+	var STYLE_ID11,
 		CONTROL_CLASS2,
 		init_task_train_planner = __esm({
 			"src/features/task-train-planner.js"() {
@@ -25404,14 +25783,14 @@ ${locks}`
 				init_frame_scheduler();
 				init_mutation_channel();
 				init_task_mutations();
-				((STYLE_ID12 = "mwitools-task-train-planner-style"), (CONTROL_CLASS2 = "mwi-task-train-planner"));
+				((STYLE_ID11 = "mwitools-task-train-planner-style"), (CONTROL_CLASS2 = "mwi-task-train-planner"));
 				runtime.features.register({
 					id: "taskTrainPlanner",
 					setting: "taskTrainPlanner",
 					scope: "character",
 					dependsOn: ["semiAutoTrain"],
 					initialize({ scope }) {
-						addStyles10();
+						addStyles9();
 						let settleRetries = 0,
 							renderScheduler = null,
 							render = () => {
@@ -25483,10 +25862,10 @@ ${locks}`
 		for (let id2 of [...state.fresh]) current.has(id2) || state.fresh.delete(id2);
 		return ((state.initialized = !0), current);
 	}
-	function addStyles11() {
-		if (document.getElementById(STYLE_ID13)) return;
+	function addStyles10() {
+		if (document.getElementById(STYLE_ID12)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID13),
+		((style.id = STYLE_ID12),
 			(style.textContent = `
     ${TASK_SELECTOR}.mwi-task-is-new{position:relative}
     .mwi-task-new-badge{position:absolute;z-index:5;right:5px;top:5px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:auto!important;min-width:18px!important;max-width:max-content!important;height:18px!important;min-height:18px!important;margin:0!important;padding:0 4px!important;flex:0 0 auto!important;border:1px solid rgba(255,220,128,.72);border-radius:4px;background:#f0aa2e;color:#221704;font-size:9px;font-weight:800;line-height:16px;letter-spacing:0;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.32);pointer-events:none}
@@ -25498,12 +25877,12 @@ ${locks}`
 			document.querySelectorAll(".mwi-task-is-new").forEach((node) => {
 				(node.classList.remove("mwi-task-is-new"), delete node.dataset.mwitoolsTaskNewWired);
 			}),
-			document.getElementById(STYLE_ID13)?.remove());
+			document.getElementById(STYLE_ID12)?.remove());
 	}
 	function shouldRenderTaskNewMutations(records) {
 		return hasTaskMutation(records);
 	}
-	var STYLE_ID13,
+	var STYLE_ID12,
 		liveTaskNewStates,
 		init_task_new_badge = __esm({
 			"src/features/task-new-badge.js"() {
@@ -25513,14 +25892,14 @@ ${locks}`
 				init_frame_scheduler();
 				init_mutation_channel();
 				init_task_mutations();
-				((STYLE_ID13 = "mwitools-task-new-style"), (liveTaskNewStates = /* @__PURE__ */ new Map()));
+				((STYLE_ID12 = "mwitools-task-new-style"), (liveTaskNewStates = /* @__PURE__ */ new Map()));
 				runtime.features.register({
 					id: "taskNewBadge",
 					setting: "taskNewBadge",
 					scope: "character",
 					dependsOn: ["taskInsights"],
 					initialize({ scope, characterId }) {
-						addStyles11();
+						addStyles10();
 						let storageKey = taskNewStorageKey(characterId),
 							state = readTaskNewState(storageKey);
 						liveTaskNewStates.set(storageKey, state);
@@ -25824,8 +26203,8 @@ ${locks}`
 	}
 	function finite(value) {
 		if (value == null || value === "") return null;
-		let number3 = Number(value);
-		return Number.isFinite(number3) ? number3 : null;
+		let number2 = Number(value);
+		return Number.isFinite(number2) ? number2 : null;
 	}
 	function maxAbilityLevel(levelExperienceTable) {
 		if (!Array.isArray(levelExperienceTable)) return 0;
@@ -25920,10 +26299,10 @@ ${locks}`
 				}
 			: { ready: !1 };
 	}
-	function addStyles12() {
-		if (document.getElementById(STYLE_ID14)) return;
+	function addStyles11() {
+		if (document.getElementById(STYLE_ID13)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID14),
+		((style.id = STYLE_ID13),
 			(style.textContent = `
     .${PANEL_CLASS}{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;margin:8px 0;padding:8px 10px;border:1px solid rgba(255,255,255,.13);border-radius:6px;background:rgba(0,0,0,.16);color:var(--color-text-primary,#eee);font-size:.72rem;line-height:1.35}
     .${PANEL_CLASS} .mwi-book-title{grid-column:1/-1;font-size:.78rem;font-weight:700;color:var(--color-primary,#e0bc42)}
@@ -26049,20 +26428,20 @@ ${locks}`
 			visible2 = panels.filter((panel) => panel.getClientRects().length);
 		return visible2.length ? visible2 : panels;
 	}
-	var STYLE_ID14,
+	var STYLE_ID13,
 		PANEL_CLASS,
 		DICTIONARY_SELECTOR,
 		init_ability_book_calculator = __esm({
 			"src/features/ability-book-calculator.js"() {
 				init_runtime();
 				init_game_localization();
-				((STYLE_ID14 = "mwitools-ability-book-calculator-style"), (PANEL_CLASS = "mwi-ability-book-calculator"), (DICTIONARY_SELECTOR = '[class*="ItemDictionary_modalContent"]'));
+				((STYLE_ID13 = "mwitools-ability-book-calculator-style"), (PANEL_CLASS = "mwi-ability-book-calculator"), (DICTIONARY_SELECTOR = '[class*="ItemDictionary_modalContent"]'));
 				runtime.features.register({
 					id: "skillbook",
 					setting: "skillbook",
 					scope: "character",
 					initialize({ scope }) {
-						addStyles12();
+						addStyles11();
 						let targetValues = /* @__PURE__ */ new Map(),
 							refreshTimer2 = null,
 							updateSurface = (container, itemHrid) => {
@@ -26113,7 +26492,7 @@ ${locks}`
 							typeof unsubscribe == "function" && scope.add(unsubscribe);
 						}
 						(scope.add(() => {
-							(refreshTimer2 !== null && clearTimeout(refreshTimer2), document.querySelectorAll(`.${PANEL_CLASS}`).forEach((panel) => panel.remove()), document.getElementById(STYLE_ID14)?.remove());
+							(refreshTimer2 !== null && clearTimeout(refreshTimer2), document.querySelectorAll(`.${PANEL_CLASS}`).forEach((panel) => panel.remove()), document.getElementById(STYLE_ID13)?.remove());
 						}),
 							refresh());
 					},
@@ -26296,12 +26675,20 @@ ${locks}`
 								zh: [
 									"战斗分的五项「头部参考」现在按每个职业的一套实战技能计算，光环和普通技能均为 100 级。",
 									"火法改用元素增幅、熔岩爆裂、火焰风暴和火球。锤和火法的这套配置都没有为队友提供治疗，治疗参考值为 0。",
-									"本次只调整头部参考。个人评分公式和各职业的满分参照保持不变。",
+									"战斗分只调整头部参考。个人评分公式和各职业的满分参照保持不变。",
+									"计划｜制作、房屋升级和购物车共用一个面板。连续添加多种成品会合并材料缺口，取消勾选可暂停单项目标的备料。",
+									"火车｜共用的自制步骤会合并，先做前置材料。停止引导会保留目标、进度和已排队的行动。",
+									"购物车｜可搜索并单独加购物品，设置制作后要保留的库存。跳转市场会预填合计数量，购买仍需自己确认。",
+									"升级｜每个角色首次使用时会清空旧购物车的待买数量，保留计划、收藏和备货设置，按库存重新计算。请重新添加旧的额外采购。",
 								],
 								en: [
 									"All five combat scores now use one combat loadout per class for the top reference. The aura and all four regular skills are level 100.",
 									"Fire mage now uses Elemental Affinity, Flame Blast, Firestorm and Fireball. The mace and fire mage loadouts heal no teammates, so their healing reference is 0.",
-									"Only the top reference has changed. Personal scoring formulas and full-score benchmarks for each class stay the same.",
+									"Only the top combat reference has changed. Personal scoring formulas and full-score benchmarks for each class stay the same.",
+									"Planning · Crafting, house upgrades and shopping now share one panel. Add several goals to combine material shortages, or uncheck a goal to pause its supplies.",
+									"Train · Shared crafting steps run once, before the items that need them. Stopping guidance keeps your goals, progress and queued actions.",
+									"Cart · Search for items to buy separately and set the stock to keep after crafting. The market fills in the total quantity and waits for your confirmation.",
+									"Upgrade · On each character’s first use, old cart quantities are cleared and recalculated from inventory. Plans, favorites and stock settings stay. Add any previous extra purchases again.",
 								],
 							},
 						},
@@ -26731,10 +27118,10 @@ ${locks}`
 		};
 		return labels2[status] ? t15(...labels2[status]) : status;
 	}
-	function addStyles13() {
-		if (document.getElementById(STYLE_ID15)) return;
+	function addStyles12() {
+		if (document.getElementById(STYLE_ID14)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID15),
+		((style.id = STYLE_ID14),
 			(style.textContent = `
     #${HEADER_TOOLS_ID}{display:flex;align-items:center;justify-content:center;gap:4px;width:max-content;max-width:100%;margin:2px auto 0}
     #${BUTTON_ID}{position:relative;display:flex;align-items:center;justify-content:center;gap:4px;width:auto;min-width:0;margin:0;padding:1px 6px;border:1px solid rgba(245,158,11,.55);border-radius:4px;background:rgba(245,158,11,.1);color:#ffc45b;font-size:10px;line-height:1.2;white-space:nowrap;cursor:pointer}.mwi-opinion-label{white-space:nowrap}
@@ -26766,7 +27153,7 @@ ${locks}`
 	}
 	var ROOT_ID2,
 		BUTTON_ID,
-		STYLE_ID15,
+		STYLE_ID14,
 		OpinionCenterPanel,
 		init_panel2 = __esm({
 			"src/features/opinion-center/panel.js"() {
@@ -26774,7 +27161,7 @@ ${locks}`
 				init_announcements();
 				init_runtime();
 				init_header_tools();
-				((ROOT_ID2 = "mwitools-feedback-root"), (BUTTON_ID = "mwitools-feedback-button"), (STYLE_ID15 = "mwitools-feedback-style"));
+				((ROOT_ID2 = "mwitools-feedback-root"), (BUTTON_ID = "mwitools-feedback-button"), (STYLE_ID14 = "mwitools-feedback-style"));
 				OpinionCenterPanel = class {
 					constructor({ client, scope, announcements = new AnnouncementStore() }) {
 						((this.client = client),
@@ -26791,7 +27178,7 @@ ${locks}`
 							this.build());
 					}
 					build() {
-						(addStyles13(),
+						(addStyles12(),
 							(this.root = document.createElement("div")),
 							(this.root.id = ROOT_ID2),
 							(this.root.hidden = !0),
@@ -26836,10 +27223,10 @@ ${locks}`
 						let button = document.getElementById(BUTTON_ID) ?? this.launcher;
 						if (!button) {
 							((button = document.createElement("button")), (button.type = "button"), (button.id = BUTTON_ID));
-							let icon = makeElement("span", "", "✉"),
+							let icon2 = makeElement("span", "", "✉"),
 								label = makeElement("span", "mwi-opinion-label"),
 								dot = makeElement("span", "mwi-opinion-dot");
-							((dot.hidden = !0), button.append(icon, label, dot), this.scope.event(button, "click", () => this.open()));
+							((dot.hidden = !0), button.append(icon2, label, dot), this.scope.event(button, "click", () => this.open()));
 						}
 						return (
 							(this.launcher = button),
@@ -27142,7 +27529,7 @@ ${locks}`
 							(this.launcher = null),
 							removeHeaderToolsHostIfEmpty(),
 							this.root?.remove(),
-							document.getElementById(STYLE_ID15)?.remove());
+							document.getElementById(STYLE_ID14)?.remove());
 					}
 				};
 			},
@@ -27945,8 +28332,8 @@ ${locks}`
 
 	// src/features/enhancement-planner.js
 	function finitePositive(value) {
-		let number3 = Number(value);
-		return Number.isFinite(number3) && number3 > 0 ? number3 : 0;
+		let number2 = Number(value);
+		return Number.isFinite(number2) && number2 > 0 ? number2 : 0;
 	}
 	function normalizedTable(source, fallback) {
 		if (!source) return fallback;
@@ -28510,10 +28897,10 @@ ${locks}`
 	function t17(zh, en) {
 		return runtime.config.isZH ? zh : en;
 	}
-	function addStyles14() {
-		if (document.getElementById(STYLE_ID16)) return;
+	function addStyles13() {
+		if (document.getElementById(STYLE_ID15)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID16),
+		((style.id = STYLE_ID15),
 			(style.textContent = `
     #${PANEL_ID4} { position:fixed; z-index:2147483000; width:min(252px,calc(100vw - 24px)); box-sizing:border-box; overflow:hidden; pointer-events:none; color:var(--color-text-primary,#eef1f6); border:1px solid rgba(255,255,255,.16); border-radius:8px; background:linear-gradient(145deg,rgba(34,38,47,.985),rgba(18,21,27,.985)); box-shadow:0 12px 34px rgba(0,0,0,.44),0 2px 7px rgba(0,0,0,.28); font-family:inherit; font-size:calc(11px * var(--mwi-hover-font-scale,1)); line-height:1.25; }
     #${PANEL_ID4}.mwi-enhancement-sticky { pointer-events:auto; }
@@ -28543,11 +28930,11 @@ ${locks}`
 			: "—";
 	}
 	function countWithUnit(value) {
-		let number3 = Number(value);
-		if (!Number.isFinite(number3)) return "—";
-		let rounded = Math.round(number3),
-			digits = Math.abs(number3 - rounded) < 1e-8 ? 0 : 1;
-		return `${compactNumber(number3, digits)} ${t17("个", "pcs")}`;
+		let number2 = Number(value);
+		if (!Number.isFinite(number2)) return "—";
+		let rounded = Math.round(number2),
+			digits = Math.abs(number2 - rounded) < 1e-8 ? 0 : 1;
+		return `${compactNumber(number2, digits)} ${t17("个", "pcs")}`;
 	}
 	function metric2(label, value, exactValue = null, titleText = "") {
 		let row = document.createElement("div");
@@ -28662,7 +29049,7 @@ ${locks}`
 		if (!anchor?.isConnected) return (hideEnhancementCostPanel(), null);
 		let sticky = !!(options.sticky || (activePanel2?.anchor === anchor && activePanel2?.sticky));
 		if (activePanel2?.anchor === anchor && activePanel2.panel?.isConnected && activePanel2.sticky === sticky) return (renderPanel2(activePanel2.panel, plan), activePanel2.position(), activePanel2.panel);
-		(hideEnhancementCostPanel(), addStyles14());
+		(hideEnhancementCostPanel(), addStyles13());
 		let panel = document.createElement("aside");
 		((panel.id = PANEL_ID4),
 			panel.classList.toggle("mwi-enhancement-sticky", sticky),
@@ -28701,7 +29088,7 @@ ${locks}`
 		);
 	}
 	var PANEL_ID4,
-		STYLE_ID16,
+		STYLE_ID15,
 		VIEWPORT_MARGIN3,
 		PANEL_GAP3,
 		activePanel2,
@@ -28709,7 +29096,7 @@ ${locks}`
 		init_enhancement_cost_panel = __esm({
 			"src/features/enhancement-cost-panel.js"() {
 				init_runtime();
-				((PANEL_ID4 = "mwitools-enhancement-cost-panel"), (STYLE_ID16 = "mwitools-enhancement-cost-panel-style"), (VIEWPORT_MARGIN3 = 12), (PANEL_GAP3 = 8), (activePanel2 = null));
+				((PANEL_ID4 = "mwitools-enhancement-cost-panel"), (STYLE_ID15 = "mwitools-enhancement-cost-panel-style"), (VIEWPORT_MARGIN3 = 12), (PANEL_GAP3 = 8), (activePanel2 = null));
 				positionEnhancementCostPanel = positionPanel2;
 				runtime.settings.onChange?.("enhanceSim", (enabled) => {
 					enabled || hideEnhancementCostPanel();
@@ -28919,7 +29306,7 @@ ${locks}`
 	function readSettings() {
 		let loadedV2 = !1,
 			storedPreferences = null,
-			storageReadFailed = !1,
+			storageReadFailed2 = !1,
 			readStartupValue = (key) => {
 				try {
 					return sharedStorage.getItem(key);
@@ -28927,7 +29314,7 @@ ${locks}`
 					try {
 						return sharedStorage.getItem(key, { fresh: !0 });
 					} catch (error) {
-						throw ((storageReadFailed = !0), error);
+						throw ((storageReadFailed2 = !0), error);
 					}
 				}
 			};
@@ -28943,7 +29330,7 @@ ${locks}`
 		if (!loadedV2)
 			try {
 				let legacy = JSON.parse(readStartupValue("script_settingsMap") || "null");
-				for (let option of Object.values(legacy ?? {})) option?.id && applyStoredSetting(option.id, option.isTrue);
+				for (let option2 of Object.values(legacy ?? {})) option2?.id && applyStoredSetting(option2.id, option2.isTrue);
 			} catch (error) {
 				console.warn(runtime.config.isZH ? "[MWITools] 无法迁移旧版设置。" : "[MWITools] Could not migrate legacy settings.", error);
 			}
@@ -28954,13 +29341,13 @@ ${locks}`
 		}
 		runtime.settings.settingsMap.productionSummary.isTrue = runtime.settings.getPreference("productionSummaryMode") !== "off";
 		let correctBackMirror = !1;
-		if (!storageReadFailed)
+		if (!storageReadFailed2)
 			try {
 				correctBackMirror = !readStartupValue(BACK_MIRROR_DEFAULT_CORRECTION_KEY);
 			} catch (error) {
 				console.warn(runtime.config.isZH ? "[MWITools] 启动时未能读取设置迁移状态。" : "[MWITools] Could not read the settings migration state on startup.", error);
 			}
-		if ((correctBackMirror && (runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = !1), applyVisualSettings(), !storageReadFailed))
+		if ((correctBackMirror && (runtime.settings.settingsMap.valueBackEquipmentWithProtectionMirror.isTrue = !1), applyVisualSettings(), !storageReadFailed2))
 			try {
 				(persistSettings(), correctBackMirror && sharedStorage.setItem(BACK_MIRROR_DEFAULT_CORRECTION_KEY, "1"));
 			} catch (error) {
@@ -29061,8 +29448,8 @@ ${locks}`
 		let select = document.createElement("select");
 		((select.className = "mwi-setting-select mwi-setting-primary-select"), select.setAttribute("aria-label", localizedText2(definition.title)));
 		for (let [value, label] of definition.control.options) {
-			let option = document.createElement("option");
-			((option.value = value), (option.textContent = localizedText2(label)), select.append(option));
+			let option2 = document.createElement("option");
+			((option2.value = value), (option2.textContent = localizedText2(label)), select.append(option2));
 		}
 		let preferenceId = definition.control.preference;
 		((select.value = runtime.settings.getPreference(preferenceId)),
@@ -29186,8 +29573,8 @@ ${locks}`
 			let countSelect = document.createElement("select");
 			((countSelect.className = "mwi-setting-select"), (countSelect.dataset.mwitoolsGuildCreditCount = ""), countSelect.setAttribute("aria-label", runtime.config.isZH ? "公会信用推荐数量" : "Guild credit recommendations"));
 			for (let count = 1; count <= 8; count += 1) {
-				let option = document.createElement("option");
-				((option.value = String(count)), (option.textContent = String(count)), countSelect.appendChild(option));
+				let option2 = document.createElement("option");
+				((option2.value = String(count)), (option2.textContent = String(count)), countSelect.appendChild(option2));
 			}
 			((countSelect.value = String(getGuildCreditRecommendationCount())),
 				(countSelect.disabled = !checkbox.checked),
@@ -29659,10 +30046,10 @@ ${locks}`
 		let warning = document.querySelector("#script_item_warning");
 		if (!warning) {
 			((warning = document.createElement("div")), (warning.id = "script_item_warning"), warning.setAttribute("role", "status"));
-			let icon = document.createElement("span");
-			((icon.className = "mwi-equipment-warning-icon"), (icon.textContent = "⚠"));
+			let icon2 = document.createElement("span");
+			((icon2.className = "mwi-equipment-warning-icon"), (icon2.textContent = "⚠"));
 			let text = document.createElement("span");
-			((text.className = "mwi-equipment-warning-text"), warning.append(icon, text));
+			((text.className = "mwi-equipment-warning-text"), warning.append(icon2, text));
 		}
 		return (
 			warning.parentElement !== host && host.appendChild(warning),
@@ -30127,7 +30514,7 @@ ${locks}`
 	function t18(value) {
 		return typeof value == "string" ? value : (value?.[isZH2() ? "zh" : "en"] ?? "");
 	}
-	function addStyles15() {
+	function addStyles14() {
 		if (document.getElementById(PERFORMANCE_STYLE_ID)) return;
 		let style = document.createElement("style");
 		((style.id = PERFORMANCE_STYLE_ID),
@@ -30446,7 +30833,7 @@ ${locks}`
 							(this.handleKeydown = this.handleKeydown.bind(this)));
 					}
 					open() {
-						(addStyles15(),
+						(addStyles14(),
 							document.getElementById(PERFORMANCE_ONBOARDING_ID)?.remove(),
 							(this.root = document.createElement("div")),
 							(this.root.id = PERFORMANCE_ONBOARDING_ID),
@@ -30631,8 +31018,8 @@ ${locks}`
 								let select = document.createElement("select");
 								((select.className = "mwi-performance-select"), select.setAttribute("aria-label", heading.textContent));
 								for (let value of [1e3, 2e3]) {
-									let option = document.createElement("option");
-									((option.value = String(value)), (option.textContent = `${value / 1e3} ${isZH2() ? "秒" : "sec"}`), select.append(option));
+									let option2 = document.createElement("option");
+									((option2.value = String(value)), (option2.textContent = `${value / 1e3} ${isZH2() ? "秒" : "sec"}`), select.append(option2));
 								}
 								((select.value = String(this.choices[field])),
 									select.addEventListener("change", () => {
@@ -30894,10 +31281,10 @@ ${locks}`
 	function updateDownloadUrl() {
 		return String(globalThis.GM_info?.script?.downloadURL ?? "").trim() || GREASY_FORK_DOWNLOAD_URL;
 	}
-	function addStyles16() {
-		if (document.getElementById(STYLE_ID17)) return;
+	function addStyles15() {
+		if (document.getElementById(STYLE_ID16)) return;
 		let style = document.createElement("style");
-		((style.id = STYLE_ID17),
+		((style.id = STYLE_ID16),
 			(style.textContent = `
     #${BANNER_ID}{position:fixed;left:50%;top:8px;z-index:2147482500;display:flex;box-sizing:border-box;width:min(720px,calc(100vw - 24px));align-items:center;gap:10px;padding:8px 10px;border:1px solid rgba(245,158,11,.62);border-radius:6px;background:rgba(25,28,42,.97);color:var(--color-neutral-100,#eee);box-shadow:0 9px 24px rgba(0,0,0,.42);font:inherit;transform:translateX(-50%)}
     .mwi-update-banner-icon{display:flex;width:28px;height:28px;flex:0 0 auto;align-items:center;justify-content:center;border-radius:5px;background:rgba(245,158,11,.14);color:#f5a623;font-weight:800}
@@ -30914,7 +31301,7 @@ ${locks}`
 	}
 	function renderImportantUpdateBanner(manifest) {
 		if ((document.getElementById(BANNER_ID)?.remove(), !shouldShowImportantUpdate(manifest))) return !1;
-		addStyles16();
+		addStyles15();
 		let banner = document.createElement("aside");
 		((banner.id = BANNER_ID),
 			banner.setAttribute("role", "status"),
@@ -30942,7 +31329,7 @@ ${locks}`
 	var MANIFEST_URL,
 		FALLBACK_MANIFEST_URL,
 		GREASY_FORK_DOWNLOAD_URL,
-		STYLE_ID17,
+		STYLE_ID16,
 		BANNER_ID,
 		manifestCheck,
 		init_update_banner = __esm({
@@ -30952,7 +31339,7 @@ ${locks}`
 				((MANIFEST_URL = "https://raw.githubusercontent.com/YangLeda/Userscripts-For-MilkyWayIdle/main/release-manifest.json"),
 					(FALLBACK_MANIFEST_URL = "https://feedback.43.167.210.211.sslip.io/api/v1/release-manifest"),
 					(GREASY_FORK_DOWNLOAD_URL = "https://update.greasyfork.org/scripts/494467/MWITools.user.js"),
-					(STYLE_ID17 = "mwitools-important-update-style"),
+					(STYLE_ID16 = "mwitools-important-update-style"),
 					(BANNER_ID = "mwitools-important-update-banner"));
 				manifestCheck = null;
 				runtime.features.register({
@@ -30968,7 +31355,7 @@ ${locks}`
 								console.info(runtime.config.isZH ? "[MWITools] 暂时无法检查重要更新" : "[MWITools] Important update check unavailable", error.message);
 							}),
 							scope.add(() => {
-								((disposed = !0), document.getElementById(BANNER_ID)?.remove(), document.getElementById(STYLE_ID17)?.remove());
+								((disposed = !0), document.getElementById(BANNER_ID)?.remove(), document.getElementById(STYLE_ID16)?.remove());
 							}));
 					},
 				});
@@ -31357,7 +31744,7 @@ ${locks}`
 					function dayStamp(value = /* @__PURE__ */ new Date()) {
 						let date = value instanceof Date ? value : new Date(value);
 						if (Number.isNaN(date.getTime())) return "";
-						let pad = (number3) => String(number3).padStart(2, "0");
+						let pad = (number2) => String(number2).padStart(2, "0");
 						return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
 					}
 					function resolve(detail, type, characterId, now = /* @__PURE__ */ new Date()) {
@@ -32610,7 +32997,7 @@ ${locks}`
 								.replace(/\b\w/g, (char) => char.toUpperCase()) || labels2.unknown[english ? 1 : 0]
 						);
 					}
-					function icon(source, playerName = "") {
+					function icon2(source, playerName = "") {
 						let value = normalize2(source);
 						if (value.startsWith("dot:")) {
 							let ability = value.slice(4);
@@ -32628,7 +33015,7 @@ ${locks}`
 						}
 						return (value.startsWith("weapon:") && ClassSystem.get(playerName).icon) || combatIcon();
 					}
-					return { normalize: normalize2, canonical: canonical2, isCombined, isSupport, label, icon };
+					return { normalize: normalize2, canonical: canonical2, isCombined, isSupport, label, icon: icon2 };
 				})()),
 					(TakenSources = /* @__PURE__ */ (() => {
 						function encode(monsterName, monsterHrid, ability) {
@@ -32669,10 +33056,10 @@ ${locks}`
 							let detail = decode(source);
 							return monsterLabel(detail) + " · " + DamageSources.label(detail.ability);
 						}
-						function icon(source) {
+						function icon2(source) {
 							return DamageSources.icon(decode(source).ability);
 						}
-						return { encode, decode, label, icon };
+						return { encode, decode, label, icon: icon2 };
 					})()));
 			},
 		});
@@ -33618,8 +34005,8 @@ ${locks}`
 
 	// src/features/dps/40-socket-parser.js
 	function rating(value) {
-		let number3 = Number(value);
-		return Number.isFinite(number3) && number3 >= 0 ? number3 : null;
+		let number2 = Number(value);
+		return Number.isFinite(number2) && number2 >= 0 ? number2 : null;
 	}
 	function theoreticalHitChance(accuracyRating, evasionRating) {
 		let accuracy = rating(accuracyRating),
@@ -33990,8 +34377,8 @@ ${locks}`
 						};
 					}
 					function finiteCounter(value) {
-						let number3 = Number(value);
-						return value != null && Number.isFinite(number3) ? number3 : void 0;
+						let number2 = Number(value);
+						return value != null && Number.isFinite(number2) ? number2 : void 0;
 					}
 					function playerAttackCounter(unit = {}) {
 						return finiteCounter(unit.attackAttemptCounter !== void 0 ? unit.attackAttemptCounter : unit.atkCounter);
@@ -34029,8 +34416,8 @@ ${locks}`
 									: Object.entries(value).some(([key, child]) => !!normalizedReflectType(key) || containsReflection(child, depth + 1));
 					}
 					function durationToMs(value) {
-						let number3 = Number(value);
-						return !Number.isFinite(number3) || number3 <= 0 ? 0 : number3 > 864e5 ? number3 / 1e6 : number3 < 1e3 ? number3 * 1e3 : number3;
+						let number2 = Number(value);
+						return !Number.isFinite(number2) || number2 <= 0 ? 0 : number2 > 864e5 ? number2 / 1e6 : number2 < 1e3 ? number2 * 1e3 : number2;
 					}
 					function reflectionDuration(detail) {
 						let candidates = [],
@@ -34987,8 +35374,8 @@ ${locks}`
 							(playersMP = (p.players || []).map((pl) => (pl.currentManapoints !== void 0 ? pl.currentManapoints : pl.cMP || 0))),
 							(playersAtkCounter = (p.players || []).map((pl) => {
 								let value = pl.attackAttemptCounter !== void 0 ? pl.attackAttemptCounter : pl.atkCounter,
-									number3 = Number(value);
-								return value !== void 0 && Number.isFinite(number3) ? number3 : void 0;
+									number2 = Number(value);
+								return value !== void 0 && Number.isFinite(number2) ? number2 : void 0;
 							})),
 							(playersDmgCounter = (p.players || []).map((pl) => monsterDamageCounter(pl))),
 							(playersHP = (p.players || []).map((pl) => (pl.currentHitpoints !== void 0 ? pl.currentHitpoints : pl.cHP || 0))),
@@ -35517,13 +35904,13 @@ ${locks}`
 				]
 			: players;
 	}
-	function closeSegmentPicker(picker) {
-		(picker && picker._menu && (picker._menu.remove(), (picker._menu = null)),
-			picker && Array.isArray(picker._sideMenus) && (picker._sideMenus.forEach((side) => side.remove()), (picker._sideMenus = [])),
-			picker && picker._button && (picker._button.style.borderColor = "rgba(212,175,55,.45)"));
+	function closeSegmentPicker(picker2) {
+		(picker2 && picker2._menu && (picker2._menu.remove(), (picker2._menu = null)),
+			picker2 && Array.isArray(picker2._sideMenus) && (picker2._sideMenus.forEach((side) => side.remove()), (picker2._sideMenus = [])),
+			picker2 && picker2._button && (picker2._button.style.borderColor = "rgba(212,175,55,.45)"));
 	}
-	function buildSegmentMenu(picker) {
-		(closeSegmentPicker(picker), picker._collapsedGroups instanceof Set || (picker._collapsedGroups = /* @__PURE__ */ new Set()), picker._expandedEntries instanceof Set || (picker._expandedEntries = /* @__PURE__ */ new Set()));
+	function buildSegmentMenu(picker2) {
+		(closeSegmentPicker(picker2), picker2._collapsedGroups instanceof Set || (picker2._collapsedGroups = /* @__PURE__ */ new Set()), picker2._expandedEntries instanceof Set || (picker2._expandedEntries = /* @__PURE__ */ new Set()));
 		let menu = el("div", {
 			position: "fixed",
 			zIndex: "10003",
@@ -35539,9 +35926,9 @@ ${locks}`
 			color: "#f2f2f2",
 			fontSize: "11px",
 		});
-		((menu.id = "kikimeter-segment-menu"), (menu.dataset.kikimeter = "true"), (picker._menu = menu));
+		((menu.id = "kikimeter-segment-menu"), (menu.dataset.kikimeter = "true"), (picker2._menu = menu));
 		let notify = () => {
-				(refreshSegmentSelect(picker), picker._onChanged && picker._onChanged());
+				(refreshSegmentSelect(picker2), picker2._onChanged && picker2._onChanged());
 			},
 			options = SegmentSelection.options(),
 			addRecord = (item, fragment = !1) => {
@@ -35558,7 +35945,7 @@ ${locks}`
 				row.dataset.segmentKey = item.key;
 				let id2 = item.entry ? HistoryStore.entryKey(item.entry) : "";
 				if ((!fragment && item.entry ? options.filter((candidate) => candidate.fragment && candidate.entry === item.entry) : []).length) {
-					let expanded = picker._expandedEntries.has(id2),
+					let expanded = picker2._expandedEntries.has(id2),
 						disclosure = el("button", {
 							width: "18px",
 							height: "20px",
@@ -35575,7 +35962,7 @@ ${locks}`
 						(disclosure.textContent = expanded ? "▾" : "▸"),
 						(disclosure.title = expanded ? langText("收起重连片段", "Collapse reconnect fragments") : langText("展开重连片段", "Expand reconnect fragments")),
 						disclosure.addEventListener("click", (event) => {
-							(event.stopPropagation(), expanded ? picker._expandedEntries.delete(id2) : picker._expandedEntries.add(id2), buildSegmentMenu(picker));
+							(event.stopPropagation(), expanded ? picker2._expandedEntries.delete(id2) : picker2._expandedEntries.add(id2), buildSegmentMenu(picker2));
 						}),
 						row.appendChild(disclosure));
 				}
@@ -35594,7 +35981,7 @@ ${locks}`
 						row.style.background = "transparent";
 					}),
 					row.addEventListener("click", () => {
-						(SegmentSelection.select(item.key), closeSegmentPicker(picker), notify());
+						(SegmentSelection.select(item.key), closeSegmentPicker(picker2), notify());
 					}),
 					item.entry && !fragment)
 				) {
@@ -35621,7 +36008,7 @@ ${locks}`
 								button.addEventListener("mouseenter", () => (button.style.background = "rgba(255,255,255,.12)")),
 								button.addEventListener("mouseleave", () => (button.style.background = "transparent")),
 								button.addEventListener("click", (event) => {
-									(event.stopPropagation(), handler(event) !== !1 && (notify(), buildSegmentMenu(picker)));
+									(event.stopPropagation(), handler(event) !== !1 && (notify(), buildSegmentMenu(picker2)));
 								}),
 								button
 							);
@@ -35652,7 +36039,7 @@ ${locks}`
 											}));
 										let finished = !1,
 											finish = (save) => {
-												finished || ((finished = !0), save && HistoryStore.rename(id2, input.value), notify(), buildSegmentMenu(picker));
+												finished || ((finished = !0), save && HistoryStore.rename(id2, input.value), notify(), buildSegmentMenu(picker2));
 											};
 										return (
 											input.addEventListener("mousedown", (event) => event.stopPropagation()),
@@ -35689,7 +36076,7 @@ ${locks}`
 				let records = options.filter((item) => !item.current && item.group === group);
 				if (!records.length) return;
 				let count = records.filter((item) => !item.fragment).length,
-					collapsed = picker._collapsedGroups.has(group),
+					collapsed = picker2._collapsedGroups.has(group),
 					heading = el("div", {
 						display: "flex",
 						alignItems: "center",
@@ -35705,30 +36092,30 @@ ${locks}`
 				((heading.textContent = (collapsed ? "▸ " : "▾ ") + title + "（" + count + "）"),
 					(heading.title = collapsed ? langText(`展开${title}`, `Expand ${title}`) : langText(`折叠${title}`, `Collapse ${title}`)),
 					heading.addEventListener("click", (event) => {
-						(event.stopPropagation(), collapsed ? picker._collapsedGroups.delete(group) : picker._collapsedGroups.add(group), buildSegmentMenu(picker));
+						(event.stopPropagation(), collapsed ? picker2._collapsedGroups.delete(group) : picker2._collapsedGroups.add(group), buildSegmentMenu(picker2));
 					}),
 					menu.appendChild(heading),
 					collapsed ||
 						records
 							.filter((item) => !item.fragment)
 							.forEach((item) => {
-								(addRecord(item), picker._expandedEntries.has(HistoryStore.entryKey(item.entry)) && records.filter((fragment) => fragment.fragment && fragment.entry === item.entry).forEach((fragment) => addRecord(fragment, !0)));
+								(addRecord(item), picker2._expandedEntries.has(HistoryStore.entryKey(item.entry)) && records.filter((fragment) => fragment.fragment && fragment.entry === item.entry).forEach((fragment) => addRecord(fragment, !0)));
 							}));
 			}),
 			document.body.appendChild(menu));
-		let rect = picker.getBoundingClientRect(),
+		let rect = picker2.getBoundingClientRect(),
 			menuHeight = menu.offsetHeight || 300,
 			top = rect.bottom + 3 + menuHeight <= window.innerHeight ? rect.bottom + 3 : Math.max(4, rect.top - menuHeight - 3),
 			left = Math.max(4, Math.min(rect.right - 300, window.innerWidth - 304));
-		(Object.assign(menu.style, { left: left + "px", top: top + "px" }), (picker._button.style.borderColor = ACCENT));
+		(Object.assign(menu.style, { left: left + "px", top: top + "px" }), (picker2._button.style.borderColor = ACCENT));
 	}
 	function buildSegmentPicker(onChanged, compact = !1) {
-		let picker = el("div", {
+		let picker2 = el("div", {
 			position: "relative",
 			minWidth: "0",
 			flex: compact ? "none" : "1",
 		});
-		((picker.dataset.kikimeter = "true"), (picker.dataset.segmentPicker = "true"), (picker._compact = compact));
+		((picker2.dataset.kikimeter = "true"), (picker2.dataset.segmentPicker = "true"), (picker2._compact = compact));
 		let button = document.createElement("button");
 		((button.type = "button"),
 			Object.assign(button.style, {
@@ -35763,7 +36150,7 @@ ${locks}`
 						background: "transparent",
 						borderColor: "transparent",
 					}),
-					(picker._refreshIcon = () => {
+					(picker2._refreshIcon = () => {
 						let source = TOOLBAR_ICONS.history;
 						if (!source) return !1;
 						let historyIcon = iconElement(source, "");
@@ -35778,30 +36165,30 @@ ${locks}`
 							!0
 						);
 					}),
-					picker._refreshIcon(),
+					picker2._refreshIcon(),
 					button.appendChild(textEl))
 				: button.append(textEl, arrow),
-			picker.appendChild(button),
-			(picker._button = button),
-			(picker._text = textEl),
-			(picker._onChanged = onChanged),
+			picker2.appendChild(button),
+			(picker2._button = button),
+			(picker2._text = textEl),
+			(picker2._onChanged = onChanged),
 			button.addEventListener("mousedown", (event) => event.stopPropagation()),
 			button.addEventListener("click", (event) => {
-				(event.stopPropagation(), picker._menu ? closeSegmentPicker(picker) : buildSegmentMenu(picker));
+				(event.stopPropagation(), picker2._menu ? closeSegmentPicker(picker2) : buildSegmentMenu(picker2));
 			}),
 			document.addEventListener("pointerdown", (event) => {
-				picker._menu && !picker.contains(event.target) && !picker._menu.contains(event.target) && closeSegmentPicker(picker);
+				picker2._menu && !picker2.contains(event.target) && !picker2._menu.contains(event.target) && closeSegmentPicker(picker2);
 			}),
-			refreshSegmentSelect(picker),
-			picker
+			refreshSegmentSelect(picker2),
+			picker2
 		);
 	}
-	function refreshSegmentSelect(picker) {
-		if (!picker || !picker._text) return;
+	function refreshSegmentSelect(picker2) {
+		if (!picker2 || !picker2._text) return;
 		let selected = SegmentSelection.resolve();
-		((picker.value = selected.key), picker._compact || (picker._text.textContent = selected.label));
+		((picker2.value = selected.key), picker2._compact || (picker2._text.textContent = selected.label));
 		let english = Settings.getLanguage() === "en";
-		picker.title = (selected.current ? (english ? "Select combat record" : "选择战斗记录") : (english ? "Viewing: " : "正在查看：") + selected.label) + (picker._compact ? (english ? " | Open combat history" : "｜点击展开历史") : "");
+		picker2.title = (selected.current ? (english ? "Select combat record" : "选择战斗记录") : (english ? "Viewing: " : "正在查看：") + selected.label) + (picker2._compact ? (english ? " | Open combat history" : "｜点击展开历史") : "");
 	}
 	var langText,
 		UNATTRIBUTED_EPSILON,
@@ -36578,13 +36965,13 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				}),
 				iconSource = monster.monsterHrid ? GameAssets.monster(monster.monsterHrid) : "";
 			if (iconSource) {
-				let icon = iconElement(iconSource, monster.monsterName);
-				(Object.assign(icon.style, {
+				let icon2 = iconElement(iconSource, monster.monsterName);
+				(Object.assign(icon2.style, {
 					width: "20px",
 					height: "20px",
 					flexShrink: "0",
 				}),
-					content.appendChild(icon));
+					content.appendChild(icon2));
 			}
 			let label = el("span", {
 				flex: "1",
@@ -36686,9 +37073,9 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						fontSize: "11px",
 					});
 				rank.textContent = String(i + 1) + ".";
-				let icon = iconElement(cls.icon, cls.label);
-				((icon.title = synthetic ? r.name : `${cls.label}${langText2("｜点击选择职业", " | Click to choose class")}`),
-					Object.assign(icon.style, {
+				let icon2 = iconElement(cls.icon, cls.label);
+				((icon2.title = synthetic ? r.name : `${cls.label}${langText2("｜点击选择职业", " | Click to choose class")}`),
+					Object.assign(icon2.style, {
 						width: "19px",
 						height: "19px",
 						objectFit: "contain",
@@ -36697,8 +37084,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						filter: "drop-shadow(0 1px 1px #000)",
 					}),
 					synthetic ||
-						icon.addEventListener("click", (e) => {
-							(e.stopPropagation(), openClassPicker(r.name, icon, rerender));
+						icon2.addEventListener("click", (e) => {
+							(e.stopPropagation(), openClassPicker(r.name, icon2, rerender));
 						}));
 				let name = el("span", {
 					fontWeight: "600",
@@ -36718,7 +37105,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 						((line.title = r.breakdownHover || (Settings.getLanguage() === "en" ? "Hover to view damage breakdown" : "悬停查看伤害构成")),
 						line.addEventListener("mouseenter", () => DamageBreakdownTooltip.show(line, r, container)),
 						line.addEventListener("mouseleave", DamageBreakdownTooltip.scheduleClose)),
-					content.append(rank, icon, name, stats),
+					content.append(rank, icon2, name, stats),
 					line.appendChild(content),
 					container.appendChild(line));
 			}),
@@ -36746,8 +37133,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				((BOSS_COLOR = "#FF3F34"),
 					(langText2 = (zh, en) => (Settings.getLanguage() === "en" ? en : zh)),
 					(formatRating = (value) => {
-						let number3 = Number(value);
-						return Number.isFinite(number3) ? String(Number(number3.toFixed(2))) : "—";
+						let number2 = Number(value);
+						return Number.isFinite(number2) ? String(Number(number2.toFixed(2))) : "—";
 					}));
 				((DamageBreakdownTooltip = /* @__PURE__ */ (() => {
 					let popup = null,
@@ -36843,7 +37230,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 									});
 								rank.textContent = String(index + 1) + ".";
 								let itemLabel = item.label || DamageSources.label(item.source),
-									icon =
+									icon2 =
 										item.source === "damage-credit"
 											? el("span", {
 													fontSize: "16px",
@@ -36852,8 +37239,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 													color: "#ebceff",
 												})
 											: iconElement(item.icon || DamageSources.icon(item.source, row.name), itemLabel);
-								(item.source === "damage-credit" && (icon.textContent = "+"),
-									Object.assign(icon.style, {
+								(item.source === "damage-credit" && (icon2.textContent = "+"),
+									Object.assign(icon2.style, {
 										width: "20px",
 										height: "20px",
 										objectFit: "contain",
@@ -36875,7 +37262,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 									whiteSpace: "nowrap",
 								});
 								((stats.textContent = formatDamage(item.value) + "（" + formatRate(item.ps) + " " + (row.breakdownRateLabel || "DPS") + "，" + (Number(item.pct) || 0).toFixed(1) + "%）"),
-									content.append(rank, icon, label, stats),
+									content.append(rank, icon2, label, stats),
 									line.append(bar, content),
 									popup.appendChild(line));
 							}),
@@ -37531,16 +37918,16 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 										let source = String(nextContent || "");
 										if (!source) return !1;
 										if (!(source.startsWith("data:image/") || /\.svg(?:\?[^#]*)?#[^#]+$/i.test(source))) return ((button.textContent = source), (button._icon = null), !0);
-										let icon = iconElement(source, "");
+										let icon2 = iconElement(source, "");
 										return (
-											Object.assign(icon.style, {
+											Object.assign(icon2.style, {
 												width: "17px",
 												height: "17px",
 												objectFit: "contain",
 												pointerEvents: "none",
 											}),
-											(button._icon = icon),
-											button.replaceChildren(icon),
+											(button._icon = icon2),
+											button.replaceChildren(icon2),
 											!0
 										);
 									}),
@@ -38404,8 +38791,8 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 										alignItems: "center",
 										gap: "4px",
 									}),
-									icon = iconElement(ClassSystem.get(p.name).icon, ClassSystem.get(p.name).label);
-								Object.assign(icon.style, {
+									icon2 = iconElement(ClassSystem.get(p.name).icon, ClassSystem.get(p.name).label);
+								Object.assign(icon2.style, {
 									width: "15px",
 									height: "15px",
 									objectFit: "contain",
@@ -38413,7 +38800,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								let nameEl = el("span", { color: "#e8eaf6" });
 								nameEl.textContent = p.name;
 								let statsEl = el("span", { opacity: ".7", marginLeft: "auto" });
-								((statsEl.textContent = formatRate(p.dps || 0) + langText4("/秒 · ", "/s · ") + formatDamage(p.damage || 0) + " (" + pct + "%)"), pLine.append(icon, nameEl, statsEl), block.appendChild(pLine));
+								((statsEl.textContent = formatRate(p.dps || 0) + langText4("/秒 · ", "/s · ") + formatDamage(p.damage || 0) + " (" + pct + "%)"), pLine.append(icon2, nameEl, statsEl), block.appendChild(pLine));
 							}),
 								container.appendChild(block));
 						});

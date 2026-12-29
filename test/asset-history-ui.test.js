@@ -253,11 +253,15 @@ test("visible four-tab character bar wins over hidden five-tab bars and remounts
       shell.querySelector("#loadout"),
     );
     assert.equal(tabs[1].previousElementSibling, tabs[0]);
-    for (const tab of tabs) {
-      const panel = document.getElementById(tab.getAttribute("aria-controls"));
-      assert.equal(panel.parentElement, shell);
-      assert.equal(document.querySelectorAll("#" + panel.id).length, 1);
-    }
+    const panel = document.getElementById(
+      tabs[0].getAttribute("aria-controls"),
+    );
+    assert.equal(panel.parentElement, shell);
+    assert.equal(document.querySelectorAll("#" + panel.id).length, 1);
+    assert.equal(
+      tabs[1].getAttribute("aria-controls"),
+      "mwitools-procurement-host",
+    );
   }
   check(mobile);
   mobile.setAttribute("aria-hidden", "true");
@@ -309,7 +313,7 @@ test("Planning alone recovers after a partial tab redraw and changing the visibl
   assert.equal(document.querySelector("#mwitools-asset-history-tab"), null);
 });
 
-test("规划 mounts beside P/L and keeps icon pickers stable during updates", async () => {
+test("Planning shares the drawer with procurement, edits goals, and leaves native tabs open", async () => {
   document.body.replaceChildren();
   intervals.clear();
   const shell = gameShell();
@@ -373,191 +377,109 @@ test("规划 mounts beside P/L and keeps icon pickers stable during updates", as
   assert.ok(assetTab);
   assert.ok(planningTab);
   assert.equal(planningTab.previousElementSibling, assetTab);
-  planningTab.click();
-  await settleDom();
-  const panel = document.querySelector("#mwitools-planning-panel");
-  assert.equal(document.querySelector("#mwitools-planning-tab"), planningTab);
-  assert.equal(panel.hidden, false);
-  const search = panel.querySelector(".planning-search-input");
-  search.focus();
-  search.dispatchEvent(new window.Event("input", { bubbles: true }));
-  const results = panel.querySelector(
-    ".planning-search-wrap .planning-results",
-  );
-  assert.equal(results.dataset.open, "true");
-  assert.match(
-    results.querySelector(".planning-option-icon").innerHTML,
-    /items_sprite/,
-  );
-  assert.equal(results.querySelectorAll(".planning-option").length, 1);
-  assert.match(results.textContent, /钉子/);
-  assert.doesNotMatch(results.textContent, /Board/);
-
-  runtime.api.procurement.emit("inventory:change", {});
-  await settleDom();
-  assert.equal(panel.querySelector(".planning-search-input"), search);
-  assert.equal(results.dataset.open, "true");
-
-  panel.querySelector(".planning-picker-button").click();
-  const houseResults = panel.querySelector(
-    ".planning-house-wrap .planning-results",
-  );
-  assert.equal(houseResults.dataset.open, "true");
-  assert.match(
-    houseResults.querySelector(".planning-option-icon").innerHTML,
-    /skills_sprite/,
-  );
-  assert.match(houseResults.textContent, /工作室/);
-  houseResults.querySelector(".planning-option").click();
-  const level = panel.querySelector(".planning-level-select");
-  level.value = "8";
-  runtime.api.procurement.emit("inventory:change", {});
-  await settleDom();
-  assert.equal(level.value, "8");
-  panel
-    .querySelector(".planning-house-wrap")
-    .closest(".planning-add-card")
-    .querySelector(".planning-primary")
-    .click();
-  await settleDom();
-  assert.equal(
-    panel.querySelector(".planning-goal input[type=number]").value,
-    "8",
-  );
-  assert.equal(panel.querySelector(".planning-goal-name"), null);
-  assert.equal(panel.querySelector(".planning-goal-icon").title, "工作室");
-
-  const targets = panel.querySelector('[data-page="targets"]');
-  const list = panel.querySelector('[data-page="list"]');
-  assert.equal(targets.hidden, false);
-  assert.equal(list.hidden, true);
-  const beforeCalculation =
-    runtime.api.planning.getDiagnostics().calculationCount;
-  const goalTarget = panel.querySelector(".planning-goal input[type=number]");
-  goalTarget.value = "7";
-  goalTarget.dispatchEvent(new window.Event("change", { bubbles: true }));
-  await settleDom();
-  assert.equal(
-    runtime.api.planning.getDiagnostics().calculationCount,
-    beforeCalculation,
-  );
-  const decisionStage = targets.querySelector(".planning-stage");
-  let pageScrollCalls = 0;
-  decisionStage.scrollIntoView = () => {
-    pageScrollCalls += 1;
+  const host = document.createElement("section");
+  document.body.append(host);
+  const opens = [];
+  runtime.api.openUnifiedPanel = (...args) => {
+    opens.push(args);
+    runtime.api.renderUnifiedGoals(host);
   };
-  panel.scrollTop = 40;
-  shell.scrollTop = 87;
-  panel.getBoundingClientRect = () => ({ top: 100 });
-  decisionStage.getBoundingClientRect = () => ({ top: 300 });
-  targets.querySelector(".planning-calculate-bar .planning-primary").click();
-  assert.equal(targets.hidden, false);
-  assert.equal(list.hidden, true);
-  assert.equal(pageScrollCalls, 0);
-  assert.equal(panel.scrollTop, 232);
-  assert.equal(shell.scrollTop, 87);
+  planningTab.click();
+  assert.deepEqual(opens, [["plans", true]]);
+  assert.equal(document.getElementById("mwitools-planning-panel"), null);
+  assert.equal(shell.querySelector("section").hidden, false);
   assert.equal(
-    runtime.api.planning.getDiagnostics().calculationCount,
-    beforeCalculation + 1,
+    planningTab.getAttribute("aria-controls"),
+    "mwitools-procurement-host",
   );
-  assert.equal(decisionStage.hidden, false);
-  assert.match(decisionStage.textContent, /第 2 步：选择制作方式/);
-  assert.doesNotMatch(decisionStage.textContent, /预计次数|单次/);
-  const decisionSection = decisionStage.querySelector(".planning-section");
-  runtime.api.procurement.emit("inventory:change", {});
-  runtime.api.procurement.emit("plan:change", {});
-  await settleDom();
-  assert.equal(decisionStage.hidden, false);
+  const click = (selector) => host.querySelector(selector).click();
+  const change = (el, value) => {
+    el.value = value;
+    el.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  };
+  click("[data-action=house]");
+  const input = host.querySelector(".up-amount");
+  assert.equal(input.min, "6");
+  assert.equal(input.max, "8");
+  input.value = "7";
+  runtime.api.renderUnifiedGoals(host);
+  assert.equal(host.querySelector(".up-amount"), input);
+  click(".up-main");
+  assert.equal(host.querySelector("[data-target]").value, "7");
+  assert.match(host.querySelector(".up-caption").textContent, /工作室/);
   assert.equal(
-    decisionStage.querySelector(".planning-section"),
-    decisionSection,
+    runtime.api.procurement.getCartItem("/items/board").quantity,
+    12345,
   );
-
-  panel.scrollTop = 410;
-  shell.scrollTop = 93;
-  const stepThreeButton = decisionStage.querySelector(
-    ".planning-calculate-bar .planning-primary",
-  );
-  stepThreeButton.focus();
-  stepThreeButton.click();
-  assert.equal(targets.hidden, true);
-  assert.equal(list.hidden, false);
-  assert.equal(panel.scrollTop, 0);
-  assert.equal(shell.scrollTop, 93);
-  assert.notEqual(document.activeElement, stepThreeButton);
   assert.equal(
-    runtime.api.planning.getDiagnostics().calculationCount,
-    beforeCalculation + 2,
+    host.querySelector("select[data-material]").dataset.material,
+    "/items/nail",
   );
-  assert.ok(list.querySelector(".planning-section"));
-  assert.equal(list.querySelector(".planning-step"), null);
-  assert.match(
-    list.querySelector(".planning-material summary strong").textContent,
-    /12,345/,
-  );
-  assert.doesNotMatch(
-    list.querySelector(".planning-material summary strong").textContent,
-    /[KMB]/,
-  );
-
-  panel.querySelector('[data-route="targets"]').click();
-  assert.equal(decisionStage.hidden, false);
-  const updatesBeforeIdleMutations = planningUi.getDiagnostics().updateCount;
-  const nativeContent = shell.querySelector("section");
-  nativeContent.classList.add("game-frame-tick");
-  nativeContent.classList.remove("game-frame-tick");
-  runtime.dispatchMessage({ type: "items_updated", endCharacterItems: [] });
-  await settleDom();
-  assert.equal(decisionStage.hidden, false);
+  change(host.querySelector("select[data-material]"), "buy");
   assert.equal(
-    planningUi.getDiagnostics().updateCount,
-    updatesBeforeIdleMutations,
+    runtime.api.procurement.getCartItem("/items/nail").quantity,
+    12345,
   );
-  const materialSnapshot = list.querySelector(".planning-section");
-  goalTarget.value = "6";
-  goalTarget.dispatchEvent(new window.Event("change", { bubbles: true }));
-  await settleDom();
-  assert.equal(decisionStage.hidden, true);
-  assert.equal(list.querySelector(".planning-section"), materialSnapshot);
+  click("[data-action=house]");
+  change(host.querySelector(".up-default select"), "single");
+  click(".up-main");
+  assert.equal(runtime.api.planning.getDefaultPolicy("house"), "single");
+  assert.equal(host.querySelector("[data-policy]").value, "chain");
+  assert.equal(host.querySelector("select[data-material]").value, "buy");
+  change(host.querySelector("[data-target]"), 6);
   assert.equal(
-    runtime.api.planning.getDiagnostics().calculationCount,
-    beforeCalculation + 2,
+    runtime.api.procurement.getCartItem("/items/nail").quantity,
+    10000,
   );
-
+  click("[data-enabled]");
+  assert.equal(runtime.api.procurement.getCartItem("/items/nail"), null);
+  let picked;
+  runtime.api.pickUnifiedItem = ({ onSelect, filter }) => {
+    assert.equal(filter("/items/nail"), true);
+    picked = true;
+    onSelect("/items/nail");
+  };
+  click("[data-action=craft]");
+  assert.ok(picked);
+  assert.equal(host.querySelector(".up-default").hidden, true);
+  change(host.querySelector(".up-mode"), "item");
+  assert.equal(host.querySelector(".up-default").hidden, false);
+  change(host.querySelector(".up-mode"), "craft");
+  host.querySelector(".up-amount").value = "10";
+  click(".up-main");
+  assert.equal(
+    runtime.api.procurement.getCartItem("/items/board").quantity,
+    10,
+  );
+  assert.equal(host.querySelectorAll(".up-goal").length, 2);
+  host.querySelectorAll("[data-action=up]")[1].click();
+  assert.equal(runtime.api.planning.getGoals()[0].targetHrid, "/items/nail");
+  const train = document.createElement("div");
+  runtime.api.renderUnifiedTrain(train);
+  assert.equal(train.querySelectorAll(".up-stop").length, 1);
+  let starts = 0;
+  runtime.api.startUnifiedTrain = (steps) => {
+    starts += steps[0].actionCount;
+  };
+  train.querySelector("[data-action=start]").click();
+  assert.equal(starts, 10);
+  delete runtime.api.startUnifiedTrain;
+  click("[data-action=remove]");
+  assert.equal(runtime.api.planning.getGoals().length, 1);
+  delete runtime.api.openUnifiedPanel;
+  delete runtime.api.pickUnifiedItem;
   planningUi.destroy();
   planningScope.cleanup();
-
   runtime.config.isZH = false;
-  const englishScope = runtime.createCleanupScope();
-  const englishUi = createPlanningUi({ scope: englishScope });
-  document.querySelector("#mwitools-planning-tab").click();
-  await settleDom();
-  const englishPanel = document.querySelector("#mwitools-planning-panel");
-  assert.match(
-    englishPanel.querySelector(".planning-picker-copy").textContent,
-    /工作室/,
+  const english = document.createElement("section");
+  runtime.api.renderUnifiedGoals(english);
+  assert.equal(
+    english.querySelector("[data-action=craft]").textContent,
+    "＋ Craft",
   );
-  assert.deepEqual(
-    [...englishPanel.querySelectorAll(".planning-policy-switch button")]
-      .slice(0, 3)
-      .map((button) => button.textContent),
-    ["Full chain", "One step", "Buy"],
-  );
-  assert.match(
-    document.querySelector("#mwitools-planning-style").textContent,
-    /white-space:nowrap/,
-  );
-  assert.doesNotMatch(
-    document.querySelector("#mwitools-planning-style").textContent,
-    /\.planning-add-title\{align-items:flex-start;flex-direction:column\}/,
-  );
-  assert.match(
-    document.querySelector("#mwitools-planning-style").textContent,
-    /@media\(max-width:420px\).*\.planning-add-title\{display:grid/,
-  );
-  englishUi.destroy();
-  englishScope.cleanup();
+  assert.match(english.textContent, /Full chain/);
   runtime.config.isZH = true;
+  host.remove();
   assetUi.destroy();
   assetScope.cleanup();
 });
@@ -1124,8 +1046,7 @@ test("mobile Planning defers its editor through responsive layout churn", async 
     const planningTab = document.querySelector("#mwitools-planning-tab");
     const planningPanel = document.querySelector("#mwitools-planning-panel");
     assert.ok(planningTab);
-    assert.equal(planningUi.getDiagnostics().panelMounted, false);
-    assert.equal(planningPanel.childElementCount, 0);
+    assert.equal(planningPanel, null);
     assert.equal(craftableChecks, 0);
 
     for (let index = 0; index < 50; index += 1) {
@@ -1133,13 +1054,18 @@ test("mobile Planning defers its editor through responsive layout churn", async 
     }
     await settleDom();
     assert.equal(document.querySelectorAll("#mwitools-planning-tab").length, 1);
-    assert.equal(planningUi.getDiagnostics().panelMounted, false);
+    assert.equal(document.getElementById("mwitools-planning-panel"), null);
     assert.equal(craftableChecks, 0);
 
+    let count = 0;
+    runtime.api.openUnifiedPanel = (tab) => {
+      assert.equal(tab, "plans");
+      count++;
+    };
     planningTab.click();
-    assert.equal(planningUi.getDiagnostics().panelMounted, true);
-    assert.ok(planningPanel.childElementCount > 0);
-    assert.ok(craftableChecks > 0);
+    assert.equal(count, 1);
+    assert.equal(craftableChecks, 0);
+    delete runtime.api.openUnifiedPanel;
   } finally {
     planningUi?.destroy();
     planningScope.cleanup();

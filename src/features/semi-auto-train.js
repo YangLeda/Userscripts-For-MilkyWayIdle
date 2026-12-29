@@ -185,8 +185,9 @@ function renderActiveIndicator() {
     indicator.type = "button";
     indicator.addEventListener("click", () => {
       if (!activeTrain) return;
-      goToCurrentStep();
-      showTrainDetail(activeTrain, activeTrain.index);
+      if (activeTrain.unified) returnToUnifiedTrain();
+      else goToCurrentStep();
+      if (activeTrain) showTrainDetail(activeTrain, activeTrain.index);
     });
     document.body.appendChild(indicator);
   }
@@ -236,10 +237,16 @@ export function showTrainDetail(plan, currentIndex = null) {
   box.appendChild(close);
   if (activeTrain && currentIndex !== null) {
     box.appendChild(
-      createButton(t("取消火车", "Cancel train"), "cancel", () => {
-        cancelTrain(t("用户取消", "Cancelled by user"));
-        closeDetail();
-      }),
+      createButton(
+        activeTrain.unified
+          ? t("停止火车", "Stop train")
+          : t("取消火车", "Cancel train"),
+        "cancel",
+        () => {
+          cancelTrain(t("用户取消", "Cancelled by user"));
+          closeDetail();
+        },
+      ),
     );
   }
   modal.appendChild(box);
@@ -567,6 +574,7 @@ function clearTrainStepListeners() {
 
 function clearTrainListeners() {
   clearTrainStepListeners();
+  activeTrain?.unsubscribeRoute?.();
   document.removeEventListener("click", watchQueueSubmission, true);
 }
 
@@ -645,6 +653,14 @@ export function addCurrentTrainStepToCart(
       t("商店站点无需加入市场购物车", "Shop stops do not use the market cart"),
     );
     return { ok: false, added: 0, skipped: 0 };
+  }
+  if (activeTrain.unified) {
+    // The cart already represents *all* selected goals. Reconcile that
+    // projection rather than turning a stop's requirements into extras.
+    runtime.api.planning.recalculate();
+    activeTrain.cartStepIndexes.add(currentIndex);
+    runtime.api.openUnifiedPanel?.("cart", false);
+    return { ok: true, added: 0, skipped: 0 };
   }
   const count = usePlannedCount
     ? (plannedStepCount() ?? activeStepCount(context))
@@ -730,6 +746,7 @@ export function setTrainAutoCart(enabled, context = panelContext()) {
 
 function advanceTrain() {
   if (!activeTrain) return;
+  if (activeTrain.unified) return refreshUnifiedTrain();
   clearQueueConfirmation();
   clearTrainStepListeners();
   if (activeTrain.index >= activeTrain.steps.length - 1) {
@@ -785,25 +802,34 @@ export function notifyCurrentTrainStepQueued(context = panelContext()) {
   ) {
     return false;
   }
-  activeStepCount(context);
+  if (!train.unified) activeStepCount(context);
   clearQueueConfirmation();
   // The native click can open a loadout chooser or fail to create an action.
   const before = matchingQueuedActions(step.actionHrid);
   const unsubscribe = runtime.onMessage("actions_updated", (payload) => {
     if (!Array.isArray(payload.endCharacterActions)) return;
     const after = matchingQueuedActions(step.actionHrid);
-    const confirmed = payload.endCharacterActions.some((action) => {
-      if (action?.id == null || action.isDone === true) return false;
-      const id = String(action.id);
-      return (
-        after.has(id) && (!before.has(id) || after.get(id) > before.get(id))
-      );
-    });
-    if (!confirmed) return;
+    let accepted = 0;
+    const updates = new Set(
+      payload.endCharacterActions
+        .filter((action) => action?.id != null && action.isDone !== true)
+        .map((action) => String(action.id)),
+    );
+    for (const id of updates) {
+      const limit = after.get(id);
+      const previous = before.get(id) ?? 0;
+      if (limit > previous) accepted += limit - previous;
+      else if (after.has(id) && !before.has(id) && !limit)
+        accepted += step.count;
+    }
+    if (!accepted) return;
     clearQueueConfirmation();
+    // Unified trains reconcile the whole accepted queue once per frame.
+    // A shorter submission or a change to another stop can alter the route.
+    if (train.unified) return;
     setTimeout(() => {
-      if (activeTrain === train && train.steps[train.index] === step)
-        advanceTrain();
+      if (activeTrain !== train || train.steps[train.index] !== step) return;
+      advanceTrain();
     }, 0);
   });
   const timeout = setTimeout(() => {
@@ -823,13 +849,22 @@ function wirePanel(context) {
   if (!activeTrain) return;
   const step = activeTrain.steps[activeTrain.index];
   if (step.kind === "shop" || context.actionHrid !== step.actionHrid) return;
-  if (activeTrain.readyActionHrid !== step.actionHrid) {
+  if (
+    activeTrain.readyActionHrid !== step.actionHrid ||
+    activeTrain.readyInput !== context.input
+  ) {
     activeTrain.readyActionHrid = step.actionHrid;
+    activeTrain.readyInput = context.input;
     if (Number.isFinite(step.count) && step.count > 0) {
       setTimeout(() => {
         if (activeTrain?.steps?.[activeTrain.index] !== step) return;
         const latest = panelContext();
-        if (latest?.actionHrid === step.actionHrid)
+        if (
+          latest?.actionHrid === step.actionHrid &&
+          latest.input === context.input &&
+          runtime.api.trainPlanning.parseTrainCount(latest.input.value) !==
+            step.count
+        )
           setInput(latest.input, step.count);
       }, 100);
     }
@@ -853,7 +888,8 @@ function wirePanel(context) {
 function watchShopStep(step) {
   if (!activeTrain || activeTrain.inventoryUnsubscribe) return;
   const owned = runtime.api.procurement.getInventoryCount(step.outputHrid, 0);
-  const target = owned + Math.max(0, Number(step.count) || 0);
+  const target =
+    owned + Math.max(0, Number(step.count) || 0) * (step.outputCount ?? 1);
   if (target <= owned) {
     advanceTrain();
     return;
@@ -881,6 +917,7 @@ function watchShopStep(step) {
 
 function goToCurrentStep() {
   if (!activeTrain) return;
+  activeTrain.readyActionHrid = "";
   const step = activeTrain.steps[activeTrain.index];
   const navigated =
     step.kind === "shop"
@@ -890,9 +927,176 @@ function goToCurrentStep() {
     cancelTrain(t("无法打开下一站", "Could not open the next stop"));
     return;
   }
+  if (activeTrain?.unified) runtime.api.procurement.emit("train:navigate");
   if (step.kind === "shop") watchShopStep(step);
   resetTrainTimeout();
   scheduleScan();
+}
+
+function emitTrainChange() {
+  runtime.api.procurement.emit("train:change", getUnifiedTrainState());
+}
+
+export function getUnifiedTrainState() {
+  return activeTrain?.unified ? getTrainState() : null;
+}
+
+export function stopUnifiedTrain() {
+  return activeTrain?.unified ? cancelTrain() : false;
+}
+
+export function returnToUnifiedTrain() {
+  return refreshUnifiedTrain({ returning: true });
+}
+
+export function startUnifiedTrain(
+  steps = runtime.api.planning.calculate().steps,
+  options = {},
+) {
+  if (runtime.settings.settingsMap.semiAutoTrain?.isTrue === false) {
+    showToast(t("请先启用半自动火车", "Enable the semi-automatic train first"));
+    return false;
+  }
+  const plan = runtime.api.planning?.getResult?.();
+  if (steps === plan?.steps && plan.warnings?.length) {
+    const warnings = plan.warnings;
+    return startTrain({
+      cycle: warnings.some((w) => w.type === "cycle"),
+      truncated: warnings.some((w) => w.type === "truncated"),
+      unavailableOutputs: warnings
+        .filter((w) => w.type === "unavailable")
+        .map((w) => w.itemHrid),
+    });
+  }
+  const stops = runtime.api.trainPlanning.unifiedTrainStops(steps);
+  if (!stops.length) {
+    stopUnifiedTrain();
+    showToast(
+      steps.length
+        ? t("所需制作已在游戏队列中", "All planned actions are already queued")
+        : t("暂无需要制作的步骤", "There are no production steps to queue"),
+    );
+    return false;
+  }
+  return startTrain({ unified: true, steps: stops }, options);
+}
+
+function sameStop(a, b) {
+  return a.actionHrid === b.actionHrid && a.shopHrid === b.shopHrid;
+}
+
+function refreshUnifiedTrain({ returning = false, edited = false } = {}) {
+  const train = activeTrain;
+  if (!train?.unified) return false;
+  const updated = runtime.api.planning.calculate();
+  const pending = runtime.api.trainPlanning.unifiedTrainStops(updated.steps);
+  if (!pending.length || updated.warnings?.length) {
+    if (edited || updated.warnings?.length) stopUnifiedTrain();
+    else finishTrain();
+    return false;
+  }
+  const current = train.steps[train.index];
+  const next = pending[0];
+  const changed = !sameStop(current, next);
+  const refill = changed || current.count !== next.count;
+  const resized = train.steps.length - train.index !== pending.length;
+  // A canceled or shortened action can put an earlier stop back on the
+  // route. Keep the visited prefix for display, never a duplicate stop.
+  const visited = edited
+    ? []
+    : train.steps
+        .slice(0, train.index + 1)
+        .filter((step) => !pending.some((stop) => sameStop(step, stop)));
+  if (changed) clearQueueConfirmation();
+  if (refill) {
+    train.readyActionHrid = "";
+    train.autoCartPendingIndex = null;
+  } else {
+    // Preserve the current input, its delayed prefill and any manual edit.
+    Object.assign(current, next);
+    pending[0] = current;
+  }
+  train.index = visited.length;
+  train.steps = [...visited, ...pending];
+  if (changed || pending.length > 1) train.arrivalShown = false;
+  renderActiveIndicator();
+  if (returning || changed || (refill && next.kind === "shop")) {
+    clearTrainStepListeners();
+    goToCurrentStep();
+  } else if (refill || edited || resized) {
+    resetTrainTimeout();
+    scheduleScan();
+  }
+  if (activeTrain === train) emitTrainChange();
+  return activeTrain === train;
+}
+
+function watchUnifiedRoute() {
+  // Progress, inventory, and queue messages may arrive in different order.
+  // Read the final projection after all handlers in this frame have run.
+  let edited = false;
+  const scheduler = createFrameScheduler(() => {
+    refreshUnifiedTrain({ edited });
+    edited = false;
+  });
+  const subscriptions = [
+    runtime.onMessage("actions_updated", scheduler.schedule),
+    runtime.onMessage("action_completed", scheduler.schedule),
+    runtime.api.procurement.on("inventory:change", scheduler.schedule),
+    runtime.api.procurement.on("plan:change", scheduler.schedule),
+    runtime.api.procurement.on("planning:change", ({ reason }) => {
+      if (reason === "load") {
+        stopUnifiedTrain();
+        return;
+      }
+      if (["goal", "node-policy", "legacy-policy", "order"].includes(reason))
+        edited = true;
+      scheduler.schedule();
+    }),
+  ];
+  return () => {
+    scheduler.cancel();
+    for (const unsubscribe of subscriptions) unsubscribe();
+  };
+}
+
+function currentCraftGoal(actionHrid) {
+  return runtime.api.planning
+    ?.getGoals?.()
+    .find(
+      (goal) =>
+        goal.kind === "craft" &&
+        goal.actionHrid === actionHrid &&
+        goal.progress < goal.target,
+    );
+}
+
+function includedInRoute(actionHrid) {
+  return runtime.api.planning
+    ?.getResult?.()
+    ?.steps?.some(
+      (step) => step.kind === "production" && step.id === actionHrid,
+    );
+}
+
+function startFromProduction(context) {
+  const planning = runtime.api.planning;
+  if (!planning?.addCraftGoal) return startTrain(idlePlan(context));
+  const goal = currentCraftGoal(context.actionHrid);
+  if (goal) {
+    if (!goal.enabled) planning.updateGoal(goal.id, { enabled: true });
+  } else if (!includedInRoute(context.actionHrid)) {
+    // Returning at a shared intermediate stop must not create a new
+    // top-level goal for the same amount of that ingredient.
+    const count = runtime.api.trainPlanning.parseTrainCount(
+      context.input.value,
+    );
+    if (!count || !planning.addCraftGoal(context.actionHrid, count))
+      return false;
+  }
+  const result = planning.calculate();
+  runtime.api.openUnifiedPanel?.("train", false);
+  return startUnifiedTrain(result.steps);
 }
 
 export function startTrain(plan, options = {}) {
@@ -959,15 +1163,18 @@ export function startTrain(plan, options = {}) {
     navigateAction: options.navigateAction,
     navigateShop: options.navigateShop,
   };
+  if (activeTrain.unified) activeTrain.unsubscribeRoute = watchUnifiedRoute();
   // The native loadout selector can replace the action panel before a rescan.
   document.addEventListener("click", watchQueueSubmission, true);
   renderActiveIndicator();
   goToCurrentStep();
-  return true;
+  if (activeTrain?.unified) emitTrainChange();
+  return Boolean(activeTrain);
 }
 
 export function cancelTrain(reason = "") {
   if (!activeTrain) return false;
+  const unified = activeTrain.unified;
   navigationRequestId += 1;
   clearQueueConfirmation();
   clearTrainListeners();
@@ -976,12 +1183,14 @@ export function cancelTrain(reason = "") {
   closeDetail();
   renderActiveIndicator();
   scheduleScan();
+  if (unified) emitTrainChange();
   if (reason) showToast(`${t("火车已停止：", "Train stopped: ")}${reason}`);
   return true;
 }
 
 export function finishTrain() {
   if (!activeTrain) return false;
+  const unified = activeTrain.unified;
   navigationRequestId += 1;
   clearQueueConfirmation();
   clearTrainListeners();
@@ -990,7 +1199,15 @@ export function finishTrain() {
   closeDetail();
   renderActiveIndicator();
   scheduleScan();
-  showToast(t("火车已完成", "Train completed"));
+  if (unified) emitTrainChange();
+  showToast(
+    unified
+      ? t(
+          "火车引导结束，已入队行动将继续执行",
+          "Train guidance finished. Queued actions will keep running.",
+        )
+      : t("火车已完成", "Train completed"),
+  );
   return true;
 }
 
@@ -1041,6 +1258,12 @@ function renderControls(context) {
     (runningStep?.kind === "shop" ||
       context.actionHrid === runningStep?.actionHrid);
   const plan = activeTrain ?? idlePlan(context);
+  const resume =
+    !activeTrain &&
+    Boolean(
+      currentCraftGoal(context.actionHrid) ||
+      includedInRoute(context.actionHrid),
+    );
   const shouldShow =
     relevantRunningPanel || (!activeTrain && plan?.steps?.length >= 1);
   let controls = host.querySelector(`:scope > .${CONTROL_CLASS}`);
@@ -1055,6 +1278,8 @@ function renderControls(context) {
     plan.steps.length,
     runningStep?.kind ?? "",
     activeTrain?.autoCartEnabled ?? false,
+    activeTrain?.unified ?? false,
+    resume,
     plan?.hasExplicitCount !== false,
     context.actionHrid,
     runtime.config.isZH,
@@ -1065,11 +1290,16 @@ function renderControls(context) {
   controls.className = CONTROL_CLASS;
   controls.dataset.signature = signature;
   controls.appendChild(
-    createButton(t("📋 详情", "📋 Details"), "detail", () =>
-      showTrainDetail(plan, activeTrain?.index ?? null),
-    ),
+    createButton(t("📋 详情", "📋 Details"), "detail", () => {
+      if (resume && runtime.api.openUnifiedPanel) {
+        runtime.api.openUnifiedPanel("train", true);
+        return;
+      }
+      const detail = activeTrain ?? idlePlan(context);
+      if (detail) showTrainDetail(detail, activeTrain?.index ?? null);
+    }),
   );
-  if (activeTrain) {
+  if (activeTrain && !activeTrain.unified) {
     const mode = document.createElement("button");
     mode.type = "button";
     mode.className = "mwi-train-cart-mode";
@@ -1087,6 +1317,8 @@ function renderControls(context) {
       setTrainAutoCart(!activeTrain?.autoCartEnabled, context);
     });
     controls.appendChild(mode);
+  }
+  if (activeTrain) {
     const cart = createButton(
       runningStep.kind === "shop"
         ? t("本步无需加购", "No cart items")
@@ -1098,18 +1330,20 @@ function renderControls(context) {
     controls.appendChild(cart);
     controls.appendChild(
       createButton(
-        `🛑 ${t("取消火车", "Cancel train")} (${activeTrain.index + 1}/${activeTrain.steps.length})`,
+        `🛑 ${activeTrain.unified ? t("停止火车", "Stop train") : t("取消火车", "Cancel train")} (${activeTrain.index + 1}/${activeTrain.steps.length})`,
         "cancel",
         () => cancelTrain(t("用户取消", "Cancelled by user")),
       ),
     );
   } else {
     const start = createButton(
-      `🚂 ${t("开始火车", "Start train")} (${plan.steps.length === 1 ? t("单站计划", "Single stop") : `${plan.steps.length}${t("步", " stops")}`})`,
+      resume
+        ? t("🚂 继续火车", "🚂 Resume train")
+        : `🚂 ${t("开始火车", "Start train")} (${plan.steps.length === 1 ? t("单站计划", "Single stop") : `${plan.steps.length}${t("步", " stops")}`})`,
       "start",
-      () => startTrain(idlePlan(context)),
+      () => startFromProduction(context),
     );
-    start.disabled = plan.hasExplicitCount === false;
+    start.disabled = !resume && plan.hasExplicitCount === false;
     if (start.disabled) {
       start.title = t("请先填写生产数量", "Enter a production count first");
     }
@@ -1180,6 +1414,18 @@ runtime.features.register({
     };
     scope.event(document, "input", scheduleForProductionInput, true);
     scope.event(document, "change", scheduleForProductionInput, true);
+    scope.add(runtime.api.procurement.on("planning:change", scheduleScan));
+    // Editing the game queue outside the train also changes the "queued"
+    // labels. An active unified train publishes its own updated route.
+    scope.add(
+      runtime.onMessage("actions_updated", () => {
+        if (
+          !activeTrain?.unified &&
+          runtime.api.planning?.getResult?.()?.steps?.length
+        )
+          emitTrainChange();
+      }),
+    );
     scope.add(() => {
       clearTimeout(observerTimer);
       observerTimer = null;
@@ -1191,6 +1437,10 @@ runtime.features.register({
 });
 
 Object.assign(runtime.api, {
+  startUnifiedTrain,
+  stopUnifiedTrain,
+  getUnifiedTrainState,
+  returnToUnifiedTrain,
   semiAutoTrain: {
     start: startTrain,
     cancel: cancelTrain,
