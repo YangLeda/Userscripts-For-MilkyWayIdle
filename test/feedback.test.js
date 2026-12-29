@@ -429,8 +429,24 @@ test("the shared Ctrl tooltip announcement is red, bold, and underlined", () => 
   scope.cleanup();
 });
 
-test("26.4.28 announces the single-loadout comparison as an important update", () => {
+test("26.4.29 leads with the cart migration and announces multi-goal planning", () => {
   const release = ANNOUNCEMENTS[0];
+  assert.equal(release.version, "26.4.29");
+  assert.equal(release.publishedAt, "2026-12-29");
+  assert.match(release.title.zh, /重要更新/);
+  assert.match(release.title.en, /important update/);
+  assert.equal(release.body.zh.length, release.body.en.length);
+  assert.match(release.body.zh[0], /旧购物车.*清空.*重算.*重新添加额外采购/);
+  assert.match(
+    release.body.en[0],
+    /old cart.*cleared.*recalculated.*extra purchases again/,
+  );
+  assert.match(release.body.zh[1], /多种成品.*合并材料缺口/);
+  assert.match(release.body.en[1], /several goals.*combine material shortages/);
+});
+
+test("26.4.28 announces the single-loadout comparison as an important update", () => {
+  const release = ANNOUNCEMENTS.find(({ version }) => version === "26.4.28");
   assert.equal(release.version, "26.4.28");
   assert.equal(release.publishedAt, "2026-12-24");
   assert.match(release.title.zh, /重要更新/);
@@ -517,7 +533,7 @@ test("26.4.23 announces memory fixes as an important update", () => {
   assert.match(release.body.en.join("\n"), /Background combat.*backlog/);
 });
 
-test("announcement history preserves each release separately through 26.4.28", () => {
+test("announcement history preserves each release separately through 26.4.29", () => {
   const history = ANNOUNCEMENTS.slice(
     ANNOUNCEMENTS.findIndex(({ version }) => version === "26.4.23"),
   );
@@ -551,6 +567,7 @@ test("announcement history preserves each release separately through 26.4.28", (
   assert.deepEqual(
     ANNOUNCEMENTS.map(({ version }) => version),
     [
+      "26.4.29",
       "26.4.28",
       "26.4.27",
       "26.4.26",

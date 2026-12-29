@@ -91,6 +91,18 @@ test("generated userscript has a single valid metadata block", async () => {
   assert.match(output, /["']\/asset-manifest\.json["']/);
 });
 
+test("CloudFront can rewrite the update prompt URLs along with the metadata", () => {
+  const source = "https://update.greasyfork.org/scripts/494467/MWITools";
+  const target = "https://darbl6xu92arr.cloudfront.net/mwitools";
+  const hosted = output
+    .replaceAll(source + ".meta.js", target + ".meta.js")
+    .replaceAll(source + ".user.js", target + ".user.js");
+  assert.equal(hosted.includes(source), false);
+  const script = hosted.split("// ==/UserScript==")[1];
+  assert.ok(script.includes(target + ".meta.js"));
+  assert.ok(script.includes(target + ".user.js"));
+});
+
 test("generated userscript is standalone JavaScript", () => {
   assert.doesNotMatch(output, /sourceMappingURL=/);
   assert.doesNotMatch(

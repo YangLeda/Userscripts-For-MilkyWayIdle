@@ -5,7 +5,11 @@ const MANIFEST_URL =
   "https://raw.githubusercontent.com/YangLeda/Userscripts-For-MilkyWayIdle/main/release-manifest.json";
 const FALLBACK_MANIFEST_URL =
   "https://feedback.43.167.210.211.sslip.io/api/v1/release-manifest";
-const GREASY_FORK = "https://update.greasyfork.org/scripts/494467/MWITools";
+// The CloudFront publish workflow rewrites both full URLs along with the header.
+const UPDATE_URL =
+  "https://update.greasyfork.org/scripts/494467/MWITools.meta.js";
+const DOWNLOAD_URL =
+  "https://update.greasyfork.org/scripts/494467/MWITools.user.js";
 const STYLE_ID = "mwitools-important-update-style";
 const BANNER_ID = "mwitools-important-update-banner";
 
@@ -15,7 +19,7 @@ function t(value) {
 }
 
 function currentVersion() {
-  return String(globalThis.GM_info?.script?.version ?? "26.4.28");
+  return String(globalThis.GM_info?.script?.version ?? "26.4.29");
 }
 
 function isTestBuild() {
@@ -152,7 +156,7 @@ function getImportantUpdateManifest() {
 // Check the version actually available to install. The manifest adds release
 // notes and still works on networks where Greasy Fork metadata is unavailable.
 async function checkForUpdate(readManifest = getImportantUpdateManifest) {
-  const metadata = await fetchText(GREASY_FORK + ".meta.js", {
+  const metadata = await fetchText(UPDATE_URL, {
     Range: "bytes=0-2048",
   }).catch(() => "");
   const version = metadata.match(/^\/\/[ \t]*@version[ \t]+(\S+)/m)?.[1];
@@ -165,7 +169,7 @@ async function checkForUpdate(readManifest = getImportantUpdateManifest) {
 }
 
 function updateDownloadUrl() {
-  return GREASY_FORK + ".user.js";
+  return DOWNLOAD_URL;
 }
 
 function addStyles() {

@@ -1,5 +1,42 @@
 [
   {
+    "id": "26.4.29",
+    "version": "26.4.29",
+    "publishedAt": "2026-12-29",
+    "title": {
+      "zh": "26.4.29 重要更新",
+      "en": "Version 26.4.29 important update"
+    },
+    "body": {
+      "zh": [
+        "升级｜每个角色首次打开新版时，旧购物车的待买数量会清空，材料缺口按库存重算。计划、收藏和备货设置保留。请重新添加额外采购。",
+        "计划｜制作、房屋升级和购物车共用一个面板。连续添加多种成品会合并材料缺口，取消勾选可暂停单项目标的备料。",
+        "火车｜共用的自制步骤会合并，先做前置材料。停止引导会保留目标、进度和已排队的行动。",
+        "购物车｜可搜索并单独加购物品，设置制作后要保留的库存。跳转市场会预填合计数量，购买仍需自己确认。",
+        "购物车布局｜每件物品用两行显示名称、库存、待买数量和小计。点待买数量可编辑常备和额外购买量。",
+        "行动队列｜长名称和次数不再撑宽菜单。每项耗时和总时间最多显示两级单位，满一小时省略秒，满一天省略分和秒。悬停可查看完整内容。",
+        "装备提醒｜新增探索家帽、手环、靴和手套及其精炼版。炼金也会检查手套，已穿同部位的适用生活装备就不再提醒。",
+        "更新提醒｜右下角显示当前版本和新版本。可从原安装渠道更新、稍后再看或只忽略本版。重要更新会附带说明。",
+        "制作｜修改次数时，同配方旧项目预留的材料仍算作可用库存。修复部分材料在库存更新时漏算的问题。",
+        "图标｜跟随当前游戏使用的图标文件，修复星座精华等新物品图标空白的问题。",
+        "资产｜背包里的新品在收到首个有效报价后即可计价。缺少报价和其他估值时，部分可交易成品按完整配方成本估算。星座代币遵循地下城代币设置。"
+      ],
+      "en": [
+        "Upgrade · On each character’s first use, old cart quantities are cleared and recalculated from inventory. Plans, favorites and stock settings stay. Add any previous extra purchases again.",
+        "Planning · Crafting, house upgrades and shopping now share one panel. Add several goals to combine material shortages, or uncheck a goal to pause its supplies.",
+        "Train · Shared crafting steps run once, before the items that need them. Stopping guidance keeps your goals, progress and queued actions.",
+        "Cart · Search for items to buy separately and set the stock to keep after crafting. The market fills in the total quantity and waits for your confirmation.",
+        "Cart layout · Each row shows the item, stock, quantity to buy and subtotal. Select the quantity to edit extra purchases or minimum stock.",
+        "Action queue · Long names and counts no longer widen the menu. Each duration and the total show at most two units, dropping seconds after an hour and minutes after a day. Hover for full details.",
+        "Equipment alerts · Added Explorer’s Hat, Watch, Boots and Gloves, including refined versions. Alchemy now checks gloves too. Any matching skilling gear in the slot clears the alert.",
+        "Update alerts · Compare versions in the bottom right. Update from the same channel, decide later or skip this release. Important updates include release notes.",
+        "Crafting · When editing a quantity, materials reserved for the same recipe remain available in the preview. Fixed missing stacks after inventory updates.",
+        "Icons · The panel now uses the active game’s icon file so Constellation Essence and other new items appear correctly.",
+        "Assets · Inventory picks up a new item’s first valid quote. Tradable products with no other valuation can use a complete recipe cost. Constellation Tokens follow the dungeon token setting."
+      ]
+    }
+  },
+  {
     "id": "26.4.28",
     "version": "26.4.28",
     "publishedAt": "2026-12-24",
@@ -11,34 +48,12 @@
       "zh": [
         "战斗分的五项「头部参考」现在按每个职业的一套实战技能计算，光环和普通技能均为 100 级。",
         "火法改用元素增幅、熔岩爆裂、火焰风暴和火球。锤和火法的这套配置都没有为队友提供治疗，治疗参考值为 0。",
-        "战斗分只调整头部参考。个人评分公式和各职业的满分参照保持不变。",
-        "计划｜制作、房屋升级和购物车共用一个面板。连续添加多种成品会合并材料缺口，取消勾选可暂停单项目标的备料。",
-        "火车｜共用的自制步骤会合并，先做前置材料。停止引导会保留目标、进度和已排队的行动。",
-        "购物车｜可搜索并单独加购物品，设置制作后要保留的库存。跳转市场会预填合计数量，购买仍需自己确认。",
-        "购物车布局｜每件物品用两行显示名称、库存、待买数量和小计。点待买数量可编辑常备和额外购买量。",
-        "行动队列｜长名称和次数不再撑宽菜单。每项耗时和总时间最多显示两级单位，满一小时省略秒，满一天省略分和秒。悬停可查看完整内容。",
-        "装备提醒｜新增探索家帽、手环、靴和手套及其精炼版。炼金也会检查手套，已穿同部位的适用生活装备就不再提醒。",
-        "更新提醒｜右下角显示当前版本和新版本，可打开更新页、稍后再看或只忽略这一个版本。重要更新会附带说明。",
-        "制作｜修改次数时，同配方旧项目预留的材料仍算作可用库存。修复部分材料在库存更新时漏算的问题。",
-        "图标｜跟随当前游戏使用的图标文件，修复星座精华等新物品图标空白的问题。",
-        "资产｜背包里的新品在收到首个有效报价后即可计价。缺少报价和其他估值时，部分可交易成品按完整配方成本估算。星座代币遵循地下城代币设置。",
-        "升级｜每个角色首次使用时会清空旧购物车的待买数量，保留计划、收藏和备货设置，按库存重新计算。请重新添加旧的额外采购。"
+        "本次只调整头部参考。个人评分公式和各职业的满分参照保持不变。"
       ],
       "en": [
         "All five combat scores now use one combat loadout per class for the top reference. The aura and all four regular skills are level 100.",
         "Fire mage now uses Elemental Affinity, Flame Blast, Firestorm and Fireball. The mace and fire mage loadouts heal no teammates, so their healing reference is 0.",
-        "Only the top combat reference has changed. Personal scoring formulas and full-score benchmarks for each class stay the same.",
-        "Planning · Crafting, house upgrades and shopping now share one panel. Add several goals to combine material shortages, or uncheck a goal to pause its supplies.",
-        "Train · Shared crafting steps run once, before the items that need them. Stopping guidance keeps your goals, progress and queued actions.",
-        "Cart · Search for items to buy separately and set the stock to keep after crafting. The market fills in the total quantity and waits for your confirmation.",
-        "Cart layout · Each row shows the item, stock, quantity to buy and subtotal. Select the quantity to edit extra purchases or minimum stock.",
-        "Action queue · Long names and counts no longer widen the menu. Each duration and the total show at most two units, dropping seconds after an hour and minutes after a day. Hover for full details.",
-        "Equipment alerts · Added Explorer’s Hat, Watch, Boots and Gloves, including refined versions. Alchemy now checks gloves too. Any matching skilling gear in the slot clears the alert.",
-        "Update alerts · Compare the installed and latest versions in the bottom right. Open the update page, decide later or skip just this release. Important updates include release notes.",
-        "Crafting · When editing a quantity, materials reserved for the same recipe remain available in the preview. Fixed missing stacks after inventory updates.",
-        "Icons · The panel now uses the active game’s icon file so Constellation Essence and other new items appear correctly.",
-        "Assets · Inventory picks up a new item’s first valid quote. Tradable products with no other valuation can use a complete recipe cost. Constellation Tokens follow the dungeon token setting.",
-        "Upgrade · On each character’s first use, old cart quantities are cleared and recalculated from inventory. Plans, favorites and stock settings stay. Add any previous extra purchases again."
+        "Only the top reference has changed. Personal scoring formulas and full-score benchmarks for each class stay the same."
       ]
     }
   },

@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "latestVersion": "26.4.28",
-  "importantVersion": "26.4.28",
+  "latestVersion": "26.4.29",
+  "importantVersion": "26.4.29",
   "title": {
-    "zh": "MWITools 26.4.28 重要更新",
-    "en": "Important MWITools 26.4.28 update"
+    "zh": "MWITools 26.4.29 重要更新",
+    "en": "Important MWITools 26.4.29 update"
   },
   "message": {
-    "zh": "战斗分的五项头部参考现已统一采用同一套实战技能，修正了锤、火法等职业的治疗参考值。请更新到 26.4.28 并刷新游戏页面。",
-    "en": "All five combat scores now use one combat loadout per class for the top reference. This corrects healing comparisons for mace, fire mage and other classes. Update to 26.4.28 and refresh the game page."
+    "zh": "计划、火车和购物车已整合，多个目标可合并备料。更新前请记下旧购物车的额外采购。更新到 26.4.29 并刷新游戏后，材料缺口会按库存重算，额外采购需重新添加。",
+    "en": "Planning, trains and the cart now combine materials across goals. Note any extra purchases in your old cart before updating. Update to 26.4.29 and refresh the game. Shortages will be recalculated from inventory. Re-add your extra purchases."
   }
 }
