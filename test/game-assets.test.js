@@ -155,3 +155,107 @@ test("asset manifest restores sprite kinds not loaded by the current page", asyn
     globalThis.fetch = previousFetch;
   }
 });
+
+function installStaleManifest(t) {
+  resetGameSpriteSources();
+  const previousResources = resourceEntries;
+  resourceEntries = [
+    { name: "/static/media/items_sprite.current.svg" },
+    { name: "/static/media/items_sprite.stale.svg" },
+  ];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      files: {
+        "items.svg": "/static/media/items_sprite.stale.svg",
+      },
+    }),
+  });
+  const root = document.createElement("div");
+  root.className = "GamePage_gamePage__test";
+  document.body.append(root);
+  t.after(() => {
+    resetGameSpriteSources();
+    root.remove();
+    globalThis.fetch = previousFetch;
+    resourceEntries = previousResources;
+  });
+  return root;
+}
+
+test("native item sprites beat stale manifests and mixed resource timing regardless of the requested item", async (t) => {
+  const game = installStaleManifest(t);
+  game.innerHTML = `<div class="Item_itemContainer__fixture">
+   <div class="Item_item__fixture">
+    <div class="Item_iconContainer__fixture"><svg class="Icon_icon__fixture">
+      <use xlink:href="/static/media/items_sprite.current.svg#coin"></use>
+    </svg></div>
+   </div>
+ </div>`;
+  await loadGameSpriteManifest();
+  scanGameSpriteSources({ force: true });
+  for (const symbol of [
+    "coin",
+    "constellation_essence",
+    "blue_guild_credit",
+    "new_item",
+  ]) {
+    assert.equal(
+      getGameSpriteHref("item", `/items/${symbol}`),
+      `/static/media/items_sprite.current.svg#${symbol}`,
+    );
+  }
+});
+
+test("late native skill-action icons replace fallback sprites once and notify open views", async (t) => {
+  const game = installStaleManifest(t);
+  const events = [];
+  const refresh = (event) =>
+    events.push([
+      event.detail.kind,
+      getGameSpriteHref("items", "/items/constellation_essence"),
+    ]);
+  document.addEventListener("mwitools:game-sprite-change", refresh);
+  t.after(() =>
+    document.removeEventListener("mwitools:game-sprite-change", refresh),
+  );
+  await loadGameSpriteManifest();
+  game.innerHTML = `<div id="mwitools-banner"><div class="Item_iconContainer__fixture"><svg class="Icon_icon__fixture"><use href="/static/media/items_sprite.injected.svg#coin"></use></svg></div></div>
+ <div class="SkillAction_icon__fixture"><svg class="Icon_icon__fixture mwi-icon"><use href="/static/media/items_sprite.custom.svg#coin"></use></svg></div>
+ <svg class="Icon_icon__fixture"><use href="/static/media/items_sprite.other.svg#coin"></use></svg>`;
+  await Promise.resolve();
+  assert.equal(
+    getGameSpriteHref("item", "/items/coin"),
+    "/static/media/items_sprite.stale.svg#coin",
+  );
+  assert.deepEqual(events, []);
+  game.insertAdjacentHTML(
+    "beforeend",
+    `<div class="SkillAction_icon__fixture"><svg class="Icon_icon__fixture"><use href="/static/media/items_sprite.live.svg?v=4#milk"></use></svg></div>`,
+  );
+  await Promise.resolve();
+  assert.equal(
+    getGameSpriteHref("item", "/items/coin"),
+    "/static/media/items_sprite.live.svg?v=4#coin",
+  );
+  scanGameSpriteSources({ force: true });
+  assert.deepEqual(events, [
+    ["items", "/static/media/items_sprite.live.svg?v=4#constellation_essence"],
+  ]);
+});
+
+test("late item discovery also handles use nodes mounted into an existing icon", async (t) => {
+  const game = installStaleManifest(t);
+  game.innerHTML =
+    '<div class="Item_iconContainer__fixture"><svg class="Icon_icon__fixture"></svg></div>';
+  await loadGameSpriteManifest();
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "/static/media/items_sprite.current.svg#milk");
+  game.querySelector("svg").append(use);
+  await Promise.resolve();
+  assert.equal(
+    getGameSpriteHref("item", "/items/constellation_essence"),
+    "/static/media/items_sprite.current.svg#constellation_essence",
+  );
+});

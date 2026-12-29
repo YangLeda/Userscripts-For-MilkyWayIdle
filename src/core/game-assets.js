@@ -1,4 +1,5 @@
 import { runtime } from "./runtime.js";
+import { subscribeTaskSurfaceMutations } from "./mutation-channel.js";
 
 const SPRITE_PATTERN =
   /((?:https?:\/\/[^/]+)?[^?#]*\/(abilities|actions|avatars|combat_monsters|items|misc|skills)_sprite(?:\.[^/#?]+)?\.svg(?:\?[^#]*)?)/i;
@@ -6,7 +7,14 @@ const SPRITE_SOURCE_PRIORITY = Object.freeze({
   dom: 1,
   resource: 2,
   manifest: 3,
+  game: 4,
 });
+// A rolling game update can leave asset-manifest.json one build behind the
+// active client. Both versions can appear in resource timing (including our
+// own requests), so only trust the game's item or skill action icon markup.
+const GAME_ICON_USE =
+  ':is([class*="Item_iconContainer__"],[class*="Item_itemContainer__"],[class*="SkillAction_icon__"]) > svg[class*="Icon_icon__"]:not(.mwi-icon) > use';
+let stopWaitingForItems = null;
 const spriteBases = new Map();
 let lastScanAt = Number.NEGATIVE_INFINITY;
 let spriteManifestPromise = null;
@@ -40,6 +48,71 @@ export function registerGameSpriteSource(rawValue, options = {}) {
   return true;
 }
 
+function spriteReference(node) {
+  return (
+    node.getAttribute?.("href") ||
+    node.getAttribute?.("xlink:href") ||
+    node.getAttribute?.("src") ||
+    node.currentSrc ||
+    node.src
+  );
+}
+
+function registerGameItemIcon(node, reference) {
+  if (
+    !reference?.includes?.("/items_sprite") ||
+    !node.matches?.(GAME_ICON_USE) ||
+    node.closest('[id^="mwitools-"],[id^="mwi-"]')
+  )
+    return false;
+  if (!registerGameSpriteSource(reference, { source: "game" })) return false;
+  if (stopWaitingForItems) {
+    stopWaitingForItems();
+    stopWaitingForItems = null;
+    const doc = node.ownerDocument;
+    const EventRef = doc.defaultView?.CustomEvent ?? globalThis.CustomEvent;
+    if (EventRef)
+      doc.dispatchEvent(
+        new EventRef("mwitools:game-sprite-change", {
+          detail: { kind: "items" },
+        }),
+      );
+  }
+  return true;
+}
+
+// Initial discovery can happen on the character selection screen. Watch only
+// newly mounted subtrees on the existing game mutation channel until the first
+// native item icon arrives, without rescanning for each picker tile.
+function waitForGameItems() {
+  if (
+    stopWaitingForItems ||
+    spriteBases.get("items")?.priority === SPRITE_SOURCE_PRIORITY.game
+  )
+    return;
+  const doc = globalThis.document;
+  if (
+    !doc?.body ||
+    !(globalThis.MutationObserver ?? doc.defaultView?.MutationObserver)
+  )
+    return;
+  stopWaitingForItems = subscribeTaskSurfaceMutations({}, (records) => {
+    for (const record of records) {
+      for (const root of record.addedNodes ?? []) {
+        if (root.nodeType !== 1 || !root.isConnected) continue;
+        if (
+          root.matches(GAME_ICON_USE) &&
+          registerGameItemIcon(root, spriteReference(root))
+        )
+          return;
+        for (const node of root.querySelectorAll(GAME_ICON_USE)) {
+          if (registerGameItemIcon(node, spriteReference(node))) return;
+        }
+      }
+    }
+  });
+}
+
 export function scanGameSpriteSources({ force = false } = {}) {
   const now = globalThis.performance?.now?.() ?? Date.now();
   if (!force && now - lastScanAt < 2_000) return spriteBases.size;
@@ -60,15 +133,11 @@ export function scanGameSpriteSources({ force = false } = {}) {
     for (const node of globalThis.document?.querySelectorAll?.(
       "svg use,img[src],link[href]",
     ) ?? []) {
-      registerGameSpriteSource(
-        node.getAttribute?.("href") ??
-          node.getAttribute?.("xlink:href") ??
-          node.getAttribute?.("src") ??
-          node.currentSrc ??
-          node.src,
-        { source: "dom" },
-      );
+      const reference = spriteReference(node);
+      if (!registerGameItemIcon(node, reference))
+        registerGameSpriteSource(reference);
     }
+    waitForGameItems();
   } catch {
     // DOM discovery is best effort until the game surface has rendered.
   }
@@ -121,6 +190,8 @@ export function getGameSpriteHref(kind, hrid) {
 }
 
 export function resetGameSpriteSources() {
+  stopWaitingForItems?.();
+  stopWaitingForItems = null;
   spriteBases.clear();
   lastScanAt = Number.NEGATIVE_INFINITY;
   spriteManifestPromise = null;

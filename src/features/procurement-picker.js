@@ -220,7 +220,16 @@ export function createItemPicker(shadow, { t, renderItemIcon }) {
     }
     search.focus();
   }
-  return { open, close };
+  function refresh() {
+    if (!dialog.open) return;
+    for (const button of list.querySelectorAll(".picker-item")) {
+      button.innerHTML = renderItemIcon({
+        itemHrid: button.dataset.itemHrid,
+        name: button.title,
+      });
+    }
+  }
+  return { open, close, refresh };
 }
 
 export function editManualItem(container, itemHrid, { t, renderItemIcon }) {

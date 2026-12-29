@@ -841,8 +841,8 @@ const catalogRows = [
     "inventory",
     "公会与地下城代币计入总资产",
     "Include guild & dungeon tokens",
-    "开启后，公会代币以及奇幻、阴森、秘法、海盗代币计入不可交易代币和总资产；默认开启。",
-    "Include Guild, Chimerical, Sinister, Enchanted, and Pirate Tokens under non-tradable tokens and total assets. On by default.",
+    "公会代币和各地下城代币计入不可交易代币和总资产。默认开启。",
+    "Include guild and dungeon tokens under non-tradable tokens and total assets. On by default.",
   ],
   [
     "includeTaskTokensInAssets",

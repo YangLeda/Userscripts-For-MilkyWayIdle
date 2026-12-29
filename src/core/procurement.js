@@ -458,11 +458,23 @@ function resolveActionName(actionHrid) {
 }
 
 function inventoryEntryKey(item) {
-  return String(
-    item?.hash ??
-      item?.id ??
-      `${item?.itemLocationHrid ?? ""}:${itemKey(item?.itemHrid, item?.enhancementLevel)}`,
-  );
+  const hash = String(item?.hash ?? "").trim();
+  if (hash) return "hash:" + hash;
+  const id = String(item?.id ?? "").trim();
+  if (id) return "id:" + id;
+  return `slot:${item?.itemLocationHrid ?? ""}:${itemKey(item?.itemHrid, item?.enhancementLevel)}`;
+}
+
+function matchesInventoryEntry(key, item, currentKey, current) {
+  if (key === currentKey) return true;
+  // A zero count deletes one identified stack. Only a slot-level update
+  // (or an older snapshot with no identifier) needs the broader match.
+  if (key.startsWith("slot:") || currentKey.startsWith("slot:"))
+    return sameInventorySlot(current, item);
+  // An update can omit the hash from a previously identified stack.
+  if (key.startsWith("id:") || currentKey.startsWith("id:"))
+    return String(item.id ?? "").trim() === String(current.id ?? "").trim();
+  return false;
 }
 
 function sameInventorySlot(left, right) {
@@ -776,7 +788,11 @@ function materialRequirement(input, actionHrid, actionCount, options = {}) {
     options.excludeActionHrids,
   );
   const effectiveOwned = Math.max(0, owned - locked.total);
-  const cartQuantity = getRequirementCartCount(itemHrid, enhancementLevel);
+  const cartQuantity = getRequirementCartCount(
+    itemHrid,
+    enhancementLevel,
+    options.productionPreview ? options.excludeActionHrids : null,
+  );
   return {
     itemHrid,
     enhancementLevel,
@@ -799,6 +815,10 @@ function materialRequirement(input, actionHrid, actionCount, options = {}) {
 function projectionOptions(actionHrid, count, options) {
   // All stages share the root project's stock, never a predecessor's own plan.
   if (options.excludeActionHrids || "excludePlanId" in options) return options;
+  // A player editing the native count is previewing the same recipe. Its
+  // reservations remain usable even between exact project quantities.
+  if (options.productionPreview)
+    return { ...options, excludeActionHrids: new Set([actionHrid]) };
   return {
     ...options,
     excludePlanId: findMatchingPlan(actionHrid, count)?.id,
@@ -1033,11 +1053,22 @@ function getCartItems() {
   );
 }
 
-function getRequirementCartCount(itemHrid, enhancementLevel = 0) {
+function getRequirementCartCount(
+  itemHrid,
+  enhancementLevel = 0,
+  previewActions = null,
+) {
   const row = cart.get(itemKey(itemHrid, enhancementLevel));
-  return row
-    ? row.quantity - row.allocations.manual - row.allocations.reserve
-    : 0;
+  if (!row) return 0;
+  if (!previewActions)
+    return row.quantity - row.allocations.manual - row.allocations.reserve;
+  // One-off purchases and this recipe's own pending orders cover the
+  // preview. Unrelated reservations and unified goals keep their shares.
+  let covered = row.allocations.direct;
+  for (const [id, quantity] of Object.entries(row.allocations.projects)) {
+    if (previewActions.has(plans.get(id)?.actionHrid)) covered += quantity;
+  }
+  return covered;
 }
 
 function getCartItem(itemHrid, enhancementLevel = 0) {
@@ -1731,16 +1762,10 @@ function applyInventoryUpdates(items, source = "inventory") {
   for (const item of items ?? []) {
     if (!item?.itemHrid) continue;
     const key = inventoryEntryKey(item);
-    const lacksStableId = item.hash == null && item.id == null;
-    const matchingKeys = [...inventoryEntries]
-      .filter(
-        ([currentKey, current]) =>
-          currentKey === key ||
-          ((Number(item.count) <= 0 || lacksStableId) &&
-            sameInventorySlot(current, item)),
-      )
-      .map(([currentKey]) => currentKey);
-    for (const currentKey of matchingKeys) inventoryEntries.delete(currentKey);
+    for (const [currentKey, current] of inventoryEntries) {
+      if (matchesInventoryEntry(key, item, currentKey, current))
+        inventoryEntries.delete(currentKey);
+    }
     if (Number(item.count) > 0) inventoryEntries.set(key, { ...item });
   }
   inventoryCountSnapshot = null;

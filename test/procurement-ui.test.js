@@ -402,6 +402,7 @@ test("cart redraws and deletion preserve the visible scroll anchor", () => {
   assert.equal(body.scrollTop, 70);
   assert.equal(body.querySelectorAll(".cart-row")[1], anchor);
 
+  anchor.querySelector(".cart-toggle").click();
   anchor.querySelector('.step[data-step="1"]').click();
   assert.equal(body.scrollTop, 70);
   assert.equal(body.querySelectorAll(".cart-row")[1], anchor);
@@ -437,6 +438,7 @@ test("cart quantity hold-repeat stops after redraw, release, and clear", async (
     );
   }
 
+  host.shadowRoot.querySelector(".cart-toggle").click();
   host.shadowRoot
     .querySelector('.step[data-step="1"]')
     .dispatchEvent(new dom.window.MouseEvent("pointerdown", { bubbles: true }));
@@ -684,6 +686,42 @@ test("sufficient materials keep their remaining quantity", () => {
   const badge = document.querySelector(".mwi-procurement-badge");
   assert.equal(badge.dataset.state, "ready");
   assert.match(badge.textContent, /^(余|Spare) /);
+});
+
+test("editing a native production count keeps the same recipe's stock in the visible shortage badge", () => {
+  const { procurement } = runtime.api;
+  const input = document.querySelector(
+    'div[class*="SkillActionDetail_maxActionCountInput"] input',
+  );
+  procurement.loadCharacterData("badge-reservation", [
+    {
+      id: "nails",
+      itemHrid: "/items/nail",
+      itemLocationHrid: "/item_locations/inventory",
+      count: 9,
+    },
+  ]);
+  const old = procurement.createPlan("/actions/crafting/board", 10);
+  const previous = input.value;
+  try {
+    for (const [value, label] of [
+      [5, "Need 1"],
+      [4, "Spare 1"],
+      [10, "Need 11"],
+    ]) {
+      input.value = String(value);
+      runtime.api.renderProductionProcurement();
+      const badge = document.querySelector(".mwi-procurement-badge");
+      assert.equal(badge.textContent, label);
+      assert.match(badge.title, /Owned: 9/);
+      assert.doesNotMatch(badge.title, /Locked/);
+    }
+    assert.equal(procurement.getPlans()[0].targetCount, 10);
+  } finally {
+    procurement.removePlan(old.id);
+    input.value = previous;
+    procurement.loadCharacterData("ui-character");
+  }
 });
 
 test("adding a craft goal updates shopping and permits an explicit repeat", () => {
@@ -1891,6 +1929,7 @@ test("market-session deletion works from both the drawer and product navigation"
     (row) =>
       procurement.parseItemKey(row.dataset.cartKey).itemHrid === "/items/board",
   );
+  boardRow.querySelector(".cart-toggle").click();
   boardRow.querySelector(".delete").click();
   assert.equal(procurement.getCartItem("/items/board"), null);
   assert.equal(modalHost.state.marketViewOverrideData.itemHrid, "/items/nail");
@@ -2241,6 +2280,7 @@ test("the shared picker keeps ordered favorites, filters tradeable items, and ad
   assert.equal(procurement.getCartItem("/items/cloth").quantity, 70);
   assert.equal(procurement.getCartItem("/items/cloth").allocations.manual, 20);
   assert.equal(root.querySelector(".qty").value, "20");
+  root.querySelector(".cart-toggle").click();
   root.querySelector(".manual-done").click();
   assert.equal(procurement.getCartItem("/items/cloth").quantity, 50);
   root.querySelector(".add-manual").click();
@@ -2311,6 +2351,7 @@ test("plan, cart and train share one panel across widths and preserve drafts", (
     root.querySelector(".projection").textContent,
     "Plan needs 20 · After production 50",
   );
+  root.querySelector(".cart-toggle").click();
   root.querySelector(".cart-row .delete").click();
   assert.equal(procurement.getCartItem("/items/nail").quantity, 20);
   procurement.setManualQuantity("/items/nail", 50);
@@ -2422,4 +2463,85 @@ test("market shrinks the panel, prefills the exact level and leaves manual edits
   runtime.api.updateProcurementMarketUi();
   assert.equal(reopened.value, "30");
   assert.equal(orders, 0);
+});
+
+test("compact cart keeps each detail panel, favorite and pending input attached to its own item", (t) => {
+  const { procurement } = runtime.api;
+  const root = document.getElementById("mwitools-procurement-host").shadowRoot;
+  const previous = procurement.getSettings().pricesEnabled;
+  t.after(() => {
+    root.querySelector(".close").click();
+    procurement.clearCart({ includeStarred: true });
+    procurement.setSetting("pricesEnabled", previous);
+  });
+  procurement.clearCart({ includeStarred: true });
+  procurement.addToCart([
+    { itemHrid: "/items/nail", quantity: 49854 },
+    { itemHrid: "/items/nail", enhancementLevel: 7, quantity: 27044 },
+  ]);
+  runtime.api.openUnifiedPanel("cart", false);
+  const [row, other] = root.querySelectorAll(".cart-row");
+  const toggle = row.querySelector(".cart-toggle");
+  const details = row.querySelector(".cart-details");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(toggle.getAttribute("aria-controls"), details.id);
+  assert.equal(details.hidden, true);
+  assert.equal(other.querySelector(".cart-level").textContent.trim(), "+7");
+  assert.equal(row.querySelector(".cart-breakdown").textContent, "");
+  toggle.click();
+  assert.equal(details.hidden, false);
+  assert.equal(other.querySelector(".cart-details").hidden, true);
+  row.querySelector(".star").click();
+  assert.equal(row.dataset.starred, "true");
+  const qty = row.querySelector(".qty");
+  qty.focus();
+  qty.value = "61";
+  runtime.api.renderProcurementShell();
+  assert.equal(qty.value, "61");
+  qty.dispatchEvent(new window.Event("change"));
+  assert.equal(procurement.getCartItem("/items/nail").quantity, 61);
+  assert.equal(procurement.getCartItem("/items/nail", 7).quantity, 27044);
+  root.querySelector(".expand").click();
+  assert.equal(row.querySelector(".cart-details"), details);
+  assert.equal(details.hidden, false);
+  procurement.setSetting("pricesEnabled", false);
+  assert.equal(row.querySelector(".price").hidden, true);
+  assert.equal(row.querySelector(".unit-price").hidden, true);
+  toggle.click();
+  assert.equal(details.hidden, true);
+});
+
+test("native icons arriving late update the open cart and filtered picker without resetting search", (t) => {
+  const { procurement } = runtime.api;
+  const root = document.getElementById("mwitools-procurement-host").shadowRoot;
+  t.after(() => {
+    root.querySelector(".picker-header button").click();
+    root.querySelector(".close").click();
+    procurement.clearCart({ includeStarred: true });
+  });
+  procurement.addToCart({ itemHrid: "/items/board", quantity: 2 });
+  runtime.api.openUnifiedPanel("cart", false);
+  root.querySelector(".add-manual").click();
+  const search = root.querySelector(".picker-search");
+  search.value = "Board";
+  search.dispatchEvent(new window.Event("input"));
+  const tile = root.querySelector(
+    '.picker-all [data-item-hrid="/items/board"]',
+  );
+  runtime.api.registerGameSpriteSource(
+    "/static/media/items_sprite.current.svg",
+    { source: "game", replaceSamePriority: true },
+  );
+  document.dispatchEvent(
+    new window.CustomEvent("mwitools:game-sprite-change", {
+      detail: { kind: "items" },
+    }),
+  );
+  assert.equal(search.value, "Board");
+  for (const node of [tile, root.querySelector(".cart-row .item-icon")]) {
+    assert.equal(
+      node.querySelector("use").getAttribute("href"),
+      "/static/media/items_sprite.current.svg#board",
+    );
+  }
 });

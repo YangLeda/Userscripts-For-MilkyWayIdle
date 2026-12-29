@@ -379,6 +379,151 @@ test("a recipe can spend its own reservation while other projects keep theirs", 
   assert.equal(procurement.getCartItem(stack.itemHrid), null);
 });
 
+test("editing dungeon key counts uses the same recipe’s reserved stock in the production preview", (t) => {
+  const actions = runtime.state.initData_actionDetailMap;
+  const priorTea = runtime.api.getTeaBuffsByActionHrid;
+  t.after(() => {
+    runtime.state.initData_actionDetailMap = actions;
+    runtime.api.getTeaBuffsByActionHrid = priorTea;
+    procurement.loadCharacterData("character-a");
+  });
+  runtime.api.getTeaBuffsByActionHrid = () => ({});
+  const recipes = [
+    ["chimerical_entry_key", 100000, ["umbral_leather", "beast_leather"]],
+    ["sinister_entry_key", 150000, ["holy_cheese", "rainbow_cheese"]],
+    ["pirate_entry_key", 300000, ["arcane_lumber", "redwood_lumber"]],
+    ["enchanted_entry_key", 250000, ["radiant_fabric", "silk_fabric"]],
+    [
+      "constellation_entry_key",
+      400000,
+      ["eternal_cheese", "ancient_lumber", "dragon_leather", "ethereal_fabric"],
+      8,
+    ],
+    [
+      "enchanted_chest_key",
+      0,
+      [
+        "brown_key_fragment",
+        "orange_key_fragment",
+        "stone_key_fragment",
+        "burning_key_fragment",
+      ],
+    ],
+  ];
+  const inventory = [];
+  runtime.state.initData_actionDetailMap = { ...actions };
+  for (const [output, coins, parts, perRun = 100] of recipes) {
+    const hrid = "/actions/crafting/" + output;
+    const inputs = parts.map((part) => ({
+      itemHrid: "/items/" + part,
+      count: coins ? perRun : 1,
+    }));
+    for (const { itemHrid } of inputs) {
+      inventory.push({
+        itemHrid,
+        hash: "/item_locations/inventory::" + itemHrid + "::0",
+        itemLocationHrid: "/item_locations/inventory",
+        enhancementLevel: 0,
+        count: coins ? perRun * 4.5 : 5,
+      });
+    }
+    if (coins) inputs.unshift({ itemHrid: "/items/coin", count: coins });
+    runtime.state.initData_actionDetailMap[hrid] = {
+      hrid,
+      type: "/action_types/crafting",
+      inputItems: inputs,
+      outputItems: [{ itemHrid: "/items/" + output, count: 1 }],
+    };
+  }
+  procurement.loadCharacterData("ticket-preview", inventory);
+  for (const [output, coins, parts, perRun = 100] of recipes) {
+    const action = "/actions/crafting/" + output;
+    const preview = (count) =>
+      procurement.calculateRequirements(action, count, {
+        productionPreview: true,
+      });
+    if (!coins) {
+      assert.equal(preview(5).missingQuantity, 0);
+      procurement.createPlan(action, 8);
+      assert.equal(preview(5).missingQuantity, 0);
+      assert.equal(preview(6).missingQuantity, 4);
+      continue;
+    }
+    procurement.createPlan(action, 8);
+    assert.equal(
+      procurement.calculateRequirements(action, 5).missingQuantity,
+      parts.length * perRun * 5,
+    );
+    assert.equal(preview(4).missingQuantity, 0);
+    assert.equal(preview(8).missingQuantity, parts.length * perRun * 3.5);
+    const materials = preview(5).materials;
+    assert.deepEqual(
+      materials
+        .filter((m) => m.purchasable)
+        .map((m) => [m.owned, m.locked, m.shortage, m.addableShortage]),
+      parts.map(() => [perRun * 4.5, 0, perRun / 2, perRun / 2]),
+    );
+    assert.equal(
+      procurement.addRequirementsToCart(materials, "production").added,
+      parts.length,
+    );
+    assert.equal(
+      procurement.addRequirementsToCart(preview(5).materials, "production")
+        .added,
+      0,
+    );
+  }
+  const cart = procurement.getCartItems();
+  assert.equal(cart.length, 12);
+  assert.equal(cart.filter((row) => row.quantity === 50).length, 8);
+  assert.equal(cart.filter((row) => row.quantity === 4).length, 4);
+});
+
+test("a production preview keeps other recipes, plans and extra shopping separate across an upgrade chain", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  t.mock.method(runtime.api, "getTeaBuffsByActionHrid", () => ({}));
+  const itemHrid = "/items/log";
+  const action = "/actions/crafting/final";
+  const precursor = "/actions/crafting/board";
+  procurement.loadCharacterData("preview-ownership", [{ itemHrid, count: 11 }]);
+  const other = procurement.createPlan(precursor, 3);
+  const own = procurement.createPlan(action, 4);
+  procurement.addProjectRequirementsToCart(own.id);
+  const separate = procurement.createPlan(precursor, 2);
+  procurement.addProjectRequirementsToCart(separate.id);
+  procurement.syncPlanningRequirements([{ itemHrid, remainingShortage: 9 }]);
+  procurement.setManualQuantity(itemHrid, 12);
+  const select = (options) =>
+    procurement
+      .calculateUpgradeChain(action, 5, options)
+      .leaves.find((m) => m.itemHrid === itemHrid);
+  const preview = select({ productionPreview: true });
+  assert.deepEqual(
+    preview.lockedByPlans.map((p) => p.id),
+    [other.id],
+  );
+  assert.equal(preview.effectiveOwned, 5);
+  assert.equal(preview.shortage, 5);
+  assert.equal(preview.cartQuantity, 3);
+  assert.equal(preview.addableShortage, 2);
+  assert.equal(select().effectiveOwned, 0);
+  assert.equal(procurement.getProjectReservedInventory(itemHrid), 11);
+  assert.equal(
+    procurement.addRequirementsToCart([preview], "production").added,
+    1,
+  );
+  assert.equal(select({ productionPreview: true }).addableShortage, 0);
+  assert.deepEqual(procurement.getCartAllocationSummary(itemHrid), {
+    total: 30,
+    manual: 12,
+    planning: 9,
+    reserve: 0,
+    direct: 2,
+    project: 7,
+    projects: { [own.id]: 3, [separate.id]: 4 },
+  });
+});
+
 test("each upgrade stage excludes only the root project's reservation", (t) => {
   t.after(() => procurement.loadCharacterData("character-a"));
   const stack = { ...runtime.state.initData_characterItems[0], count: 11 };
@@ -684,6 +829,58 @@ test("only completed production releases a project's actual inventory reservatio
   procurement.updatePlan(plan.id, { status: "active" });
   assert.equal(procurement.getPlans()[0].status, "active");
   assert.equal(procurement.getPlans()[0].progress, 0);
+});
+
+test("empty inventory hashes fall back to independent stack IDs or the item slot", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  const boards = [
+    { hash: "", id: 41, itemHrid: "/items/arcane_lumber", count: 450 },
+    { hash: "", id: 42, itemHrid: "/items/redwood_lumber", count: 450 },
+    { hash: "", id: 43, itemHrid: "/items/redwood_lumber", count: 50 },
+    { hash: "", itemHrid: "/items/radiant_fabric", count: 90 },
+    { hash: "", itemHrid: "/items/silk_fabric", count: 70 },
+  ];
+  procurement.loadCharacterData("blank-hash", boards);
+  assert.equal(procurement.getInventoryCount(boards[0].itemHrid), 450);
+  assert.equal(procurement.getInventoryCount(boards[1].itemHrid), 500);
+  assert.equal(procurement.getInventoryCount(boards[3].itemHrid), 90);
+  assert.equal(procurement.getInventoryCount(boards[4].itemHrid), 70);
+  procurement.applyInventoryUpdates([{ ...boards[2], count: 0 }]);
+  assert.equal(procurement.getInventoryCount(boards[1].itemHrid), 450);
+  procurement.applyInventoryUpdates([{ ...boards[0], count: 300 }]);
+  assert.equal(procurement.getInventoryCount(boards[0].itemHrid), 300);
+  assert.equal(procurement.getInventoryCount(boards[1].itemHrid), 450);
+});
+
+test("removing one inventory stack preserves other stacks and same-frame replacements in both orders", (t) => {
+  t.after(() => procurement.loadCharacterData("character-a"));
+  const itemHrid = "/items/arcane_lumber";
+  const stack = (id, count) => ({
+    id,
+    hash: "hash-" + id,
+    itemHrid,
+    count,
+    enhancementLevel: 0,
+    itemLocationHrid: "/item_locations/inventory",
+  });
+  const update = (endCharacterItems) =>
+    runtime.dispatchMessage({ type: "items_updated", endCharacterItems });
+  const batch = [stack(3, 600), stack(1, 0)];
+  for (const changes of [batch, batch.slice().reverse()]) {
+    procurement.loadCharacterData("replaced-stack", [
+      stack(1, 450),
+      stack(2, 25),
+    ]);
+    assert.equal(procurement.getInventoryCount(itemHrid), 475);
+    update(changes);
+    assert.equal(procurement.getInventoryCount(itemHrid), 625);
+    update([stack(1, 0)]);
+    assert.equal(procurement.getInventoryCount(itemHrid), 625);
+    update([{ ...stack(2, 0), hash: undefined }]);
+    assert.equal(procurement.getInventoryCount(itemHrid), 600);
+    update([stack(3, 0)]);
+    assert.equal(procurement.getInventoryCount(itemHrid), 0);
+  }
 });
 
 test("zero-count updates remove depleted stacks even when their stable id is omitted", () => {

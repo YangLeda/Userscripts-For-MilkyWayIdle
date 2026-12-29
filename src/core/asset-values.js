@@ -1,10 +1,14 @@
 import { runtime } from "./runtime.js";
 
-const SHOP_CURRENCY_HRIDS = new Set([
+const DUNGEON_TOKEN_HRIDS = [
   "/items/chimerical_token",
   "/items/sinister_token",
   "/items/enchanted_token",
   "/items/pirate_token",
+  "/items/constellation_token",
+];
+const SHOP_CURRENCY_HRIDS = new Set([
+  ...DUNGEON_TOKEN_HRIDS,
   "/items/task_token",
   "/items/labyrinth_token",
 ]);
@@ -14,16 +18,16 @@ const COWBELL_VALUE_HRIDS = new Set([
 ]);
 const OPTIONAL_TOKEN_ASSET_HRIDS = new Set([
   "/items/guild_token",
-  "/items/chimerical_token",
-  "/items/sinister_token",
-  "/items/enchanted_token",
-  "/items/pirate_token",
+  ...DUNGEON_TOKEN_HRIDS,
 ]);
 const ENHANCED_EQUIPMENT_MAX_MARKET_DEVIATION = 0.2;
 const MAX_ACQUISITION_DEPTH = 12;
 const DUNGEON_CHEST_HRID_PATTERN = /^\/items\/(.+)_chest$/;
 
 const assetValueCache = new Map();
+const supplementalQuotes = new Map();
+let lastPriceTable = null;
+let lastMarketValues = null;
 const assetLiquidationCache = new Map();
 let guildCreditHridCache = null;
 let actionOutputIndexSource = null;
@@ -51,6 +55,9 @@ function entriesOfMap(value) {
 
 function invalidateAssetValueCache() {
   assetValueCache.clear();
+  supplementalQuotes.clear();
+  lastPriceTable = null;
+  lastMarketValues = null;
   assetLiquidationCache.clear();
   guildCreditHridCache = null;
   actionOutputIndexSource = null;
@@ -273,12 +280,68 @@ function getShopDetails() {
     runtime.state.initData_shopItemDetailMap,
     runtime.state.initData_taskShopItemDetailMap,
     runtime.state.initData_labyrinthShopItemDetailMap,
-  ].flatMap((map) => entriesOfMap(map).map(([, detail]) => detail));
+  ].flatMap((map) =>
+    entriesOfMap(map)
+      // Exclude developer-only offers when estimating acquisition costs.
+      .filter(
+        ([key, detail]) =>
+          ![key, detail?.hrid, detail?.shopItemHrid].some((hrid) =>
+            String(hrid ?? "").startsWith("/shop_items/test/"),
+          ),
+      )
+      .map(([, detail]) => detail),
+  );
 }
 
 function assetItemKey(itemHrid, enhancementLevel = 0) {
   return `${itemHrid}#${Number(enhancementLevel) || 0}`;
 }
+
+// New items can be absent from the session price snapshot. Freeze their first
+// observed quote at the exact enhancement level without repricing known items.
+function getSessionAssetPrice(itemHrid, level) {
+  const frozen = positiveNumber(runtime.api.getAssetFairValue(itemHrid, level));
+  if (frozen) return frozen;
+  const key = assetItemKey(itemHrid, level);
+  let quote = supplementalQuotes.get(key);
+  if (!quote) {
+    quote = { itemHrid, level, value: 0 };
+    supplementalQuotes.set(key, quote);
+  }
+  if (!quote.value && runtime.api.isAssetValuationMarketDirty?.())
+    quote.value = positiveNumber(runtime.api.getFairValue?.(itemHrid, level));
+  return quote.value;
+}
+
+// A reward or material gaining its first price can also change a cached
+// redemption or crafting cost. Keep the original market snapshot intact.
+function refreshSupplementalQuotes(changedItem) {
+  const { marketApiJson, marketItemValues } = runtime.state;
+  if (
+    marketApiJson !== lastPriceTable ||
+    marketItemValues !== lastMarketValues
+  ) {
+    lastPriceTable = marketApiJson;
+    lastMarketValues = marketItemValues;
+    changedItem = null;
+  } else if (!changedItem) return;
+  if (!runtime.api.isAssetValuationMarketDirty?.()) return;
+  let updated = false;
+  for (const quote of supplementalQuotes.values()) {
+    if (quote.value || (changedItem && quote.itemHrid !== changedItem))
+      continue;
+    if (getSessionAssetPrice(quote.itemHrid, quote.level)) updated = true;
+  }
+  if (updated) {
+    assetValueCache.clear();
+    assetLiquidationCache.clear();
+  }
+}
+
+// A single order book updates one item in place, unlike full table replacements.
+runtime.onMessage("market_item_order_books_updated", (payload) => {
+  refreshSupplementalQuotes((payload.marketItemOrderBooks ?? payload).itemHrid);
+});
 
 function getActionOutputIndexes() {
   const source = runtime.state.initData_actionDetailMap;
@@ -817,16 +880,32 @@ function getRefinedAcquisitionValue(itemHrid, enhancementLevel, context) {
   return Number.isFinite(bestValue) ? bestValue : 0;
 }
 
-function getCraftedAcquisitionValue(itemHrid, enhancementLevel, context) {
+function getCraftedAcquisitionValue(
+  itemHrid,
+  enhancementLevel,
+  context,
+  singleProduct = false,
+) {
   let bestValue = Number.POSITIVE_INFINITY;
   const candidates =
     getActionOutputIndexes().byItemAndLevel.get(
       assetItemKey(itemHrid, enhancementLevel),
     ) ?? [];
   for (const { action, outputCount } of candidates) {
+    const inputItems = action?.inputItems ?? [];
+    if (
+      singleProduct &&
+      (action.outputItems.length !== 1 ||
+        !positiveNumber(action.outputItems[0].count) ||
+        Number(action.outputItems[0].dropRate ?? 1) !== 1 ||
+        inputItems.some(
+          (input) =>
+            !(input?.itemHrid ?? input?.hrid) || !positiveNumber(input.count),
+        ))
+    )
+      continue;
     let totalCost = 0;
     let complete = true;
-    const inputItems = action?.inputItems ?? [];
     const upgradeItemHrid = action?.upgradeItemHrid;
     if (upgradeItemHrid) {
       const retainedLevel = action.retainAllEnhancement ? enhancementLevel : 0;
@@ -933,7 +1012,7 @@ function getAssetValueInternal(
   if (!itemHrid) return 0;
   if (itemHrid === "/items/coin") return 1;
   const level = Number(enhancementLevel) || 0;
-  const directFairValue = runtime.api.getAssetFairValue(itemHrid, level);
+  const directFairValue = getSessionAssetPrice(itemHrid, level);
   const backEquipment = isBackEquipment(itemHrid, options.itemLocationHrid);
   const enhancedEquipment = level > 0 && isEquipment(itemHrid);
   const refinedBackEquipment =
@@ -955,7 +1034,7 @@ function getAssetValueInternal(
       : preferAcquisitionValue
         ? "acquisition"
         : "market";
-  const cacheKey = `${itemHrid}:${level}:${cacheMode}`;
+  const cacheKey = `${itemHrid}:${level}:${directFairValue}:${cacheMode}`;
   if (assetValueCache.has(cacheKey)) return assetValueCache.get(cacheKey);
   if (context.has(cacheKey)) return 0;
 
@@ -1050,12 +1129,26 @@ function getAssetValueInternal(
     value = positiveNumber(getItemDetails(itemHrid)?.sellPrice);
   }
 
+  // Preserve all established valuations, including NPC resale prices. Only
+  // use a complete recipe when a tradable product is otherwise unpriced.
+  if (
+    !(value > 0) &&
+    !preferAcquisitionValue &&
+    !level &&
+    !backEquipment &&
+    getItemDetails(itemHrid)?.isTradable === true &&
+    !getDropRecords(itemHrid).length
+  ) {
+    value = getCraftedAcquisitionValue(itemHrid, level, context, true);
+  }
+
   const normalizedValue = Number.isFinite(value) && value > 0 ? value : 0;
   assetValueCache.set(cacheKey, normalizedValue);
   return normalizedValue;
 }
 
 function getAssetValue(itemHrid, enhancementLevel = 0, options = {}) {
+  refreshSupplementalQuotes();
   return getAssetValueInternal(itemHrid, enhancementLevel, new Set(), options);
 }
 
@@ -1070,9 +1163,7 @@ function directLiquidationValue(itemHrid, enhancementLevel, mode) {
       runtime.api.getAssetNetSellPriceAtAsk?.(itemHrid, enhancementLevel),
     );
   }
-  const fairValue = positiveNumber(
-    runtime.api.getAssetFairValue?.(itemHrid, enhancementLevel),
-  );
+  const fairValue = getSessionAssetPrice(itemHrid, enhancementLevel);
   if (!fairValue) return 0;
   const taxRate = Number(runtime.api.getMarketTaxRate?.(itemHrid)) || 0;
   return fairValue * Math.max(0, 1 - taxRate);
@@ -1403,6 +1494,7 @@ function getAssetLiquidationValue(
   enhancementLevel = 0,
   mode = "fair",
 ) {
+  refreshSupplementalQuotes();
   return getAssetLiquidationValueInternal(
     itemHrid,
     enhancementLevel,

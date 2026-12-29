@@ -2056,6 +2056,74 @@
 			},
 		});
 
+	// src/core/mutation-channel.js
+	function optionSignature(options = {}) {
+		let normalized = Object.fromEntries(OPTION_KEYS.map((key) => [key, !!options[key]]));
+		return ((normalized.attributeFilter = [...(options.attributeFilter ?? [])].sort()), JSON.stringify(normalized));
+	}
+	function observerConstructor(target) {
+		return globalThis.MutationObserver ?? target?.ownerDocument?.defaultView?.MutationObserver ?? globalThis.document?.defaultView?.MutationObserver;
+	}
+	function t(zh, en) {
+		return runtime.config.isZH ? zh : en;
+	}
+	function reportSubscriberError(name, error) {
+		console.error(`[MWITools] Mutation channel subscriber failed (${name})`, error);
+	}
+	function subscribeMutationChannel({ name, target, options, scope }, callback) {
+		if (!name || !target || typeof callback != "function") throw new TypeError("Mutation channel subscriptions need a name, target, and callback");
+		let signature = optionSignature(options),
+			channel = channels.get(name);
+		if (channel) {
+			if (channel.target !== target || channel.signature !== signature) throw new Error(t(`页面观察通道 ${name} 使用了不同的根节点或配置`, `Mutation channel ${name} was reused with a different target or options`));
+		} else {
+			let Observer = observerConstructor(target);
+			if (typeof Observer != "function") throw new Error(t(`页面观察通道 ${name} 无法使用 MutationObserver`, `MutationObserver is unavailable for channel ${name}`));
+			let subscribers = /* @__PURE__ */ new Set(),
+				observer = new Observer((records, source) => {
+					for (let subscriber of [...subscribers])
+						try {
+							subscriber(records, source);
+						} catch (error) {
+							reportSubscriberError(name, error);
+						}
+				});
+			((channel = { name, observer, signature, subscribers, target }), observer.observe(target, options), channels.set(name, channel));
+		}
+		channel.subscribers.add(callback);
+		let active3 = !0,
+			unsubscribe = () => {
+				active3 && ((active3 = !1), channel.subscribers.delete(callback), !channel.subscribers.size && (channel.observer.disconnect(), channels.get(name) === channel && channels.delete(name)));
+			};
+		return (scope?.add?.(unsubscribe), unsubscribe);
+	}
+	function subscribeTaskSurfaceMutations({ scope, target = globalThis.document?.body } = {}, callback) {
+		return subscribeMutationChannel(
+			{
+				name: "task-surface",
+				target,
+				options: TASK_SURFACE_MUTATION_OPTIONS,
+				scope,
+			},
+			callback,
+		);
+	}
+	var channels,
+		TASK_SURFACE_MUTATION_OPTIONS,
+		OPTION_KEYS,
+		init_mutation_channel = __esm({
+			"src/core/mutation-channel.js"() {
+				init_runtime();
+				((channels = /* @__PURE__ */ new Map()),
+					(TASK_SURFACE_MUTATION_OPTIONS = Object.freeze({
+						childList: !0,
+						characterData: !0,
+						subtree: !0,
+					})),
+					(OPTION_KEYS = ["attributes", "attributeOldValue", "characterData", "characterDataOldValue", "childList", "subtree"]));
+			},
+		});
+
 	// src/core/game-assets.js
 	function normalizeKind(kind) {
 		let value = String(kind ?? "").toLowerCase();
@@ -2084,6 +2152,38 @@
 			existing = spriteBases.get(kind);
 		return ((!existing || priority > existing.priority || (priority === existing.priority && options.replaceSamePriority === !0)) && spriteBases.set(kind, { base: match[1], priority }), !0);
 	}
+	function spriteReference(node) {
+		return node.getAttribute?.("href") || node.getAttribute?.("xlink:href") || node.getAttribute?.("src") || node.currentSrc || node.src;
+	}
+	function registerGameItemIcon(node, reference) {
+		if (!reference?.includes?.("/items_sprite") || !node.matches?.(GAME_ICON_USE) || node.closest('[id^="mwitools-"],[id^="mwi-"]') || !registerGameSpriteSource(reference, { source: "game" })) return !1;
+		if (stopWaitingForItems) {
+			(stopWaitingForItems(), (stopWaitingForItems = null));
+			let doc = node.ownerDocument,
+				EventRef = doc.defaultView?.CustomEvent ?? globalThis.CustomEvent;
+			EventRef &&
+				doc.dispatchEvent(
+					new EventRef("mwitools:game-sprite-change", {
+						detail: { kind: "items" },
+					}),
+				);
+		}
+		return !0;
+	}
+	function waitForGameItems() {
+		if (stopWaitingForItems || spriteBases.get("items")?.priority === SPRITE_SOURCE_PRIORITY.game) return;
+		let doc = globalThis.document;
+		!doc?.body ||
+			!(globalThis.MutationObserver ?? doc.defaultView?.MutationObserver) ||
+			(stopWaitingForItems = subscribeTaskSurfaceMutations({}, (records) => {
+				for (let record of records)
+					for (let root2 of record.addedNodes ?? [])
+						if (!(root2.nodeType !== 1 || !root2.isConnected)) {
+							if (root2.matches(GAME_ICON_USE) && registerGameItemIcon(root2, spriteReference(root2))) return;
+							for (let node of root2.querySelectorAll(GAME_ICON_USE)) if (registerGameItemIcon(node, spriteReference(node))) return;
+						}
+			}));
+	}
 	function scanGameSpriteSources({ force = !1 } = {}) {
 		let now = globalThis.performance?.now?.() ?? Date.now();
 		if (!force && now - lastScanAt < 2e3) return spriteBases.size;
@@ -2096,8 +2196,11 @@
 				});
 		} catch {}
 		try {
-			for (let node of globalThis.document?.querySelectorAll?.("svg use,img[src],link[href]") ?? [])
-				registerGameSpriteSource(node.getAttribute?.("href") ?? node.getAttribute?.("xlink:href") ?? node.getAttribute?.("src") ?? node.currentSrc ?? node.src, { source: "dom" });
+			for (let node of globalThis.document?.querySelectorAll?.("svg use,img[src],link[href]") ?? []) {
+				let reference = spriteReference(node);
+				registerGameItemIcon(node, reference) || registerGameSpriteSource(reference);
+			}
+			waitForGameItems();
 		} catch {}
 		return spriteBases.size;
 	}
@@ -2136,18 +2239,24 @@
 	}
 	var SPRITE_PATTERN,
 		SPRITE_SOURCE_PRIORITY,
+		GAME_ICON_USE,
+		stopWaitingForItems,
 		spriteBases,
 		lastScanAt,
 		spriteManifestPromise,
 		init_game_assets = __esm({
 			"src/core/game-assets.js"() {
 				init_runtime();
+				init_mutation_channel();
 				((SPRITE_PATTERN = /((?:https?:\/\/[^/]+)?[^?#]*\/(abilities|actions|avatars|combat_monsters|items|misc|skills)_sprite(?:\.[^/#?]+)?\.svg(?:\?[^#]*)?)/i),
 					(SPRITE_SOURCE_PRIORITY = Object.freeze({
 						dom: 1,
 						resource: 2,
 						manifest: 3,
+						game: 4,
 					})),
+					(GAME_ICON_USE = ':is([class*="Item_iconContainer__"],[class*="Item_itemContainer__"],[class*="SkillAction_icon__"]) > svg[class*="Icon_icon__"]:not(.mwi-icon) > use'),
+					(stopWaitingForItems = null),
 					(spriteBases = /* @__PURE__ */ new Map()),
 					(lastScanAt = Number.NEGATIVE_INFINITY),
 					(spriteManifestPromise = null));
@@ -2879,8 +2988,8 @@
 							"inventory",
 							"公会与地下城代币计入总资产",
 							"Include guild & dungeon tokens",
-							"开启后，公会代币以及奇幻、阴森、秘法、海盗代币计入不可交易代币和总资产；默认开启。",
-							"Include Guild, Chimerical, Sinister, Enchanted, and Pirate Tokens under non-tradable tokens and total assets. On by default.",
+							"公会代币和各地下城代币计入不可交易代币和总资产。默认开启。",
+							"Include guild and dungeon tokens under non-tradable tokens and total assets. On by default.",
 						],
 						[
 							"includeTaskTokensInAssets",
@@ -6372,7 +6481,19 @@
 		return normalized ? actionName(normalized, { fallback: normalized }) : "";
 	}
 	function inventoryEntryKey(item) {
-		return String(item?.hash ?? item?.id ?? `${item?.itemLocationHrid ?? ""}:${itemKey(item?.itemHrid, item?.enhancementLevel)}`);
+		let hash = String(item?.hash ?? "").trim();
+		if (hash) return "hash:" + hash;
+		let id2 = String(item?.id ?? "").trim();
+		return id2 ? "id:" + id2 : `slot:${item?.itemLocationHrid ?? ""}:${itemKey(item?.itemHrid, item?.enhancementLevel)}`;
+	}
+	function matchesInventoryEntry(key, item, currentKey, current) {
+		return key === currentKey
+			? !0
+			: key.startsWith("slot:") || currentKey.startsWith("slot:")
+				? sameInventorySlot(current, item)
+				: key.startsWith("id:") || currentKey.startsWith("id:")
+					? String(item.id ?? "").trim() === String(current.id ?? "").trim()
+					: !1;
 	}
 	function sameInventorySlot(left, right) {
 		return (
@@ -6541,7 +6662,7 @@
 			owned = getInventoryCount2(itemHrid, enhancementLevel),
 			locked = getLockedDetails(itemHrid, enhancementLevel, options.excludePlanId, options.excludeActionHrids),
 			effectiveOwned = Math.max(0, owned - locked.total),
-			cartQuantity = getRequirementCartCount(itemHrid, enhancementLevel);
+			cartQuantity = getRequirementCartCount(itemHrid, enhancementLevel, options.productionPreview ? options.excludeActionHrids : null);
 		return {
 			itemHrid,
 			enhancementLevel,
@@ -6560,10 +6681,12 @@
 	function projectionOptions(actionHrid, count, options) {
 		return options.excludeActionHrids || "excludePlanId" in options
 			? options
-			: {
-					...options,
-					excludePlanId: findMatchingPlan(actionHrid, count)?.id,
-				};
+			: options.productionPreview
+				? { ...options, excludeActionHrids: /* @__PURE__ */ new Set([actionHrid]) }
+				: {
+						...options,
+						excludePlanId: findMatchingPlan(actionHrid, count)?.id,
+					};
 	}
 	function calculateRequirements(actionHrid, count, options = {}) {
 		let detail = runtime.state.initData_actionDetailMap?.[actionHrid],
@@ -6722,9 +6845,13 @@
 			})),
 		);
 	}
-	function getRequirementCartCount(itemHrid, enhancementLevel = 0) {
+	function getRequirementCartCount(itemHrid, enhancementLevel = 0, previewActions = null) {
 		let row = cart.get(itemKey(itemHrid, enhancementLevel));
-		return row ? row.quantity - row.allocations.manual - row.allocations.reserve : 0;
+		if (!row) return 0;
+		if (!previewActions) return row.quantity - row.allocations.manual - row.allocations.reserve;
+		let covered = row.allocations.direct;
+		for (let [id2, quantity] of Object.entries(row.allocations.projects)) previewActions.has(plans.get(id2)?.actionHrid) && (covered += quantity);
+		return covered;
 	}
 	function getCartItem(itemHrid, enhancementLevel = 0) {
 		let item = cart.get(itemKey(itemHrid, enhancementLevel));
@@ -7132,10 +7259,8 @@
 		let before = inventoryCounts();
 		for (let item of items ?? []) {
 			if (!item?.itemHrid) continue;
-			let key = inventoryEntryKey(item),
-				lacksStableId = item.hash == null && item.id == null,
-				matchingKeys = [...inventoryEntries].filter(([currentKey, current]) => currentKey === key || ((Number(item.count) <= 0 || lacksStableId) && sameInventorySlot(current, item))).map(([currentKey]) => currentKey);
-			for (let currentKey of matchingKeys) inventoryEntries.delete(currentKey);
+			let key = inventoryEntryKey(item);
+			for (let [currentKey, current] of inventoryEntries) matchesInventoryEntry(key, item, currentKey, current) && inventoryEntries.delete(currentKey);
 			Number(item.count) > 0 && inventoryEntries.set(key, { ...item });
 		}
 		((inventoryCountSnapshot = null), (reservationSnapshot = null));
@@ -8658,6 +8783,9 @@
 	}
 	function invalidateAssetValueCache() {
 		(assetValueCache.clear(),
+			supplementalQuotes.clear(),
+			(lastPriceTable = null),
+			(lastMarketValues = null),
 			assetLiquidationCache.clear(),
 			(guildCreditHridCache = null),
 			(actionOutputIndexSource = null),
@@ -8808,10 +8936,34 @@
 			: [];
 	}
 	function getShopDetails() {
-		return [runtime.state.initData_shopItemDetailMap, runtime.state.initData_taskShopItemDetailMap, runtime.state.initData_labyrinthShopItemDetailMap].flatMap((map) => entriesOfMap(map).map(([, detail]) => detail));
+		return [runtime.state.initData_shopItemDetailMap, runtime.state.initData_taskShopItemDetailMap, runtime.state.initData_labyrinthShopItemDetailMap].flatMap((map) =>
+			entriesOfMap(map)
+				.filter(([key, detail]) => ![key, detail?.hrid, detail?.shopItemHrid].some((hrid) => String(hrid ?? "").startsWith("/shop_items/test/")))
+				.map(([, detail]) => detail),
+		);
 	}
 	function assetItemKey(itemHrid, enhancementLevel = 0) {
 		return `${itemHrid}#${Number(enhancementLevel) || 0}`;
+	}
+	function getSessionAssetPrice(itemHrid, level) {
+		let frozen = positiveNumber2(runtime.api.getAssetFairValue(itemHrid, level));
+		if (frozen) return frozen;
+		let key = assetItemKey(itemHrid, level),
+			quote = supplementalQuotes.get(key);
+		return (
+			quote || ((quote = { itemHrid, level, value: 0 }), supplementalQuotes.set(key, quote)),
+			!quote.value && runtime.api.isAssetValuationMarketDirty?.() && (quote.value = positiveNumber2(runtime.api.getFairValue?.(itemHrid, level))),
+			quote.value
+		);
+	}
+	function refreshSupplementalQuotes(changedItem) {
+		let { marketApiJson: marketApiJson2, marketItemValues: marketItemValues2 } = runtime.state;
+		if (marketApiJson2 !== lastPriceTable || marketItemValues2 !== lastMarketValues) ((lastPriceTable = marketApiJson2), (lastMarketValues = marketItemValues2), (changedItem = null));
+		else if (!changedItem) return;
+		if (!runtime.api.isAssetValuationMarketDirty?.()) return;
+		let updated = !1;
+		for (let quote of supplementalQuotes.values()) quote.value || (changedItem && quote.itemHrid !== changedItem) || (getSessionAssetPrice(quote.itemHrid, quote.level) && (updated = !0));
+		updated && (assetValueCache.clear(), assetLiquidationCache.clear());
 	}
 	function getActionOutputIndexes() {
 		let source = runtime.state.initData_actionDetailMap;
@@ -9152,13 +9304,21 @@
 		}
 		return Number.isFinite(bestValue) ? bestValue : 0;
 	}
-	function getCraftedAcquisitionValue(itemHrid, enhancementLevel, context) {
+	function getCraftedAcquisitionValue(itemHrid, enhancementLevel, context, singleProduct = !1) {
 		let bestValue = Number.POSITIVE_INFINITY,
 			candidates = getActionOutputIndexes().byItemAndLevel.get(assetItemKey(itemHrid, enhancementLevel)) ?? [];
 		for (let { action, outputCount } of candidates) {
+			let inputItems = action?.inputItems ?? [];
+			if (
+				singleProduct &&
+				(action.outputItems.length !== 1 ||
+					!positiveNumber2(action.outputItems[0].count) ||
+					Number(action.outputItems[0].dropRate ?? 1) !== 1 ||
+					inputItems.some((input) => !(input?.itemHrid ?? input?.hrid) || !positiveNumber2(input.count)))
+			)
+				continue;
 			let totalCost = 0,
 				complete = !0,
-				inputItems = action?.inputItems ?? [],
 				upgradeItemHrid = action?.upgradeItemHrid;
 			if (upgradeItemHrid) {
 				let retainedLevel = action.retainAllEnhancement ? enhancementLevel : 0,
@@ -9218,13 +9378,13 @@
 		if (!itemHrid) return 0;
 		if (itemHrid === "/items/coin") return 1;
 		let level = Number(enhancementLevel) || 0,
-			directFairValue = runtime.api.getAssetFairValue(itemHrid, level),
+			directFairValue = getSessionAssetPrice(itemHrid, level),
 			backEquipment = isBackEquipment(itemHrid, options.itemLocationHrid),
 			enhancedEquipment = level > 0 && isEquipment(itemHrid),
 			refinedBackEquipment = backEquipment && String(itemHrid).endsWith("_refined"),
 			ordinaryBackMirrorValue = level === 0 && backEquipment && !refinedBackEquipment && options.forceAcquisitionValue !== !0 && settingEnabled("valueBackEquipmentWithProtectionMirror"),
 			preferAcquisitionValue = options.forceAcquisitionValue === !0 || refinedBackEquipment,
-			cacheKey = `${itemHrid}:${level}:${enhancedEquipment ? (backEquipment ? "enhancement-protected-mirror" : "enhancement-protected") : ordinaryBackMirrorValue ? "protection-mirror-value" : preferAcquisitionValue ? "acquisition" : "market"}`;
+			cacheKey = `${itemHrid}:${level}:${directFairValue}:${enhancedEquipment ? (backEquipment ? "enhancement-protected-mirror" : "enhancement-protected") : ordinaryBackMirrorValue ? "protection-mirror-value" : preferAcquisitionValue ? "acquisition" : "market"}`;
 		if (assetValueCache.has(cacheKey)) return assetValueCache.get(cacheKey);
 		if (context.has(cacheKey)) return 0;
 		if (ordinaryBackMirrorValue) {
@@ -9254,17 +9414,19 @@
 			value = candidates.length ? Math.min(...candidates) : 0;
 		} else value = Math.max(backEquipment ? 0 : getShopAcquisitionValue(itemHrid, level, context), getRefinedAcquisitionValue(itemHrid, level, context), getOpenableValue(itemHrid, context));
 		if ((context.delete(cacheKey), !!getItemDetails(itemHrid)?.openKeyItemHrid && getDropRecords(itemHrid).length > 0 && !(value > 0))) return (assetValueCache.set(cacheKey, 0), 0);
-		(value > 0 || (value = directFairValue), value > 0 || (value = positiveNumber2(getItemDetails(itemHrid)?.sellPrice)));
+		(value > 0 || (value = directFairValue),
+			value > 0 || (value = positiveNumber2(getItemDetails(itemHrid)?.sellPrice)),
+			!(value > 0) && !preferAcquisitionValue && !level && !backEquipment && getItemDetails(itemHrid)?.isTradable === !0 && !getDropRecords(itemHrid).length && (value = getCraftedAcquisitionValue(itemHrid, level, context, !0)));
 		let normalizedValue = Number.isFinite(value) && value > 0 ? value : 0;
 		return (assetValueCache.set(cacheKey, normalizedValue), normalizedValue);
 	}
 	function getAssetValue(itemHrid, enhancementLevel = 0, options = {}) {
-		return getAssetValueInternal(itemHrid, enhancementLevel, /* @__PURE__ */ new Set(), options);
+		return (refreshSupplementalQuotes(), getAssetValueInternal(itemHrid, enhancementLevel, /* @__PURE__ */ new Set(), options));
 	}
 	function directLiquidationValue(itemHrid, enhancementLevel, mode) {
 		if (mode === "conservative") return positiveNumber2(runtime.api.getAssetNetSellPrice?.(itemHrid, enhancementLevel));
 		if (mode === "aggressive") return positiveNumber2(runtime.api.getAssetNetSellPriceAtAsk?.(itemHrid, enhancementLevel));
-		let fairValue = positiveNumber2(runtime.api.getAssetFairValue?.(itemHrid, enhancementLevel));
+		let fairValue = getSessionAssetPrice(itemHrid, enhancementLevel);
 		if (!fairValue) return 0;
 		let taxRate = Number(runtime.api.getMarketTaxRate?.(itemHrid)) || 0;
 		return fairValue * Math.max(0, 1 - taxRate);
@@ -9452,7 +9614,7 @@
 		return (assetLiquidationCache.set(cacheKey, result), result);
 	}
 	function getAssetLiquidationValue(itemHrid, enhancementLevel = 0, mode = "fair") {
-		return getAssetLiquidationValueInternal(itemHrid, enhancementLevel, mode, /* @__PURE__ */ new Set());
+		return (refreshSupplementalQuotes(), getAssetLiquidationValueInternal(itemHrid, enhancementLevel, mode, /* @__PURE__ */ new Set()));
 	}
 	function getGuildBuffLevel(guildBuffHrid, levels) {
 		let record = Array.isArray(levels) ? levels.find((value) => (value?.guildBuffHrid ?? value?.hrid) === guildBuffHrid) : levels?.[guildBuffHrid],
@@ -9523,13 +9685,17 @@
 	function refreshConfiguredAssetValues() {
 		(invalidateAssetValueCache(), runtime.api.scheduleNetworthRefresh?.(), runtime.settings.settingsMap.assetHistory.isTrue && runtime.api.scheduleAssetSnapshotRefresh?.(0));
 	}
-	var SHOP_CURRENCY_HRIDS,
+	var DUNGEON_TOKEN_HRIDS,
+		SHOP_CURRENCY_HRIDS,
 		COWBELL_VALUE_HRIDS,
 		OPTIONAL_TOKEN_ASSET_HRIDS,
 		ENHANCED_EQUIPMENT_MAX_MARKET_DEVIATION,
 		MAX_ACQUISITION_DEPTH,
 		DUNGEON_CHEST_HRID_PATTERN,
 		assetValueCache,
+		supplementalQuotes,
+		lastPriceTable,
+		lastMarketValues,
 		assetLiquidationCache,
 		guildCreditHridCache,
 		actionOutputIndexSource,
@@ -9539,19 +9705,26 @@
 		init_asset_values = __esm({
 			"src/core/asset-values.js"() {
 				init_runtime();
-				((SHOP_CURRENCY_HRIDS = /* @__PURE__ */ new Set(["/items/chimerical_token", "/items/sinister_token", "/items/enchanted_token", "/items/pirate_token", "/items/task_token", "/items/labyrinth_token"])),
+				((DUNGEON_TOKEN_HRIDS = ["/items/chimerical_token", "/items/sinister_token", "/items/enchanted_token", "/items/pirate_token", "/items/constellation_token"]),
+					(SHOP_CURRENCY_HRIDS = /* @__PURE__ */ new Set([...DUNGEON_TOKEN_HRIDS, "/items/task_token", "/items/labyrinth_token"])),
 					(COWBELL_VALUE_HRIDS = /* @__PURE__ */ new Set(["/items/cowbell", "/items/bag_of_10_cowbells"])),
-					(OPTIONAL_TOKEN_ASSET_HRIDS = /* @__PURE__ */ new Set(["/items/guild_token", "/items/chimerical_token", "/items/sinister_token", "/items/enchanted_token", "/items/pirate_token"])),
+					(OPTIONAL_TOKEN_ASSET_HRIDS = /* @__PURE__ */ new Set(["/items/guild_token", ...DUNGEON_TOKEN_HRIDS])),
 					(ENHANCED_EQUIPMENT_MAX_MARKET_DEVIATION = 0.2),
 					(MAX_ACQUISITION_DEPTH = 12),
 					(DUNGEON_CHEST_HRID_PATTERN = /^\/items\/(.+)_chest$/),
 					(assetValueCache = /* @__PURE__ */ new Map()),
+					(supplementalQuotes = /* @__PURE__ */ new Map()),
+					(lastPriceTable = null),
+					(lastMarketValues = null),
 					(assetLiquidationCache = /* @__PURE__ */ new Map()),
 					(guildCreditHridCache = null),
 					(actionOutputIndexSource = null),
 					(actionOutputIndexes = null),
 					(shopRewardIndexSources = null),
 					(shopRewardIndex = null));
+				runtime.onMessage("market_item_order_books_updated", (payload) => {
+					refreshSupplementalQuotes((payload.marketItemOrderBooks ?? payload).itemHrid);
+				});
 				Object.assign(runtime.api, {
 					getAssetValue,
 					getAssetLiquidationValue,
@@ -12419,74 +12592,6 @@
 	var init_frame_scheduler = __esm({
 		"src/core/frame-scheduler.js"() {},
 	});
-
-	// src/core/mutation-channel.js
-	function optionSignature(options = {}) {
-		let normalized = Object.fromEntries(OPTION_KEYS.map((key) => [key, !!options[key]]));
-		return ((normalized.attributeFilter = [...(options.attributeFilter ?? [])].sort()), JSON.stringify(normalized));
-	}
-	function observerConstructor(target) {
-		return globalThis.MutationObserver ?? target?.ownerDocument?.defaultView?.MutationObserver ?? globalThis.document?.defaultView?.MutationObserver;
-	}
-	function t(zh, en) {
-		return runtime.config.isZH ? zh : en;
-	}
-	function reportSubscriberError(name, error) {
-		console.error(`[MWITools] Mutation channel subscriber failed (${name})`, error);
-	}
-	function subscribeMutationChannel({ name, target, options, scope }, callback) {
-		if (!name || !target || typeof callback != "function") throw new TypeError("Mutation channel subscriptions need a name, target, and callback");
-		let signature = optionSignature(options),
-			channel = channels.get(name);
-		if (channel) {
-			if (channel.target !== target || channel.signature !== signature) throw new Error(t(`页面观察通道 ${name} 使用了不同的根节点或配置`, `Mutation channel ${name} was reused with a different target or options`));
-		} else {
-			let Observer = observerConstructor(target);
-			if (typeof Observer != "function") throw new Error(t(`页面观察通道 ${name} 无法使用 MutationObserver`, `MutationObserver is unavailable for channel ${name}`));
-			let subscribers = /* @__PURE__ */ new Set(),
-				observer = new Observer((records, source) => {
-					for (let subscriber of [...subscribers])
-						try {
-							subscriber(records, source);
-						} catch (error) {
-							reportSubscriberError(name, error);
-						}
-				});
-			((channel = { name, observer, signature, subscribers, target }), observer.observe(target, options), channels.set(name, channel));
-		}
-		channel.subscribers.add(callback);
-		let active3 = !0,
-			unsubscribe = () => {
-				active3 && ((active3 = !1), channel.subscribers.delete(callback), !channel.subscribers.size && (channel.observer.disconnect(), channels.get(name) === channel && channels.delete(name)));
-			};
-		return (scope?.add?.(unsubscribe), unsubscribe);
-	}
-	function subscribeTaskSurfaceMutations({ scope, target = globalThis.document?.body } = {}, callback) {
-		return subscribeMutationChannel(
-			{
-				name: "task-surface",
-				target,
-				options: TASK_SURFACE_MUTATION_OPTIONS,
-				scope,
-			},
-			callback,
-		);
-	}
-	var channels,
-		TASK_SURFACE_MUTATION_OPTIONS,
-		OPTION_KEYS,
-		init_mutation_channel = __esm({
-			"src/core/mutation-channel.js"() {
-				init_runtime();
-				((channels = /* @__PURE__ */ new Map()),
-					(TASK_SURFACE_MUTATION_OPTIONS = Object.freeze({
-						childList: !0,
-						characterData: !0,
-						subtree: !0,
-					})),
-					(OPTION_KEYS = ["attributes", "attributeOldValue", "characterData", "characterDataOldValue", "childList", "subtree"]));
-			},
-		});
 
 	// src/features/character-tabs.js
 	function tabLabel(button) {
@@ -20515,7 +20620,15 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				dialog.open || (dialog.showModal ? dialog.showModal() : dialog.setAttribute("open", "")),
 				search.focus());
 		}
-		return { open, close };
+		function refresh() {
+			if (dialog.open)
+				for (let button of list.querySelectorAll(".picker-item"))
+					button.innerHTML = renderItemIcon3({
+						itemHrid: button.dataset.itemHrid,
+						name: button.title,
+					});
+		}
+		return { open, close, refresh };
 	}
 	function editManualItem(container, itemHrid, { t: t20, renderItemIcon: renderItemIcon3 }) {
 		let api = runtime.api.procurement,
@@ -20627,6 +20740,11 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
   .drawer[data-expanded=true] .resize{display:none}
   .drawer[data-expanded=true]:not([data-settings=true]) .tabs{display:none}
   .header{gap:6px;padding-inline:12px}
+  .drawer[data-expanded=false] .head-count,.drawer[data-expanded=false] .panel-footer[data-mode=cart] .footer-summary{display:none}
+  .drawer[data-expanded=false] .panel-footer[data-mode=cart] .footer-total{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px;margin-left:0;text-align:left}
+  .drawer[data-expanded=false] .panel-footer .footer-total small:empty{display:none}
+  .drawer[data-expanded=false] .panel-footer .footer-total span,.drawer[data-expanded=false] .panel-footer .footer-total small{font-size:11px}
+  .drawer[data-expanded=false] .panel-footer[data-mode=cart]:has(.footer-total[hidden]):has(.clear[hidden]){display:none}
   .title{flex:1;min-width:0;overflow-wrap:anywhere}
   .pin,.close,.expand,.settings-toggle,.add-manual,.manual-done,.legacy-footer button{border-radius:6px;min-height:30px;padding:5px 8px;color:var(--text);font-size:12px;background:color-mix(in srgb,var(--text) 8%,transparent)}
   .pin{color:var(--muted);padding-inline:5px}.pin svg,.settings-toggle svg{width:16px;height:16px;vertical-align:middle}
@@ -20637,30 +20755,62 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
   .workspace{min-height:0;flex:1 1 auto;display:flex;flex-direction:column;font-size:13px}
   .goal-pane,.train-pane,.settings-pane{overflow:auto;overscroll-behavior:contain;min-width:0;min-height:0;padding:10px 12px 12px;flex:1 1 auto}
   .cart-pane{display:flex;min-width:0;min-height:0;flex:1 1 auto;flex-direction:column;overflow:auto;overscroll-behavior:contain;container-type:inline-size}
-  .cart-pane .body{overscroll-behavior:contain;min-height:96px}
+  .cart-pane .body{overscroll-behavior:contain;min-height:72px}
   .cart-toolbar,.legacy-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px 4px;font-size:13px;font-weight:600}
   .legacy-footer{border-top:1px solid var(--line);margin-top:10px;padding-inline:2px}
   .drawer[data-expanded=true] .workspace:not([data-settings=true]){display:grid;grid-template-columns:minmax(0,1.07fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(105px,31%)}
   .drawer[data-expanded=true] .goal-pane{border-right:1px solid var(--line)}
   .drawer[data-expanded=true] .train-pane{grid-column:1/-1;border-top:1px solid var(--line)}
-  .cart-row{grid-template-columns:17px 21px 34px minmax(0,1fr) auto 22px;column-gap:5px;row-gap:4px;padding:8px 0}
-  .cart-row .item-icon{width:34px;height:34px;grid-row:1/span 2}
-  .cart-row .item-icon svg{width:29px;height:29px}
-  .cart-row .star,.cart-row .cart-drag,.cart-row .delete{width:100%}
-  .cart-row .row-bottom{flex-wrap:wrap;white-space:normal;column-gap:9px;row-gap:4px;overflow-wrap:anywhere}
-  .cart-row .item-name{font-size:13px;white-space:normal;overflow-wrap:anywhere}
-  .cart-row .qty{width:60px;font-size:12px}
-  .cart-row .step{width:23px}
-  .cart-row .threshold{width:50px;font-size:12px}
-  .cart-row .row-controls{align-items:center}
-  .cart-row .manual-label{font-size:10.5px;color:var(--muted);padding-inline-start:5px}
-  .cart-row .cart-total{grid-row:1;grid-column:5;justify-self:end;color:#7edbbd;font-size:14px;font-weight:700;overflow-wrap:anywhere;max-width:100%}
-  .cart-row .cart-breakdown,.cart-row .projection{font-size:11px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
-  .cart-row .projection{grid-column:1/-1}
-  .cart-row .manual-done{min-height:26px;padding:3px 6px;font-size:11px}
-  .cart-row .cart-details{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:space-between}
-  .cart-row .cart-details>*{margin:0}
-  .cart-row .cart-details .row-controls{margin-left:auto}
+  .cart-row{border-bottom:1px solid color-mix(in srgb,var(--line) 43%,transparent);font-variant-numeric:tabular-nums}
+  .cart-row:last-child{border-bottom:0}
+  .cart-row[data-dragging=true]{z-index:1;border-radius:7px;background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:0 5px 16px rgba(0,0,0,.28)}
+  .cart-summary{display:grid;grid-template-columns:15px 34px minmax(0,1fr) fit-content(52%);align-items:center;gap:8px;min-height:57px;padding:6px 0}
+  .cart-drag{height:40px;display:grid;place-items:center;cursor:grab;color:color-mix(in srgb,var(--muted) 58%,transparent);touch-action:none;user-select:none}
+  .cart-drag:hover{color:var(--text)}.cart-drag:active{cursor:grabbing}
+  .item-icon{position:relative;display:grid;place-items:center;width:34px;height:34px;background:var(--card);border-radius:7px}
+  .item-icon svg{width:29px;height:29px}
+  .item-icon:hover:not(:disabled){background:color-mix(in srgb,var(--card) 86%,white)}
+  .item-icon:disabled,.item-name:disabled{cursor:default}
+  .cart-row[data-starred=true] .item-icon::after{content:"★";position:absolute;bottom:-4px;right:-4px;color:var(--gold);font-size:12px;line-height:15px;width:15px;border-radius:50%;background:var(--panel)}
+  .cart-identity,.cart-toggle{display:grid;align-content:center;gap:3px;min-width:0}
+  .item-name{display:flex;align-items:baseline;gap:4px;min-width:0;text-align:left;font-weight:600;font-size:13px;line-height:18px}
+  .cart-name,.owned{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+  .cart-level{color:var(--gold);flex:none;font-size:12px}
+  .item-name:hover:not(:disabled){color:var(--gold)}
+  .cart-toggle{grid-template-columns:minmax(0,1fr) 16px;column-gap:9px;align-items:center;min-height:44px;text-align:right;padding-left:2px}
+  .cart-toggle svg{grid-column:2;grid-row:1/3;color:var(--muted)}
+  .cart-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+  .cart-toggle:hover :is(svg,.cart-total),.cart-toggle[aria-expanded=true] svg{color:var(--text)}
+  .cart-total{font-size:14px;line-height:18px;color:#80dfc1;overflow-wrap:anywhere}
+  .price,.owned{font-size:11.5px;line-height:16px;color:#a8b0c5}
+  .price{grid-column:1;overflow-wrap:anywhere;color:var(--gold)}
+  .cart-details{display:grid;gap:8px;background:color-mix(in srgb,var(--text) 4%,transparent);padding:10px;margin:0 0 8px;border-radius:8px;line-height:1.4;color:#b6bed0;font-size:12px}
+  .detail-heading,.cart-inputs,.cart-actions,.row-controls,.threshold-wrap,.star{display:flex;align-items:center;min-width:0;gap:6px}
+  .detail-heading,.cart-actions{flex-wrap:wrap;overflow-wrap:anywhere}
+  .detail-heading{justify-content:space-between}
+  .detail-heading:has(.cart-breakdown:empty):has(.unit-price[hidden]),.cart-breakdown:empty{display:none}
+  .unit-price{color:var(--gold)}
+  .projection{overflow-wrap:anywhere}
+  .cart-inputs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);gap:10px}
+  .cart-details :is(input,button){background:color-mix(in srgb,var(--text) 7%,transparent);height:30px;min-width:0;border-radius:5px;padding:0 8px}
+  .cart-details input{width:100%;padding:0 3px;color:var(--text);text-align:center;font-weight:600}
+  .row-controls{gap:0}
+  .manual-label{margin-right:6px}
+  .threshold-wrap,.manual-label{white-space:nowrap}
+  .threshold-wrap .threshold,.row-controls .qty{width:0;flex:1}
+  .cart-details :is(input,button):focus-visible{outline:2px solid #91a6ff;outline-offset:1px}
+  .row-controls .qty{border-radius:0;color:var(--gold)}
+  .row-controls .step{flex:none;width:25px;padding:0;font-size:15px;border-radius:5px 0 0 5px}
+  .row-controls .step:last-child{border-radius:0 5px 5px 0}
+  .row-controls .step:disabled{opacity:.45;cursor:default}
+  .cart-details button:not(:disabled):hover{background:color-mix(in srgb,var(--accent) 70%,transparent);color:white}
+  .cart-details .star{margin-right:auto}
+  .star .icon{width:13px;height:13px}
+  .star[data-active=true]{color:var(--gold)}
+  .cart-actions .delete{color:#f2aaaa;background:transparent}
+  .cart-actions .manual-done{color:#8be4c7}
+  .cart-toggle:focus-visible{outline:2px solid #91a6ff;outline-offset:1px}
+  .drawer[data-expanded=false] .cart-toolbar span{font-size:12px;font-weight:400;color:#a8b0c5}
   .panel-footer{padding:8px 12px;flex-wrap:wrap;min-height:0;gap:6px}
   .panel-footer .clear{padding:6px 10px}
   .footer-summary{font-size:12px;color:var(--text);overflow-wrap:anywhere;max-width:45%}
@@ -20676,16 +20826,18 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
   }
   @media(max-height:500px){.drawer{min-height:0;max-height:95dvh}.drawer[data-expanded=true]{top:10px;height:95dvh}}
   @media(pointer:coarse){
-    .cart-row .qty,.cart-row .threshold{font-size:16px;min-height:36px}
-    .cart-row .step{width:34px;min-height:36px}
-    .cart-row{row-gap:7px}
+    .cart-details :is(input,button){min-height:36px}
+    .cart-details input{font-size:16px}
+    .row-controls .step{width:31px}
     .add-manual,.tab{min-height:36px}
   }
-  @container(max-width:335px){
-    .cart-row .row-bottom{grid-column:3/7}
-    .cart-row .item-icon{grid-row:1}
-    .cart-row .cart-total{font-size:12px}
-    .cart-row .cart-details{gap:4px}
+  @container(max-width:340px){
+    .cart-summary{gap:6px;grid-template-columns:14px 34px minmax(0,1fr) fit-content(51%)}
+    .cart-toggle{column-gap:5px}
+    .cart-details{padding:8px}
+    .cart-inputs{gap:7px}
+    .cart-actions{gap:4px}
+    .cart-actions button{padding-inline:6px}
   }
 `;
 			},
@@ -20790,14 +20942,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
     .tabs{display:flex;flex:0 0 auto;gap:2px;margin:8px 12px 0;padding:2px;border-radius:7px;background:color-mix(in srgb,var(--text) 5%,transparent)}
     .tab{flex:1;min-width:0;padding:7px 0;border-radius:5px;color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}.tab:hover{color:var(--text)}.tab[data-active="true"]{background:var(--accent);color:#fff}
     .body{min-height:100px;flex:1 1 auto;overflow-y:auto;padding:4px 12px 6px}.empty{margin:12px 2px;padding:26px 12px;border-radius:8px;background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--muted);font-size:12.5px;line-height:1.7;text-align:center}
-    .cart-row{display:grid;min-height:56px;grid-template-columns:20px 26px 44px minmax(0,1fr) auto auto;grid-template-rows:auto auto;align-items:center;column-gap:7px;row-gap:2px;padding:7px 2px;border-bottom:1px solid color-mix(in srgb,var(--line) 40%,transparent)}.cart-row:hover,.plan-row:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}.cart-row[data-dragging="true"]{z-index:1;border-radius:7px;background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:0 5px 16px rgba(0,0,0,.28)}
-    .cart-drag{grid-column:1;grid-row:1/span 2;width:20px;height:38px;border-radius:5px;color:color-mix(in srgb,var(--muted) 70%,transparent);font-size:17px;line-height:1;cursor:grab;touch-action:none;user-select:none}.cart-drag:hover{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text)}.cart-drag:active{cursor:grabbing}
-    .star{grid-column:2;grid-row:1/span 2;width:26px;height:32px;border-radius:5px;color:color-mix(in srgb,var(--muted) 32%,transparent)}.star:hover{color:color-mix(in srgb,var(--gold) 70%,transparent)}.star[data-active="true"]{color:var(--gold)}.star .icon{width:14px;height:14px;margin:auto}
-    .item-icon{grid-column:3;grid-row:1/span 2;display:flex;width:42px;height:42px;align-items:center;justify-content:center;border-radius:8px;background:var(--card);cursor:pointer}.item-icon:hover{background:color-mix(in srgb,var(--card) 88%,white)}.item-icon svg{width:32px;height:32px}.item-icon-fallback{color:var(--muted);font-size:13px;font-weight:700}
-    .item-name{grid-column:4;grid-row:1;min-width:0;overflow:hidden;color:var(--text);font-size:13.5px;font-weight:600;text-align:left;text-overflow:ellipsis;white-space:nowrap}.item-name:hover{color:var(--gold)}
-    .row-controls{grid-column:5;grid-row:1;display:flex;align-items:stretch;overflow:hidden;border-radius:6px;background:color-mix(in srgb,var(--text) 6%,transparent)}.step{width:27px;color:var(--muted);font-size:15px}.step:hover{background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--text)}.qty{width:56px;height:30px;outline:0;background:transparent;color:var(--gold);font-size:13.5px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}.qty:focus{background:color-mix(in srgb,var(--accent) 16%,transparent)}
-    .delete{grid-column:6;grid-row:1;width:26px;height:32px;border-radius:5px;color:color-mix(in srgb,var(--muted) 55%,transparent);font-size:15px}.delete:hover{background:color-mix(in srgb,#e05a64 14%,transparent);color:#ff8d96}
-    .row-bottom{grid-column:4/7;grid-row:2;display:flex;min-width:0;align-items:center;gap:6px;color:var(--muted);font-size:11px;white-space:nowrap}.owned,.price{color:var(--muted)}.price{color:color-mix(in srgb,var(--gold) 78%,var(--muted))}.threshold-wrap{display:flex;min-width:0;align-items:center;gap:3px}.threshold{width:52px;padding:2px 4px;border-radius:4px;outline:0;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text);font-size:10px;text-align:center}
+    .plan-row:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}
     .panel-footer{display:flex;flex:0 0 auto;align-items:center;gap:8px;min-height:56px;padding:10px 14px;border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent);color:var(--muted);font-size:11px}.panel-footer:empty{display:none}.footer-total{font-size:10px;line-height:1.35}.footer-total strong{display:block;color:var(--gold);font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}.footer-total small{display:block;color:var(--muted);font-size:9px}.clear{margin-left:auto;padding:9px 18px;border-radius:6px;background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text);font-size:12.5px;font-weight:700}.clear:hover{background:color-mix(in srgb,#e05a64 14%,transparent);color:#ff8d96}
     .plan-row{display:flex;min-height:58px;flex-direction:column;gap:6px;padding:8px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 40%,transparent)}.row-top{display:flex;align-items:center;gap:8px;min-width:0}.plan-title{min-width:0;flex:1;overflow:hidden;color:var(--text);font-size:13px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}.plan-status{color:var(--gold);font-size:10.5px}.progress{height:4px;overflow:hidden;border-radius:2px;background:color-mix(in srgb,var(--text) 7%,transparent)}.progress>span{display:block;height:100%;background:var(--accent)}.plan-meta{display:flex;justify-content:space-between;color:var(--muted);font-size:10.5px}.plan-actions{display:flex;gap:5px}.plan-actions button{padding:6px 9px;border-radius:6px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--muted);font-size:11px;font-weight:600}.plan-actions button:hover{background:color-mix(in srgb,var(--text) 11%,transparent);color:var(--text)}
     .setting-section{margin-top:5px}.setting-section-title{padding:8px 4px 4px;color:var(--muted);font-size:10.5px;font-weight:700;letter-spacing:.4px}.setting-row{display:flex;min-height:48px;align-items:center;gap:10px;padding:5px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 32%,transparent)}.setting-label{min-width:0;flex:1;color:var(--text);font-size:13px;font-weight:600}.setting-label small{display:block;margin-top:2px;color:var(--muted);font-size:10.5px;font-weight:400}.switch-state{min-width:18px;color:var(--muted);font-size:10.5px;text-align:right}.switch-state[data-on="true"]{color:#3edd8b;font-weight:700}.switch{position:relative;width:42px;height:23px;flex:0 0 auto;border-radius:99px;background:color-mix(in srgb,var(--text) 10%,transparent);transition:background-color .15s}.switch::after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#fff;opacity:.5;transition:transform .15s,opacity .15s}.switch[data-on="true"]{background:#29c274}.switch[data-on="true"]::after{transform:translateX(19px);opacity:1}
@@ -20907,8 +21052,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			shadow.querySelector(".settings-toggle").setAttribute("aria-pressed", String(settingsMode)),
 			(shadow.querySelector(".workspace").dataset.settings = String(settingsMode)));
 		for (let button of shadow.querySelectorAll(".tab")) ((button.dataset.active = String(button.dataset.tab === activeTab)), button.setAttribute("aria-pressed", button.dataset.active));
-		let cart2 = shadow.querySelector(".cart-pane"),
-			goals = shadow.querySelector(".goal-pane"),
+		let cart2 = shadow.querySelector(".cart-pane");
+		cart2.querySelector(".cart-toolbar span").textContent = expanded ? t9("购物车", "Shopping cart") : countLabel;
+		let goals = shadow.querySelector(".goal-pane"),
 			train = shadow.querySelector(".train-pane"),
 			options = shadow.querySelector(".settings-pane");
 		if (
@@ -20987,19 +21133,42 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		((row.className = "cart-row"),
 			(row.dataset.cartKey = key),
 			(row.innerHTML = `
-    <button class="cart-drag" type="button" title="${t9("拖动排序", "Drag to reorder")}" aria-label="${t9("拖动排序", "Drag to reorder")}">⋮⋮</button>
-    <button class="star">${STAR_ICON}</button>
-    <button class="item-icon"></button>
-    <button class="item-name"></button>
-    <strong class="cart-total"></strong>
-    <button class="delete" title="${t9("删除", "Remove")}">×</button>
-    <div class="row-bottom"><span class="owned"></span><span class="price"></span><label class="threshold-wrap">${t9("常备", "Min")}<input class="threshold" inputmode="numeric" placeholder="0"></label></div>
-    <span class="projection" hidden></span>
-    <div class="cart-details">
-      <span class="cart-breakdown"></span>
-      <div class="row-controls"><span class="manual-label">${t9("额外", "Extra")}</span><button class="step" data-step="-1" aria-label="${t9("减少手动数量", "Decrease extra quantity")}">−</button><input class="qty" inputmode="numeric" aria-label="${t9("手动购买量", "Extra quantity")}"><button class="step" data-step="1" aria-label="${t9("增加手动数量", "Increase extra quantity")}">＋</button></div>
-      <button class="manual-done" type="button">${t9("额外已买", "Mark bought")}</button>
+    <div class="cart-summary">
+      <button class="cart-drag" type="button" title="${t9("拖动排序", "Drag to reorder")}" aria-label="${t9("拖动排序", "Drag to reorder")}"><svg viewBox="0 0 10 18" width="10" height="18" fill="currentColor" aria-hidden="true">${[3, 9, 15].map((y) => `<circle cx="2" cy="${y}" r="1.3"/><circle cx="8" cy="${y}" r="1.3"/>`).join("")}</svg></button>
+      <button class="item-icon"></button>
+      <div class="cart-identity">
+        <button class="item-name"><span class="cart-name"></span><span class="cart-level" hidden></span></button>
+        <span class="owned"></span>
+      </div>
+      <button class="cart-toggle" type="button" aria-expanded="false">
+        <strong class="cart-total"></strong>
+        <span class="price"></span>
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>
+      </button>
+    </div>
+    <div class="cart-details" hidden>
+      <div class="detail-heading"><span class="cart-breakdown"></span><span class="unit-price"></span></div>
+      <span class="projection" hidden></span>
+      <div class="cart-inputs">
+        <label class="threshold-wrap">${t9("常备", "Min")}<input class="threshold" inputmode="numeric" placeholder="0"></label>
+        <div class="row-controls"><span class="manual-label">${t9("额外", "Extra")}</span><button class="step" data-step="-1" aria-label="${t9("减少手动数量", "Decrease extra quantity")}">−</button><input class="qty" inputmode="numeric" aria-label="${t9("手动购买量", "Extra quantity")}"><button class="step" data-step="1" aria-label="${t9("增加手动数量", "Increase extra quantity")}">＋</button></div>
+      </div>
+      <div class="cart-actions">
+        <button class="star">${STAR_ICON}<span></span></button>
+        <button class="manual-done" type="button">${t9("额外已买", "Mark bought")}</button>
+        <button class="delete" type="button"></button>
+      </div>
     </div>`));
+		let toggle = row.querySelector(".cart-toggle"),
+			details = row.querySelector(".cart-details");
+		((details.id = "cart-details-" + ++cartDetailId),
+			toggle.setAttribute("aria-controls", details.id),
+			(toggle.onclick = () => {
+				if ((stopActiveHoldRepeat(), (details.hidden = !details.hidden), toggle.setAttribute("aria-expanded", String(!details.hidden)), !details.hidden)) {
+					let bottom = details.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+					bottom > 0 && (body.scrollTop += Math.min(bottom, Math.max(0, row.getBoundingClientRect().top - body.getBoundingClientRect().top)));
+				}
+			}));
 		let setQuantity = (quantity) => {
 			let item = latestCartItem(row);
 			item && Number.isSafeInteger(quantity) && quantity >= 0 && procurement3.setManualQuantity(item.itemHrid, quantity, item.enhancementLevel);
@@ -21072,15 +21241,26 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		let remove = row.querySelector(".delete");
 		((remove.hidden = !canRemoveCartItem(item)),
 			(remove.title = hasPlanningShare(item) ? t9("清除额外和临时采购，保留计划及补货", "Clear extras, keep planned purchases and reserves") : t9("删除", "Remove")),
-			remove.setAttribute("aria-label", remove.title));
+			remove.setAttribute("aria-label", remove.title),
+			(remove.textContent = hasPlanningShare(item) ? t9("清除临时", "Clear extras") : t9("删除", "Remove")));
 		let star = row.querySelector(".star");
-		((star.dataset.active = String(!!item.starred)), star.setAttribute("aria-pressed", star.dataset.active), (star.title = t9("收藏：买齐后保留并监控常备数量", "Favorite: keep and restock")));
+		((star.dataset.active = String(!!item.starred)),
+			star.setAttribute("aria-pressed", star.dataset.active),
+			(row.dataset.starred = star.dataset.active),
+			(star.querySelector("span").textContent = item.starred ? t9("已收藏", "Saved") : t9("收藏", "Save")),
+			(star.title = t9("收藏：买齐后保留并监控常备数量", "Favorite: keep and restock")));
 		let icon2 = row.querySelector(".item-icon");
 		((icon2.disabled = !marketEnabled), (icon2.title = marketEnabled ? t9("在市场中打开", "Open in marketplace") : ""));
 		let iconMarkup = renderItemIcon2(item);
 		icon2.mwitoolsIconMarkup !== iconMarkup && ((icon2.innerHTML = iconMarkup), (icon2.mwitoolsIconMarkup = iconMarkup));
 		let name = row.querySelector(".item-name");
-		((name.disabled = !marketEnabled), (name.title = item.name), (name.textContent = `${item.name}${item.enhancementLevel ? ` +${item.enhancementLevel}` : ""}`));
+		name.disabled = !marketEnabled;
+		let level = item.enhancementLevel ? ` +${item.enhancementLevel}` : "";
+		((name.title = item.name + level), (name.querySelector(".cart-name").textContent = item.name));
+		let levelNode = name.querySelector(".cart-level");
+		((levelNode.textContent = level), (levelNode.hidden = !level));
+		let toggle = row.querySelector(".cart-toggle");
+		((toggle.title = t9("查看用量和编辑采购", "View details and edit quantities")), toggle.setAttribute("aria-label", `${name.title} · ${t9("待买", "Buy")} ${exactNumber(item.quantity)} · ${toggle.title}`));
 		let quantity = row.querySelector(".qty"),
 			activeElement = row.getRootNode()?.activeElement,
 			manual = item.allocations?.manual ?? 0,
@@ -21088,7 +21268,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			shortfall = Math.max(0, item.quantity - manual - reserve);
 		(activeElement !== quantity && (quantity.value = manual),
 			(row.querySelector(".cart-total").textContent = `${t9("待买", "Buy")} ${exactNumber(item.quantity)}`),
-			(row.querySelector(".cart-breakdown").textContent = `${t9("备料", "Plan")} ${exactNumber(shortfall)} · ${t9("补货", "Reserve")} ${exactNumber(reserve)}`),
+			(row.querySelector(".cart-breakdown").textContent = [shortfall ? t9("备料", "Plan") + " " + exactNumber(shortfall) : "", reserve ? t9("补货", "Reserve") + " " + exactNumber(reserve) : ""].filter(Boolean).join(" · ")),
 			(row.querySelector(".cart-breakdown").title = hasPlanningShare(item) ? t9("取消勾选相应计划即可移除其备料需求", "Uncheck the related goal to remove its materials") : ""));
 		let projection = row.querySelector(".projection");
 		if (((projection.hidden = !(material?.required > 0 && Number.isFinite(material.projectedStock))), !projection.hidden)) {
@@ -21101,9 +21281,11 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			ownedNode = row.querySelector(".owned");
 		((ownedNode.title = exactNumber(owned)), (ownedNode.textContent = `${t9("库存", "Stock")} ${formatNumber4(owned)}`));
 		let priceNode = row.querySelector(".price");
-		((priceNode.hidden = !pricesEnabled),
+		((priceNode.hidden = !pricesEnabled || !item.quantity),
 			(priceNode.title = price > 0 ? exactNumber(price * item.quantity) : "—"),
-			(priceNode.textContent = price > 0 ? `${formatNumber4(price)} · ${t9("计", "total")} ${formatNumber4(price * item.quantity)}` : "—"));
+			(priceNode.textContent = price > 0 ? t9("小计 ", "Total ") + formatNumber4(price * item.quantity) : t9("暂无报价", "No quote")));
+		let unit = row.querySelector(".unit-price");
+		((unit.hidden = !pricesEnabled || !(price > 0)), (unit.textContent = t9("单价 ", "Unit ") + formatNumber4(price)), (unit.title = exactNumber(price)));
 		let thresholdWrap = row.querySelector(".threshold-wrap");
 		thresholdWrap.title = t9("全部计划完成后保留的最低库存", "Minimum inventory after completing the plan");
 		let threshold = row.querySelector(".threshold");
@@ -21149,6 +21331,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		let settings2 = procurement3.getSettings(),
 			marketEnabled = !marketFeaturesSuppressed(),
 			pricesEnabled = marketEnabled && settings2.pricesEnabled,
+			estimate = pricesEnabled || (marketEnabled && settings2.cartTotalEnabled),
 			currentRows = new Map([...body.querySelectorAll(".cart-row")].map((row) => [row.dataset.cartKey, row])),
 			wantedKeys = /* @__PURE__ */ new Set(),
 			desiredRows = [],
@@ -21159,8 +21342,8 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			let key = procurement3.itemKey(item.itemHrid, item.enhancementLevel);
 			wantedKeys.add(key);
 			let row = currentRows.get(key) ?? createCartRow(key, body),
-				price = (pricesEnabled && (runtime.api.getAskPrice?.(item.itemHrid, item.enhancementLevel) || runtime.api.getFairValue?.(item.itemHrid, item.enhancementLevel))) || 0;
-			pricesEnabled && item.quantity > 0 && (price > 0 ? (total += price * item.quantity) : (unpriced += 1));
+				price = (estimate && (runtime.api.getAskPrice?.(item.itemHrid, item.enhancementLevel) || runtime.api.getFairValue?.(item.itemHrid, item.enhancementLevel))) || 0;
+			estimate && item.quantity > 0 && (price > 0 ? (total += price * item.quantity) : (unpriced += 1));
 			let material = item.enhancementLevel ? null : materials.get(item.itemHrid);
 			(updateCartRow(row, item, { marketEnabled, pricesEnabled, price, material }), desiredRows.push(row));
 		}
@@ -21476,6 +21659,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				resizing && ((resizing = !1), procurement3.setSetting("drawerWidth", parseFloat(drawer.style.getPropertyValue("--drawer-width"))));
 			}),
 			scope.event(window, "resize", renderShell),
+			scope.event(document, "mwitools:game-sprite-change", () => {
+				(renderShell(), picker?.refresh?.(), updateMarketUi());
+			}),
 			scope.event(document, "keydown", (event) => {
 				if (event.key === "Escape" && shadow?.querySelector(".item-picker")?.open) {
 					(event.preventDefault(), picker.close());
@@ -21778,6 +21964,10 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			(removeInventoryRefreshButtons(), clearProductionUi());
 			return;
 		}
+		if (!procurement3.ready) {
+			(clearProductionUi(), ensureInventoryRefreshButton(context.panel));
+			return;
+		}
 		if (context.count === null) {
 			let signature2 = JSON.stringify(["waiting", runtime.config.isZH]);
 			if (signature2 === lastProductionSignature && context.panel.querySelector(`#${PRODUCTION_ID}`)) {
@@ -21802,12 +21992,13 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		}
 		let settings2 = procurement3.getSettings(),
 			isEnhancing = context.actionFunction === "/action_functions/enhancing",
-			direct = isEnhancing ? calculateEnhancingRequirements(context) : procurement3.calculateRequirements(context.actionHrid, context.count);
+			productionOptions = { productionPreview: !0 },
+			direct = isEnhancing ? calculateEnhancingRequirements(context) : procurement3.calculateRequirements(context.actionHrid, context.count, productionOptions);
 		if (!direct?.materials?.length) {
 			(clearProductionUi(), ensureInventoryRefreshButton(context.panel));
 			return;
 		}
-		let chain = !isEnhancing && settings2.upgradeChainEnabled && direct.detail?.upgradeItemHrid ? procurement3.calculateUpgradeChain(context.actionHrid, context.count) : null,
+		let chain = !isEnhancing && settings2.upgradeChainEnabled && direct.detail?.upgradeItemHrid ? procurement3.calculateUpgradeChain(context.actionHrid, context.count, productionOptions) : null,
 			materials = chain?.leaves?.length ? chain.leaves : direct.materials,
 			signature = JSON.stringify([
 				isEnhancing ? "enhancing" : "production",
@@ -22498,7 +22689,8 @@ ${locks}`
 						id2 === "locateEnabled" && !value && document.querySelectorAll(".mwi-procurement-market-target").forEach((node) => node.classList.remove("mwi-procurement-market-target")),
 						id2 === "purchaseNavEnabled" && !value && document.getElementById(MARKET_NAV_ID)?.remove(),
 						renderShell(),
-						(lastProductionSignature = ""));
+						(lastProductionSignature = ""),
+						id2 === "createPlansByDefault" && renderProductionProcurement());
 				}),
 			),
 			scope.add(
@@ -22553,6 +22745,7 @@ ${locks}`
 		MARKET_SESSION_OPEN_GRACE_MS,
 		CART_ICON,
 		STAR_ICON,
+		cartDetailId,
 		PLAN_ROW_HTML,
 		PLAN_FOOTER_HTML,
 		SETTING_SECTIONS,
@@ -22598,6 +22791,7 @@ ${locks}`
 					(CART_ICON =
 						'<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1.6"/><circle cx="19" cy="21" r="1.6"/><path d="M2 3h3l2.6 12.5a2 2 0 0 0 2 1.5h8.7a2 2 0 0 0 2-1.6L22 7H6"/></svg>'),
 					(STAR_ICON = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>'));
+				cartDetailId = 0;
 				((PLAN_ROW_HTML = `
         <div class="row-top"><div class="plan-title"></div><span class="plan-status"></span></div>
         <div class="progress"><span></span></div>
@@ -26679,6 +26873,10 @@ ${locks}`
 									"计划｜制作、房屋升级和购物车共用一个面板。连续添加多种成品会合并材料缺口，取消勾选可暂停单项目标的备料。",
 									"火车｜共用的自制步骤会合并，先做前置材料。停止引导会保留目标、进度和已排队的行动。",
 									"购物车｜可搜索并单独加购物品，设置制作后要保留的库存。跳转市场会预填合计数量，购买仍需自己确认。",
+									"购物车布局｜每件物品用两行显示名称、库存、待买数量和小计。点待买数量可编辑常备和额外购买量。",
+									"制作｜修改次数时，同配方旧项目预留的材料仍算作可用库存。修复部分材料在库存更新时漏算的问题。",
+									"图标｜跟随当前游戏使用的图标文件，修复星座精华等新物品图标空白的问题。",
+									"资产｜背包里的新品在收到首个有效报价后即可计价。缺少报价和其他估值时，部分可交易成品按完整配方成本估算。星座代币遵循地下城代币设置。",
 									"升级｜每个角色首次使用时会清空旧购物车的待买数量，保留计划、收藏和备货设置，按库存重新计算。请重新添加旧的额外采购。",
 								],
 								en: [
@@ -26688,6 +26886,10 @@ ${locks}`
 									"Planning · Crafting, house upgrades and shopping now share one panel. Add several goals to combine material shortages, or uncheck a goal to pause its supplies.",
 									"Train · Shared crafting steps run once, before the items that need them. Stopping guidance keeps your goals, progress and queued actions.",
 									"Cart · Search for items to buy separately and set the stock to keep after crafting. The market fills in the total quantity and waits for your confirmation.",
+									"Cart layout · Each row shows the item, stock, quantity to buy and subtotal. Select the quantity to edit extra purchases or minimum stock.",
+									"Crafting · When editing a quantity, materials reserved for the same recipe remain available in the preview. Fixed missing stacks after inventory updates.",
+									"Icons · The panel now uses the active game’s icon file so Constellation Essence and other new items appear correctly.",
+									"Assets · Inventory picks up a new item’s first valid quote. Tradable products with no other valuation can use a complete recipe cost. Constellation Tokens follow the dungeon token setting.",
 									"Upgrade · On each character’s first use, old cart quantities are cleared and recalculated from inventory. Plans, favorites and stock settings stay. Add any previous extra purchases again.",
 								],
 							},

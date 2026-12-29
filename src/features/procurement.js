@@ -155,14 +155,7 @@ function shellStyles() {
     .tabs{display:flex;flex:0 0 auto;gap:2px;margin:8px 12px 0;padding:2px;border-radius:7px;background:color-mix(in srgb,var(--text) 5%,transparent)}
     .tab{flex:1;min-width:0;padding:7px 0;border-radius:5px;color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}.tab:hover{color:var(--text)}.tab[data-active="true"]{background:var(--accent);color:#fff}
     .body{min-height:100px;flex:1 1 auto;overflow-y:auto;padding:4px 12px 6px}.empty{margin:12px 2px;padding:26px 12px;border-radius:8px;background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--muted);font-size:12.5px;line-height:1.7;text-align:center}
-    .cart-row{display:grid;min-height:56px;grid-template-columns:20px 26px 44px minmax(0,1fr) auto auto;grid-template-rows:auto auto;align-items:center;column-gap:7px;row-gap:2px;padding:7px 2px;border-bottom:1px solid color-mix(in srgb,var(--line) 40%,transparent)}.cart-row:hover,.plan-row:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}.cart-row[data-dragging="true"]{z-index:1;border-radius:7px;background:color-mix(in srgb,var(--accent) 24%,var(--panel));box-shadow:0 5px 16px rgba(0,0,0,.28)}
-    .cart-drag{grid-column:1;grid-row:1/span 2;width:20px;height:38px;border-radius:5px;color:color-mix(in srgb,var(--muted) 70%,transparent);font-size:17px;line-height:1;cursor:grab;touch-action:none;user-select:none}.cart-drag:hover{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text)}.cart-drag:active{cursor:grabbing}
-    .star{grid-column:2;grid-row:1/span 2;width:26px;height:32px;border-radius:5px;color:color-mix(in srgb,var(--muted) 32%,transparent)}.star:hover{color:color-mix(in srgb,var(--gold) 70%,transparent)}.star[data-active="true"]{color:var(--gold)}.star .icon{width:14px;height:14px;margin:auto}
-    .item-icon{grid-column:3;grid-row:1/span 2;display:flex;width:42px;height:42px;align-items:center;justify-content:center;border-radius:8px;background:var(--card);cursor:pointer}.item-icon:hover{background:color-mix(in srgb,var(--card) 88%,white)}.item-icon svg{width:32px;height:32px}.item-icon-fallback{color:var(--muted);font-size:13px;font-weight:700}
-    .item-name{grid-column:4;grid-row:1;min-width:0;overflow:hidden;color:var(--text);font-size:13.5px;font-weight:600;text-align:left;text-overflow:ellipsis;white-space:nowrap}.item-name:hover{color:var(--gold)}
-    .row-controls{grid-column:5;grid-row:1;display:flex;align-items:stretch;overflow:hidden;border-radius:6px;background:color-mix(in srgb,var(--text) 6%,transparent)}.step{width:27px;color:var(--muted);font-size:15px}.step:hover{background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--text)}.qty{width:56px;height:30px;outline:0;background:transparent;color:var(--gold);font-size:13.5px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}.qty:focus{background:color-mix(in srgb,var(--accent) 16%,transparent)}
-    .delete{grid-column:6;grid-row:1;width:26px;height:32px;border-radius:5px;color:color-mix(in srgb,var(--muted) 55%,transparent);font-size:15px}.delete:hover{background:color-mix(in srgb,#e05a64 14%,transparent);color:#ff8d96}
-    .row-bottom{grid-column:4/7;grid-row:2;display:flex;min-width:0;align-items:center;gap:6px;color:var(--muted);font-size:11px;white-space:nowrap}.owned,.price{color:var(--muted)}.price{color:color-mix(in srgb,var(--gold) 78%,var(--muted))}.threshold-wrap{display:flex;min-width:0;align-items:center;gap:3px}.threshold{width:52px;padding:2px 4px;border-radius:4px;outline:0;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text);font-size:10px;text-align:center}
+    .plan-row:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}
     .panel-footer{display:flex;flex:0 0 auto;align-items:center;gap:8px;min-height:56px;padding:10px 14px;border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent);color:var(--muted);font-size:11px}.panel-footer:empty{display:none}.footer-total{font-size:10px;line-height:1.35}.footer-total strong{display:block;color:var(--gold);font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}.footer-total small{display:block;color:var(--muted);font-size:9px}.clear{margin-left:auto;padding:9px 18px;border-radius:6px;background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text);font-size:12.5px;font-weight:700}.clear:hover{background:color-mix(in srgb,#e05a64 14%,transparent);color:#ff8d96}
     .plan-row{display:flex;min-height:58px;flex-direction:column;gap:6px;padding:8px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 40%,transparent)}.row-top{display:flex;align-items:center;gap:8px;min-width:0}.plan-title{min-width:0;flex:1;overflow:hidden;color:var(--text);font-size:13px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}.plan-status{color:var(--gold);font-size:10.5px}.progress{height:4px;overflow:hidden;border-radius:2px;background:color-mix(in srgb,var(--text) 7%,transparent)}.progress>span{display:block;height:100%;background:var(--accent)}.plan-meta{display:flex;justify-content:space-between;color:var(--muted);font-size:10.5px}.plan-actions{display:flex;gap:5px}.plan-actions button{padding:6px 9px;border-radius:6px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--muted);font-size:11px;font-weight:600}.plan-actions button:hover{background:color-mix(in srgb,var(--text) 11%,transparent);color:var(--text)}
     .setting-section{margin-top:5px}.setting-section-title{padding:8px 4px 4px;color:var(--muted);font-size:10.5px;font-weight:700;letter-spacing:.4px}.setting-row{display:flex;min-height:48px;align-items:center;gap:10px;padding:5px 4px;border-bottom:1px solid color-mix(in srgb,var(--line) 32%,transparent)}.setting-label{min-width:0;flex:1;color:var(--text);font-size:13px;font-weight:600}.setting-label small{display:block;margin-top:2px;color:var(--muted);font-size:10.5px;font-weight:400}.switch-state{min-width:18px;color:var(--muted);font-size:10.5px;text-align:right}.switch-state[data-on="true"]{color:#3edd8b;font-weight:700}.switch{position:relative;width:42px;height:23px;flex:0 0 auto;border-radius:99px;background:color-mix(in srgb,var(--text) 10%,transparent);transition:background-color .15s}.switch::after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#fff;opacity:.5;transition:transform .15s,opacity .15s}.switch[data-on="true"]{background:#29c274}.switch[data-on="true"]::after{transform:translateX(19px);opacity:1}
@@ -319,6 +312,9 @@ function renderShell() {
     button.setAttribute("aria-pressed", button.dataset.active);
   }
   const cart = shadow.querySelector(".cart-pane");
+  cart.querySelector(".cart-toolbar span").textContent = expanded
+    ? t("购物车", "Shopping cart")
+    : countLabel;
   const goals = shadow.querySelector(".goal-pane");
   const train = shadow.querySelector(".train-pane");
   const options = shadow.querySelector(".settings-pane");
@@ -428,24 +424,61 @@ function cancelCartDrag(event) {
   finishCartDrag(true);
 }
 
+let cartDetailId = 0;
+
 function createCartRow(key, body) {
   const row = document.createElement("article");
   row.className = "cart-row";
   row.dataset.cartKey = key;
   row.innerHTML = `
-    <button class="cart-drag" type="button" title="${t("拖动排序", "Drag to reorder")}" aria-label="${t("拖动排序", "Drag to reorder")}">⋮⋮</button>
-    <button class="star">${STAR_ICON}</button>
-    <button class="item-icon"></button>
-    <button class="item-name"></button>
-    <strong class="cart-total"></strong>
-    <button class="delete" title="${t("删除", "Remove")}">×</button>
-    <div class="row-bottom"><span class="owned"></span><span class="price"></span><label class="threshold-wrap">${t("常备", "Min")}<input class="threshold" inputmode="numeric" placeholder="0"></label></div>
-    <span class="projection" hidden></span>
-    <div class="cart-details">
-      <span class="cart-breakdown"></span>
-      <div class="row-controls"><span class="manual-label">${t("额外", "Extra")}</span><button class="step" data-step="-1" aria-label="${t("减少手动数量", "Decrease extra quantity")}">−</button><input class="qty" inputmode="numeric" aria-label="${t("手动购买量", "Extra quantity")}"><button class="step" data-step="1" aria-label="${t("增加手动数量", "Increase extra quantity")}">＋</button></div>
-      <button class="manual-done" type="button">${t("额外已买", "Mark bought")}</button>
+    <div class="cart-summary">
+      <button class="cart-drag" type="button" title="${t("拖动排序", "Drag to reorder")}" aria-label="${t("拖动排序", "Drag to reorder")}"><svg viewBox="0 0 10 18" width="10" height="18" fill="currentColor" aria-hidden="true">${[3, 9, 15].map((y) => `<circle cx="2" cy="${y}" r="1.3"/><circle cx="8" cy="${y}" r="1.3"/>`).join("")}</svg></button>
+      <button class="item-icon"></button>
+      <div class="cart-identity">
+        <button class="item-name"><span class="cart-name"></span><span class="cart-level" hidden></span></button>
+        <span class="owned"></span>
+      </div>
+      <button class="cart-toggle" type="button" aria-expanded="false">
+        <strong class="cart-total"></strong>
+        <span class="price"></span>
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>
+      </button>
+    </div>
+    <div class="cart-details" hidden>
+      <div class="detail-heading"><span class="cart-breakdown"></span><span class="unit-price"></span></div>
+      <span class="projection" hidden></span>
+      <div class="cart-inputs">
+        <label class="threshold-wrap">${t("常备", "Min")}<input class="threshold" inputmode="numeric" placeholder="0"></label>
+        <div class="row-controls"><span class="manual-label">${t("额外", "Extra")}</span><button class="step" data-step="-1" aria-label="${t("减少手动数量", "Decrease extra quantity")}">−</button><input class="qty" inputmode="numeric" aria-label="${t("手动购买量", "Extra quantity")}"><button class="step" data-step="1" aria-label="${t("增加手动数量", "Increase extra quantity")}">＋</button></div>
+      </div>
+      <div class="cart-actions">
+        <button class="star">${STAR_ICON}<span></span></button>
+        <button class="manual-done" type="button">${t("额外已买", "Mark bought")}</button>
+        <button class="delete" type="button"></button>
+      </div>
     </div>`;
+  const toggle = row.querySelector(".cart-toggle");
+  const details = row.querySelector(".cart-details");
+  details.id = "cart-details-" + ++cartDetailId;
+  toggle.setAttribute("aria-controls", details.id);
+  toggle.onclick = () => {
+    stopActiveHoldRepeat();
+    details.hidden = !details.hidden;
+    toggle.setAttribute("aria-expanded", String(!details.hidden));
+    if (!details.hidden) {
+      const bottom =
+        details.getBoundingClientRect().bottom -
+        body.getBoundingClientRect().bottom;
+      if (bottom > 0)
+        body.scrollTop += Math.min(
+          bottom,
+          Math.max(
+            0,
+            row.getBoundingClientRect().top - body.getBoundingClientRect().top,
+          ),
+        );
+    }
+  };
   const setQuantity = (quantity) => {
     const item = latestCartItem(row);
     if (item && Number.isSafeInteger(quantity) && quantity >= 0)
@@ -548,9 +581,16 @@ function updateCartRow(
       )
     : t("删除", "Remove");
   remove.setAttribute("aria-label", remove.title);
+  remove.textContent = hasPlanningShare(item)
+    ? t("清除临时", "Clear extras")
+    : t("删除", "Remove");
   const star = row.querySelector(".star");
   star.dataset.active = String(Boolean(item.starred));
   star.setAttribute("aria-pressed", star.dataset.active);
+  row.dataset.starred = star.dataset.active;
+  star.querySelector("span").textContent = item.starred
+    ? t("已收藏", "Saved")
+    : t("收藏", "Save");
   star.title = t(
     "收藏：买齐后保留并监控常备数量",
     "Favorite: keep and restock",
@@ -565,8 +605,18 @@ function updateCartRow(
   }
   const name = row.querySelector(".item-name");
   name.disabled = !marketEnabled;
-  name.title = item.name;
-  name.textContent = `${item.name}${item.enhancementLevel ? ` +${item.enhancementLevel}` : ""}`;
+  const level = item.enhancementLevel ? ` +${item.enhancementLevel}` : "";
+  name.title = item.name + level;
+  name.querySelector(".cart-name").textContent = item.name;
+  const levelNode = name.querySelector(".cart-level");
+  levelNode.textContent = level;
+  levelNode.hidden = !level;
+  const toggle = row.querySelector(".cart-toggle");
+  toggle.title = t("查看用量和编辑采购", "View details and edit quantities");
+  toggle.setAttribute(
+    "aria-label",
+    `${name.title} · ${t("待买", "Buy")} ${exactNumber(item.quantity)} · ${toggle.title}`,
+  );
   const quantity = row.querySelector(".qty");
   const activeElement = row.getRootNode()?.activeElement;
   const manual = item.allocations?.manual ?? 0;
@@ -575,8 +625,12 @@ function updateCartRow(
   if (activeElement !== quantity) quantity.value = manual;
   row.querySelector(".cart-total").textContent =
     `${t("待买", "Buy")} ${exactNumber(item.quantity)}`;
-  row.querySelector(".cart-breakdown").textContent =
-    `${t("备料", "Plan")} ${exactNumber(shortfall)} · ${t("补货", "Reserve")} ${exactNumber(reserve)}`;
+  row.querySelector(".cart-breakdown").textContent = [
+    shortfall ? t("备料", "Plan") + " " + exactNumber(shortfall) : "",
+    reserve ? t("补货", "Reserve") + " " + exactNumber(reserve) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   row.querySelector(".cart-breakdown").title = hasPlanningShare(item)
     ? t(
         "取消勾选相应计划即可移除其备料需求",
@@ -603,12 +657,16 @@ function updateCartRow(
   ownedNode.title = exactNumber(owned);
   ownedNode.textContent = `${t("库存", "Stock")} ${formatNumber(owned)}`;
   const priceNode = row.querySelector(".price");
-  priceNode.hidden = !pricesEnabled;
+  priceNode.hidden = !pricesEnabled || !item.quantity;
   priceNode.title = price > 0 ? exactNumber(price * item.quantity) : "—";
   priceNode.textContent =
     price > 0
-      ? `${formatNumber(price)} · ${t("计", "total")} ${formatNumber(price * item.quantity)}`
-      : "—";
+      ? t("小计 ", "Total ") + formatNumber(price * item.quantity)
+      : t("暂无报价", "No quote");
+  const unit = row.querySelector(".unit-price");
+  unit.hidden = !pricesEnabled || !(price > 0);
+  unit.textContent = t("单价 ", "Unit ") + formatNumber(price);
+  unit.title = exactNumber(price);
   const thresholdWrap = row.querySelector(".threshold-wrap");
   thresholdWrap.title = t(
     "全部计划完成后保留的最低库存",
@@ -688,6 +746,8 @@ function renderCart(body, scrollState = captureCartScroll(body)) {
   const settings = procurement.getSettings();
   const marketEnabled = !marketFeaturesSuppressed();
   const pricesEnabled = marketEnabled && settings.pricesEnabled;
+  const estimate =
+    pricesEnabled || (marketEnabled && settings.cartTotalEnabled);
   const currentRows = new Map(
     [...body.querySelectorAll(".cart-row")].map((row) => [
       row.dataset.cartKey,
@@ -708,12 +768,12 @@ function renderCart(body, scrollState = captureCartScroll(body)) {
     const key = procurement.itemKey(item.itemHrid, item.enhancementLevel);
     wantedKeys.add(key);
     const row = currentRows.get(key) ?? createCartRow(key, body);
-    const price = pricesEnabled
+    const price = estimate
       ? runtime.api.getAskPrice?.(item.itemHrid, item.enhancementLevel) ||
         runtime.api.getFairValue?.(item.itemHrid, item.enhancementLevel) ||
         0
       : 0;
-    if (pricesEnabled && item.quantity > 0) {
+    if (estimate && item.quantity > 0) {
       if (price > 0) total += price * item.quantity;
       else unpriced += 1;
     }
@@ -1335,6 +1395,11 @@ function createShell(scope) {
     );
   });
   scope.event(window, "resize", renderShell);
+  scope.event(document, "mwitools:game-sprite-change", () => {
+    renderShell();
+    picker?.refresh?.();
+    updateMarketUi();
+  });
   scope.event(document, "keydown", (event) => {
     if (event.key === "Escape" && shadow?.querySelector(".item-picker")?.open) {
       event.preventDefault();
@@ -1869,6 +1934,11 @@ function renderProductionProcurement() {
     clearProductionUi();
     return;
   }
+  if (!procurement.ready) {
+    clearProductionUi();
+    ensureInventoryRefreshButton(context.panel);
+    return;
+  }
   if (context.count === null) {
     const signature = JSON.stringify(["waiting", runtime.config.isZH]);
     if (
@@ -1905,9 +1975,14 @@ function renderProductionProcurement() {
   }
   const settings = procurement.getSettings();
   const isEnhancing = context.actionFunction === "/action_functions/enhancing";
+  const productionOptions = { productionPreview: true };
   const direct = isEnhancing
     ? calculateEnhancingRequirements(context)
-    : procurement.calculateRequirements(context.actionHrid, context.count);
+    : procurement.calculateRequirements(
+        context.actionHrid,
+        context.count,
+        productionOptions,
+      );
   if (!direct?.materials?.length) {
     clearProductionUi();
     ensureInventoryRefreshButton(context.panel);
@@ -1917,7 +1992,11 @@ function renderProductionProcurement() {
     !isEnhancing &&
     settings.upgradeChainEnabled &&
     direct.detail?.upgradeItemHrid
-      ? procurement.calculateUpgradeChain(context.actionHrid, context.count)
+      ? procurement.calculateUpgradeChain(
+          context.actionHrid,
+          context.count,
+          productionOptions,
+        )
       : null;
   const materials = chain?.leaves?.length ? chain.leaves : direct.materials;
   const signature = JSON.stringify([
@@ -3177,6 +3256,7 @@ function subscribeProcurement(scope) {
       }
       renderShell();
       lastProductionSignature = "";
+      if (id === "createPlansByDefault") renderProductionProcurement();
     }),
   );
   scope.add(
