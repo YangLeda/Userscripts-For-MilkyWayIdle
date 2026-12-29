@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { JSDOM } from "jsdom";
 
@@ -33,7 +34,7 @@ test("version comparison distinguishes newer important releases", () => {
   assert.equal(runtime.api.shouldShowImportantUpdate(manifest, "26.1"), false);
 });
 
-test("important update banner shows the latest version and appears only once", () => {
+test("an important release includes its notes and can be skipped", () => {
   localStorage.clear();
   globalThis.GM_info = {
     script: {
@@ -49,6 +50,7 @@ test("important update banner shows the latest version and appears only once", (
     "https://update.greasyfork.org/scripts/494467/MWITools.user.js",
   );
   assert.match(banner.textContent, /(?:最新版本|Latest version) 26\.2/);
+  assert.match(banner.textContent, /请更新|Please update/);
   banner.querySelector("button").click();
   assert.equal(
     document.querySelector("#mwitools-important-update-banner"),
@@ -56,6 +58,121 @@ test("important update banner shows the latest version and appears only once", (
   );
   assert.equal(runtime.api.renderImportantUpdateBanner(manifest), false);
   delete globalThis.GM_info;
+});
+
+function setupUpdateTest(t) {
+  localStorage.clear();
+  globalThis.GM_info = { script: { name: "MWITools", version: "26.1" } };
+  const isZH = runtime.config.isZH;
+  t.after(async () => {
+    await runtime.features.disable("importantUpdateBanner");
+    document.querySelector("#mwitools-important-update-banner")?.remove();
+    runtime.config.isZH = isZH;
+    delete globalThis.GM_info;
+  });
+  return () => document.querySelector("#mwitools-important-update-banner");
+}
+
+test("a regular release can be deferred or opened without marking it as skipped", (t) => {
+  const card = setupUpdateTest(t);
+  runtime.config.isZH = true;
+  const show = runtime.api.renderUpdatePrompt;
+  assert.equal(show(manifest), true);
+  assert.match(card().textContent, /当前版本 26\.1 → 最新版本 26\.2/);
+  assert.doesNotMatch(card().textContent, /请更新|重要更新/);
+  assert.equal(localStorage.length, 0);
+  const later = card().querySelectorAll("button")[1];
+  assert.equal(later.textContent, "稍后");
+  later.click();
+  assert.equal(card(), null);
+  assert.equal(show(manifest), true);
+  const link = card().querySelector("a");
+  assert.equal(link.target, "_blank");
+  assert.equal(
+    link.href,
+    "https://update.greasyfork.org/scripts/494467/MWITools.user.js",
+  );
+  link.addEventListener("click", (event) => event.preventDefault());
+  link.click();
+  assert.equal(card(), null);
+  assert.equal(show(manifest), true);
+  card().querySelector("button").click();
+  assert.equal(show(manifest), false);
+  assert.equal(show({ ...manifest, latestVersion: "26.3" }), true);
+});
+
+test("check the published metadata before offering a release, with manifest fallback", async (t) => {
+  setupUpdateTest(t);
+  const requests = [];
+  let body = "// @version 26.1.0\r\n";
+  const read = t.mock.fn(async () => manifest);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, options });
+    if (body === null) throw new Error("offline");
+    return { ok: true, status: 206, text: async () => body };
+  });
+  const check = runtime.api.checkForUpdate;
+  assert.equal(await check(read), null);
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(
+    requests[0].url,
+    "https://update.greasyfork.org/scripts/494467/MWITools.meta.js",
+  );
+  assert.equal(requests[0].options.headers.Range, "bytes=0-2048");
+  body = "// @version 26.2";
+  assert.equal(await check(read), manifest);
+  body = "// @version 26.10";
+  assert.deepEqual(await check(read), { latestVersion: "26.10" });
+  const fail = async () => {
+    throw new Error("offline");
+  };
+  assert.deepEqual(await check(fail), { latestVersion: "26.10" });
+  body = "// @version 99.5invalid";
+  assert.equal(await check(read), manifest);
+  body = null;
+  assert.equal(await check(read), manifest);
+  assert.equal(await check(fail), null);
+});
+
+test("startup defers the check and prompt, cleans up timers and skips development builds", async (t) => {
+  const card = setupUpdateTest(t);
+  const feature = "importantUpdateBanner";
+  const calls = [];
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(url);
+    return {
+      ok: true,
+      text: async () =>
+        url.endsWith(".meta.js")
+          ? "// @version 26.2"
+          : JSON.stringify(manifest),
+    };
+  });
+  await runtime.features.enable(feature);
+  t.mock.timers.tick(4999);
+  assert.equal(calls.length, 0);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(calls.length, 2);
+  t.mock.timers.tick(2999);
+  assert.equal(card(), null);
+  t.mock.timers.tick(1);
+  assert.equal(card().querySelector("b").textContent, "26.2");
+  await runtime.features.restart(feature);
+  assert.equal(card(), null);
+  t.mock.timers.tick(5000);
+  await setImmediate();
+  await runtime.features.disable(feature);
+  t.mock.timers.tick(3000);
+  assert.equal(card(), null);
+  const count = calls.length;
+  for (const name of ["MWITools (dev)", "MWITools 测试"]) {
+    globalThis.GM_info.script.name = name;
+    await runtime.features.restart(feature);
+    t.mock.timers.tick(10000);
+    assert.equal(calls.length, count);
+  }
 });
 
 test("manifest checks GitHub first and only falls back once after failure", async () => {

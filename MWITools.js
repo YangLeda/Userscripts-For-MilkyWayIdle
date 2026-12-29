@@ -26306,6 +26306,7 @@ ${locks}`
 									"购物车布局｜每件物品用两行显示名称、库存、待买数量和小计。点待买数量可编辑常备和额外购买量。",
 									"行动队列｜长名称和次数不再撑宽菜单。每项耗时和总时间最多显示两级单位，满一小时省略秒，满一天省略分和秒。悬停可查看完整内容。",
 									"装备提醒｜新增探索家帽、手环、靴和手套及其精炼版。炼金也会检查手套，已穿同部位的适用生活装备就不再提醒。",
+									"更新提醒｜右下角显示当前版本和新版本，可打开更新页、稍后再看或只忽略这一个版本。重要更新会附带说明。",
 									"制作｜修改次数时，同配方旧项目预留的材料仍算作可用库存。修复部分材料在库存更新时漏算的问题。",
 									"图标｜跟随当前游戏使用的图标文件，修复星座精华等新物品图标空白的问题。",
 									"资产｜背包里的新品在收到首个有效报价后即可计价。缺少报价和其他估值时，部分可交易成品按完整配方成本估算。星座代币遵循地下城代币设置。",
@@ -26321,6 +26322,7 @@ ${locks}`
 									"Cart layout · Each row shows the item, stock, quantity to buy and subtotal. Select the quantity to edit extra purchases or minimum stock.",
 									"Action queue · Long names and counts no longer widen the menu. Each duration and the total show at most two units, dropping seconds after an hour and minutes after a day. Hover for full details.",
 									"Equipment alerts · Added Explorer’s Hat, Watch, Boots and Gloves, including refined versions. Alchemy now checks gloves too. Any matching skilling gear in the slot clears the alert.",
+									"Update alerts · Compare the installed and latest versions in the bottom right. Open the update page, decide later or skip just this release. Important updates include release notes.",
 									"Crafting · When editing a quantity, materials reserved for the same recipe remain available in the preview. Fixed missing stacks after inventory updates.",
 									"Icons · The panel now uses the active game’s icon file so Constellation Essence and other new items appear correctly.",
 									"Assets · Inventory picks up a new item’s first valid quote. Tradable products with no other valuation can use a complete recipe cost. Constellation Tokens follow the dungeon token setting.",
@@ -30758,7 +30760,7 @@ ${locks}`
 	}
 	function isTestBuild() {
 		let info = globalThis.GM_info?.script;
-		return /测试|test/i.test(String(info?.name ?? "")) || /mwitools-test/i.test(String(info?.updateURL ?? info?.downloadURL ?? ""));
+		return /测试|test|\(dev\)/i.test(String(info?.name ?? "")) || /mwitools-test/i.test(String(info?.updateURL ?? info?.downloadURL ?? ""));
 	}
 	function versionParts(value) {
 		return String(value ?? "")
@@ -30775,87 +30777,46 @@ ${locks}`
 		}
 		return 0;
 	}
-	function shouldShowImportantUpdate(manifest, installedVersion = currentVersion()) {
-		return !!(manifest?.latestVersion && manifest?.importantVersion && compareVersions(installedVersion, manifest.importantVersion) < 0 && sharedStorage.getItem(`MWITools_update_banner_seen_${manifest.latestVersion}`) !== "true");
+	function skipKey(version) {
+		return `MWITools_update_banner_seen_${version}`;
 	}
-	function requestManifest(url) {
+	function isVersion(value) {
+		return typeof value == "string" && /^\d+(?:[.-]\d+)+$/.test(value);
+	}
+	function shouldShowUpdate(version, installed = currentVersion()) {
+		return !!(isVersion(version) && compareVersions(installed, version) < 0 && sharedStorage.getItem(skipKey(version)) !== "true");
+	}
+	function shouldShowImportantUpdate(manifest, installed = currentVersion()) {
+		return !!(manifest?.importantVersion && compareVersions(installed, manifest.importantVersion) < 0 && shouldShowUpdate(manifest.latestVersion, installed));
+	}
+	async function fetchText(url, headers) {
+		let response = await globalThis.fetch(url, {
+			cache: "no-store",
+			credentials: "omit",
+			headers,
+			signal: globalThis.AbortSignal?.timeout?.(5e3),
+		});
+		if (!response.ok) throw new Error("HTTP " + response.status);
+		return response.text();
+	}
+	async function requestManifest(url) {
 		let request2 = typeof GM < "u" && typeof GM.xmlHttpRequest == "function" ? GM.xmlHttpRequest : typeof GM_xmlhttpRequest == "function" ? GM_xmlhttpRequest : null;
-		return request2
-			? new Promise((resolve, reject) => {
-					let finish = (response) => {
-						try {
-							if (Number(response?.status) < 200 || Number(response?.status) >= 300) {
-								reject(
-									new Error(
-										t19({
-											zh: `更新清单请求失败（HTTP ${response?.status}）`,
-											en: `Update manifest request failed (HTTP ${response?.status})`,
-										}),
-									),
-								);
-								return;
-							}
-							resolve(JSON.parse(response.responseText));
-						} catch (error) {
-							reject(error);
-						}
-					};
-					try {
-						request2({
-							method: "GET",
-							url,
-							timeout: 5e3,
-							onload: finish,
-							onerror: () =>
-								reject(
-									new Error(
-										t19({
-											zh: "更新清单请求失败。",
-											en: "Update manifest request failed.",
-										}),
-									),
-								),
-							ontimeout: () =>
-								reject(
-									new Error(
-										t19({
-											zh: "更新清单请求超时。",
-											en: "Update manifest request timed out.",
-										}),
-									),
-								),
-						})
-							?.then?.(finish)
-							.catch(reject);
-					} catch (error) {
-						reject(error);
-					}
-				})
-			: globalThis.fetch(url, { cache: "no-store" }).then((response) => {
-					if (!response.ok)
-						throw new Error(
-							t19({
-								zh: `更新清单请求失败（HTTP ${response.status}）`,
-								en: `Update manifest request failed (HTTP ${response.status})`,
-							}),
-						);
-					return response.json();
-				});
+		if (!request2) return JSON.parse(await fetchText(url));
+		let response = await new Promise((resolve, reject) => {
+			request2({
+				method: "GET",
+				url,
+				timeout: 5e3,
+				onload: resolve,
+				onerror: reject,
+				ontimeout: reject,
+			})?.then?.(resolve, reject);
+		});
+		if (!(response?.status >= 200 && response.status < 300)) throw new Error("HTTP " + response?.status);
+		return JSON.parse(response.responseText);
 	}
 	function validateManifest(manifest) {
-		if (
-			!manifest ||
-			typeof manifest != "object" ||
-			manifest.version !== 1 ||
-			typeof manifest.latestVersion != "string" ||
-			!manifest.latestVersion.trim() ||
-			typeof manifest.importantVersion != "string" ||
-			!manifest.importantVersion.trim() ||
-			!manifest.title ||
-			typeof manifest.title != "object" ||
-			!manifest.message ||
-			typeof manifest.message != "object"
-		)
+		if (!manifest || typeof manifest != "object" || manifest.version !== 1 || !isVersion(manifest.latestVersion) || !isVersion(manifest.importantVersion) || !manifest.title || typeof manifest.title != "object" || !manifest.message || typeof manifest.message != "object")
 			throw new Error(t19({ zh: "更新清单格式无效。", en: "Invalid update manifest." }));
 		return manifest;
 	}
@@ -30870,59 +30831,80 @@ ${locks}`
 		throw lastError ?? new Error(t19({ zh: "更新清单不可用。", en: "Update manifest unavailable." }));
 	}
 	function getImportantUpdateManifest() {
-		return ((manifestCheck ??= fetchImportantUpdateManifest()), manifestCheck);
+		return (
+			(manifestCheck ??= fetchImportantUpdateManifest().catch((error) => {
+				throw ((manifestCheck = null), error);
+			})),
+			manifestCheck
+		);
+	}
+	async function checkForUpdate(readManifest = getImportantUpdateManifest) {
+		let version = (
+				await fetchText(GREASY_FORK + ".meta.js", {
+					Range: "bytes=0-2048",
+				}).catch(() => "")
+			).match(/^\/\/[ \t]*@version[ \t]+(\S+)/m)?.[1],
+			latestVersion = isVersion(version) ? version : null;
+		if (latestVersion && !shouldShowUpdate(latestVersion)) return null;
+		let manifest = await readManifest().catch(() => null);
+		return latestVersion && manifest?.latestVersion !== latestVersion ? { latestVersion } : shouldShowUpdate(manifest?.latestVersion) ? manifest : null;
 	}
 	function updateDownloadUrl() {
-		return String(globalThis.GM_info?.script?.downloadURL ?? "").trim() || GREASY_FORK_DOWNLOAD_URL;
+		return GREASY_FORK + ".user.js";
 	}
 	function addStyles15() {
 		if (document.getElementById(STYLE_ID16)) return;
 		let style = document.createElement("style");
 		((style.id = STYLE_ID16),
 			(style.textContent = `
-    #${BANNER_ID}{position:fixed;left:50%;top:8px;z-index:2147482500;display:flex;box-sizing:border-box;width:min(720px,calc(100vw - 24px));align-items:center;gap:10px;padding:8px 10px;border:1px solid rgba(245,158,11,.62);border-radius:6px;background:rgba(25,28,42,.97);color:var(--color-neutral-100,#eee);box-shadow:0 9px 24px rgba(0,0,0,.42);font:inherit;transform:translateX(-50%)}
-    .mwi-update-banner-icon{display:flex;width:28px;height:28px;flex:0 0 auto;align-items:center;justify-content:center;border-radius:5px;background:rgba(245,158,11,.14);color:#f5a623;font-weight:800}
-    .mwi-update-banner-copy{min-width:0;flex:1}
-    .mwi-update-banner-title{font-size:.78rem;font-weight:700;line-height:1.25}
-    .mwi-update-banner-message{margin-top:2px;color:var(--color-text-secondary,#aaa);font-size:.68rem;line-height:1.3}
-    .mwi-update-banner-action{flex:0 0 auto;min-height:29px;padding:3px 11px;border:0;border-radius:4px;background:#d98b2b;color:#171717;font-size:.7rem;font-weight:700;cursor:pointer;text-decoration:none}
-    .mwi-update-banner-action:hover{background:#f0a13e}
-    .mwi-update-banner-close{flex:0 0 auto;width:27px;height:27px;padding:0;border:0;border-radius:4px;background:transparent;color:#9299aa;cursor:pointer}
-    .mwi-update-banner-close:hover{background:rgba(255,255,255,.08);color:#fff}
-    @media(max-width:600px){#${BANNER_ID}{align-items:flex-start;gap:7px;padding:7px}.mwi-update-banner-icon{display:none}.mwi-update-banner-action{align-self:center;padding:3px 8px}.mwi-update-banner-message{display:none}}
+    #${BANNER_ID}{position:fixed;right:12px;bottom:max(16px,env(safe-area-inset-bottom));z-index:2147482500;box-sizing:border-box;width:min(332px,calc(100vw - 24px));padding:15px;border:1px solid #49587a;border-radius:10px;background:#171e30;color:#eef3ff;box-shadow:0 8px 28px #0007;font:500 13px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+    #${BANNER_ID} strong{display:block;color:#a9c7ff;font-size:15px}
+    #${BANNER_ID} p{margin:6px 0;color:#b3bfd7;font-size:clamp(12px,3.5vw,13px)}
+    #${BANNER_ID} p span{white-space:nowrap}
+    #${BANNER_ID} div{max-height:32vh;overflow:auto}
+    #${BANNER_ID} b{color:#69e3be}
+    #${BANNER_ID} footer{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:13px}
+    #${BANNER_ID} :is(button,a){box-sizing:border-box;border:0;border-radius:5px;background:#2b3650;color:inherit;cursor:pointer;font:inherit;text-decoration:none;padding:6px 10px}
+    #${BANNER_ID} button:first-child{background:none;color:#b3bfd7;margin-right:auto;padding-inline:0}
+    #${BANNER_ID} a{background:#405fc1;font-weight:650}
+    #${BANNER_ID} :is(button,a):hover{filter:brightness(1.25)}
   `),
-			(document.head ?? document.documentElement).appendChild(style));
+			document.head.append(style));
 	}
-	function renderImportantUpdateBanner(manifest) {
-		if ((document.getElementById(BANNER_ID)?.remove(), !shouldShowImportantUpdate(manifest))) return !1;
-		addStyles15();
-		let banner = document.createElement("aside");
-		((banner.id = BANNER_ID),
-			banner.setAttribute("role", "status"),
-			(banner.innerHTML = `
-    <span class="mwi-update-banner-icon">↑</span>
-    <div class="mwi-update-banner-copy">
-      <div class="mwi-update-banner-title"></div>
-      <div class="mwi-update-banner-message"></div>
-    </div>
-    <a class="mwi-update-banner-action" target="_blank" rel="noopener noreferrer"></a>
-    <button class="mwi-update-banner-close" aria-label="${runtime.config.isZH ? "关闭" : "Dismiss"}">×</button>`),
-			(banner.querySelector(".mwi-update-banner-title").textContent = t19(manifest.title) || (runtime.config.isZH ? "MWITools 有重要更新" : "Important MWITools update")));
-		let message = t19(manifest.message) || (runtime.config.isZH ? `建议更新到 ${manifest.latestVersion}` : `Update to ${manifest.latestVersion} is recommended.`);
-		banner.querySelector(".mwi-update-banner-message").textContent = runtime.config.isZH ? `最新版本 ${manifest.latestVersion} · ${message}` : `Latest version ${manifest.latestVersion} · ${message}`;
-		let action = banner.querySelector(".mwi-update-banner-action");
-		return (
-			(action.textContent = runtime.config.isZH ? "前往更新" : "Update"),
-			(action.href = updateDownloadUrl()),
-			sharedStorage.setItem(`MWITools_update_banner_seen_${manifest.latestVersion}`, "true"),
-			banner.querySelector(".mwi-update-banner-close").addEventListener("click", () => banner.remove()),
-			document.body.appendChild(banner),
-			!0
-		);
+	function renderUpdatePrompt(manifest) {
+		let installed = currentVersion();
+		if (!shouldShowUpdate(manifest?.latestVersion, installed)) return !1;
+		let { latestVersion } = manifest,
+			important = shouldShowImportantUpdate(manifest, installed),
+			{ isZH: isZH3 } = runtime.config;
+		(document.getElementById(BANNER_ID)?.remove(), addStyles15());
+		let card = document.createElement("aside");
+		((card.id = BANNER_ID),
+			card.setAttribute("role", "status"),
+			(card.innerHTML = `
+    <strong></strong>
+    <p><span>${isZH3 ? "当前版本" : "Installed"} <span data-current></span></span> → <span>${isZH3 ? "最新版本" : "Latest version"} <b></b></span></p>
+    <div></div>
+    <footer>
+      <button type="button">${isZH3 ? "忽略本版本" : "Skip version"}</button>
+      <button type="button">${isZH3 ? "稍后" : "Later"}</button>
+      <a target="_blank" rel="noopener noreferrer">${isZH3 ? "打开更新页" : "Update"} ↗</a>
+    </footer>`),
+			(card.querySelector("strong").textContent = (important && t19(manifest.title)) || (isZH3 ? "MWITools 有新版本" : "MWITools update available")),
+			(card.querySelector("[data-current]").textContent = installed),
+			(card.querySelector("b").textContent = latestVersion),
+			important && (card.querySelector("div").textContent = t19(manifest.message)));
+		let [skip, later] = card.querySelectorAll("button");
+		((skip.onclick = () => {
+			(sharedStorage.setItem(skipKey(latestVersion), "true"), card.remove());
+		}),
+			(later.onclick = () => card.remove()));
+		let link = card.querySelector("a");
+		return ((link.href = updateDownloadUrl()), (link.onclick = () => card.remove()), document.body.append(card), !0);
 	}
 	var MANIFEST_URL,
 		FALLBACK_MANIFEST_URL,
-		GREASY_FORK_DOWNLOAD_URL,
+		GREASY_FORK,
 		STYLE_ID16,
 		BANNER_ID,
 		manifestCheck,
@@ -30932,7 +30914,7 @@ ${locks}`
 				init_runtime();
 				((MANIFEST_URL = "https://raw.githubusercontent.com/YangLeda/Userscripts-For-MilkyWayIdle/main/release-manifest.json"),
 					(FALLBACK_MANIFEST_URL = "https://feedback.43.167.210.211.sslip.io/api/v1/release-manifest"),
-					(GREASY_FORK_DOWNLOAD_URL = "https://update.greasyfork.org/scripts/494467/MWITools.user.js"),
+					(GREASY_FORK = "https://update.greasyfork.org/scripts/494467/MWITools"),
 					(STYLE_ID16 = "mwitools-important-update-style"),
 					(BANNER_ID = "mwitools-important-update-banner"));
 				manifestCheck = null;
@@ -30941,13 +30923,10 @@ ${locks}`
 					initialize({ scope }) {
 						if (isTestBuild()) return;
 						let disposed = !1;
-						(getImportantUpdateManifest()
-							.then((manifest) => {
-								disposed || renderImportantUpdateBanner(manifest);
-							})
-							.catch((error) => {
-								console.info(runtime.config.isZH ? "[MWITools] 暂时无法检查重要更新" : "[MWITools] Important update check unavailable", error.message);
-							}),
+						(scope.timeout(async () => {
+							let release = await checkForUpdate();
+							release && !disposed && scope.timeout(() => renderUpdatePrompt(release), 3e3);
+						}, 5e3),
 							scope.add(() => {
 								((disposed = !0), document.getElementById(BANNER_ID)?.remove(), document.getElementById(STYLE_ID16)?.remove());
 							}));
@@ -30956,9 +30935,11 @@ ${locks}`
 				Object.assign(runtime.api, {
 					compareVersions,
 					shouldShowImportantUpdate,
-					renderImportantUpdateBanner,
+					renderImportantUpdateBanner: renderUpdatePrompt,
 					fetchImportantUpdateManifest,
 					getImportantUpdateManifest,
+					checkForUpdate,
+					renderUpdatePrompt,
 					updateDownloadUrl,
 				});
 			},
