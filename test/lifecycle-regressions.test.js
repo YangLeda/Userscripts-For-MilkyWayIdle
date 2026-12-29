@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { JSDOM } from "jsdom";
+import { formatQueueDuration } from "../src/core/time-format.js";
 
 const dom = new JSDOM(
   "<!doctype html><html><head></head><body></body></html>",
@@ -171,9 +172,10 @@ test("disabling queue timing disconnects observers that could recreate output", 
           <div class="QueuedActions_action__r3HlD">
             <div class="QueuedActions_dragHandle__3np-M"><svg aria-label="drag"></svg></div>
             <button><svg aria-label="top"></svg></button>
+            <button disabled><svg aria-label="down"></svg></button>
             <div class="QueuedActions_actionText__3REPk">
               <div class="QueuedActions_text__3iRiY"><span>#2</span><svg></svg><span>Long production name</span></div>
-              <div></div><div>3</div>
+              <div title="Game tooltip">+5</div><div>Repeat 1,234,567,890 times</div>
             </div>
             <button><svg aria-label="remove"></svg></button>
           </div>
@@ -188,18 +190,45 @@ test("disabling queue timing disconnects observers that could recreate output", 
   const row = list.firstElementChild;
   const time = row.querySelector(":scope > .script_actionTime");
   const remove = row.querySelector("button:last-of-type");
+  const actionText = row.querySelector(".QueuedActions_actionText__3REPk");
+  const name = actionText.querySelector("span:last-child");
+  const count = actionText.lastElementChild;
   assert.equal(window.getComputedStyle(row).flexWrap, "nowrap");
+  assert.equal(window.getComputedStyle(actionText).minWidth, "0px");
+  for (const node of [name, count]) {
+    assert.equal(window.getComputedStyle(node).whiteSpace, "nowrap");
+    assert.equal(window.getComputedStyle(node).textOverflow, "ellipsis");
+    assert.equal(node.title, node.textContent);
+  }
+  for (const control of row.querySelectorAll(
+    "button,.QueuedActions_dragHandle__3np-M",
+  )) {
+    assert.equal(window.getComputedStyle(control).flexShrink, "0");
+  }
   assert.equal(window.getComputedStyle(time).textOverflow, "ellipsis");
   assert.equal(time.title, time.textContent);
+  assert.equal(window.getComputedStyle(time.lastElementChild).display, "block");
   assert.ok(
     Number(window.getComputedStyle(remove).order) >
       Number(window.getComputedStyle(time).order),
   );
-  assert.ok(document.querySelector("#script_queueTotalTime"));
-  assert.match(window.getComputedStyle(menu).maxWidth, /100%/);
-  assert.match(window.getComputedStyle(menu).minWidth, /100%/);
+  const total = document.querySelector("#script_queueTotalTime");
+  assert.equal(total.title, total.textContent);
+  assert.equal(window.getComputedStyle(total).whiteSpace, "nowrap");
+  const menuStyle = window.getComputedStyle(menu);
+  assert.equal(menuStyle.minWidth, "0px");
+  assert.equal(menuStyle.maxWidth, "100%");
+  assert.equal(menuStyle.width, "344px");
+  assert.equal(window.getComputedStyle(total).width, menuStyle.width);
+  count.textContent = "Repeat ∞ times";
+  runtime.api.handleActionQueueMenueCalculateTime(menu);
+  assert.equal(count.title, count.textContent);
+  assert.equal(row.querySelectorAll(".script_actionTime").length, 1);
 
   await runtime.settings.set("actionQueue", false, { persist: false });
+  assert.equal(name.hasAttribute("title"), false);
+  assert.equal(count.hasAttribute("title"), false);
+  assert.equal(actionText.children[1].title, "Game tooltip");
   assert.equal(menu.classList.contains("mwi-adaptive-queue"), false);
   assert.equal(document.querySelector(".script_actionTime"), null);
   assert.equal(document.querySelector("#script_queueTotalTime"), null);
@@ -369,9 +398,16 @@ test("queue totals keep the finite prefix and stop at the first infinity", () =>
     rows[0].querySelector(".script_actionTime").textContent,
     /^10分/,
   );
-  assert.equal(rows[1].querySelector(".script_actionTime").textContent, "∞");
+  const infinite = rows[1].querySelector(".script_actionTime");
+  assert.equal(infinite.textContent, "∞");
+  assert.ok(infinite.classList.contains("mwi-queue-infinite"));
+  assert.equal(infinite.childElementCount, 0);
+  assert.equal(
+    rows[2].querySelector(".script_actionTime span").textContent,
+    "完成时间未知",
+  );
   assert.match(
-    rows[2].querySelector(".script_actionTime").textContent,
+    rows[2].querySelector(".script_actionTime").title,
     /^5分（完成时间未知：前序动作无限）$/,
   );
   assert.equal(stale.parentElement, rows[2]);
@@ -400,7 +436,7 @@ test("queue totals keep the finite prefix and stop at the first infinity", () =>
     "总时间：∞",
   );
   assert.match(
-    rows[0].querySelector(".script_actionTime").textContent,
+    rows[0].querySelector(".script_actionTime").title,
     /^10分（完成时间未知：前序动作无限）$/,
   );
 
@@ -420,7 +456,7 @@ test("queue totals keep the finite prefix and stop at the first infinity", () =>
     "总时间：无法预计",
   );
   assert.equal(
-    rows[0].querySelector(".script_actionTime").textContent,
+    rows[0].querySelector(".script_actionTime").title,
     "10分（完成时间未知：前序动作无法预计）",
   );
 });
@@ -509,7 +545,29 @@ test("open queue timing refreshes after an actions_updated reorder", async () =>
   runtime.api.disconnectActionQueueObserver();
 });
 
-test("queued action timing marks multi-day finishes with the shared format", () => {
+test("queue durations use at most the two largest units and omit zeroes", () => {
+  for (const [seconds, zh, en] of [
+    [0, "0秒", "0s"],
+    [45, "45秒", "45s"],
+    [60, "1分", "1m"],
+    [367, "6分7秒", "6m 7s"],
+    [3599, "59分59秒", "59m 59s"],
+    [3600, "1小时", "1h"],
+    [3659, "1小时", "1h"],
+    [14759, "4小时5分", "4h 5m"],
+    [86399.9, "23小时59分", "23h 59m"],
+    [86400, "1天", "1d"],
+    [89999, "1天", "1d"],
+    [187199, "2天3小时", "2d 3h"],
+    [Infinity, "∞", "∞"],
+    [NaN, "—", "—"],
+  ]) {
+    assert.equal(formatQueueDuration(seconds), zh);
+    assert.equal(formatQueueDuration(seconds, false), en);
+  }
+});
+
+test("the queue keeps precise finish times on hover and adds durations before compacting", () => {
   const originalNow = Date.now;
   const originalLanguage = runtime.config.isZH;
   const originalEfficiency = runtime.api.getTotalEffiPercentage;
@@ -520,12 +578,12 @@ test("queued action timing marks multi-day finishes with the shared format", () 
   runtime.state.initData_actionDetailMap = {
     "/actions/crafting/current": {
       type: "/action_types/crafting",
-      baseTimeCost: 3_600_000_000_000,
+      baseTimeCost: 3_659_000_000_000,
       outputItems: [],
     },
     "/actions/crafting/queued": {
       type: "/action_types/crafting",
-      baseTimeCost: 3_600_000_000_000,
+      baseTimeCost: 3_735_000_000_000,
       outputItems: [],
     },
   };
@@ -548,14 +606,21 @@ test("queued action timing marks multi-day finishes with the shared format", () 
     runtime.api.handleActionQueueMenueCalculateTime(
       document.body.firstElementChild,
     );
-    assert.equal(
-      document.querySelector(".script_actionTime").textContent,
-      "1天2小时（02:30:00）（+2天）",
+    const row = document.querySelector(".script_actionTime");
+    const total = document.querySelector("#script_queueTotalTime");
+    assert.equal(row.textContent, "1天2小时（03:29）（+2天）");
+    assert.equal(row.title, "1天2小时58分30秒（03:29:29）（+2天）");
+    assert.equal(total.textContent, "总时间：1天3小时（03:29）（+2天）");
+    assert.equal(total.title, "总时间：1天3小时59分29秒（03:29:29）（+2天）");
+
+    runtime.state.currentActionsHridList[1].maxCount = 1;
+    runtime.api.handleActionQueueMenueCalculateTime(
+      document.body.firstElementChild,
     );
-    assert.equal(
-      document.querySelector("#script_queueTotalTime").textContent,
-      "总时间：1天3小时（02:30:00）（+2天）",
-    );
+    assert.equal(row.textContent, "1小时2分（01:33）（+1天）");
+    assert.equal(row.title, "1小时2分15秒（01:33:14）（+1天）");
+    assert.equal(total.textContent, "总时间：2小时3分（01:33）（+1天）");
+    assert.equal(total.title, "总时间：2小时3分14秒（01:33:14）（+1天）");
   } finally {
     Date.now = originalNow;
     runtime.config.isZH = originalLanguage;

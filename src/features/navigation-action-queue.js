@@ -1,6 +1,8 @@
 import { runtime } from "../core/runtime.js";
 import {
+  formatQueueDuration,
   formatRemainingDuration,
+  formatRemainingFinish,
   formatRemainingTiming,
 } from "../core/time-format.js";
 import { orderCharacterActions } from "../core/message-state.js";
@@ -93,6 +95,13 @@ function disconnectActionQueueObserver(root = null) {
   }
   clearTimeout(activeQueue.retryId);
   activeQueue.observer.disconnect();
+  activeQueue.menu
+    .querySelectorAll("[data-mwi-queue-title]")
+    .forEach((node) => {
+      if (node.title === node.dataset.mwiQueueTitle)
+        node.removeAttribute("title");
+      delete node.dataset.mwiQueueTitle;
+    });
   activeQueue.menu.classList.remove("mwi-adaptive-queue");
   activeQueue = null;
   return true;
@@ -148,26 +157,81 @@ function handleActionQueueMenue(added) {
   if (!handleActionQueueMenueCalculateTime(added)) scheduleActionQueueRefresh();
 }
 
-function handleActionQueueMenueCalculateTime(added) {
-  added.classList.add("mwi-adaptive-queue");
-  // The popover is positioned after mount. Track its inner width as it moves.
+function applyQueueLayout(menu) {
+  menu.classList.add("mwi-adaptive-queue");
+  // The tooltip shrink-wraps both the scrolling menu and its sibling total.
+  // Give both the same preferred width, independent of their text.
   if (!document.getElementById("mwi-adaptive-queue-style")) {
     const style = document.createElement("style");
     style.id = "mwi-adaptive-queue-style";
     style.textContent = `
-      .mwi-adaptive-queue{width:max-content!important;min-width:min(280px,100%)!important;max-width:min(100%,calc(100vw - 24px))!important;box-sizing:border-box}
-      .mwi-adaptive-queue .QueuedActions_action__r3HlD{min-width:0;flex-wrap:nowrap}
+      div.mwi-adaptive-queue,.mwi-adaptive-queue + #script_queueTotalTime{
+        box-sizing:border-box;width:min(21.5rem,calc(100vw - 3rem));min-width:0;max-width:100%
+      }
+      .mwi-adaptive-queue .QueuedActions_actions__2Lur6{min-width:0;container-type:inline-size}
+      .mwi-adaptive-queue .QueuedActions_actions__2Lur6 .QueuedActions_action__r3HlD{
+        min-width:0;flex-wrap:nowrap;gap:.4rem;padding:.25rem 0
+      }
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD>button,
+      .mwi-adaptive-queue [class*=QueuedActions_dragHandle],
+      .mwi-adaptive-queue [class*=QueuedActions_text]>:not(span:last-child){flex:none}
       .mwi-adaptive-queue .QueuedActions_action__r3HlD>button:last-of-type{order:1}
-      .mwi-adaptive-queue .script_actionTime{max-width:50%;font-size:.875em}
-      .mwi-adaptive-queue .script_actionTime,.mwi-adaptive-queue [class*=QueuedActions_text]>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .mwi-adaptive-queue [class*=QueuedActions_actionText]{flex:1 1 0;min-width:0}
+      .mwi-adaptive-queue .script_actionTime{
+        flex:0 1 auto;max-width:38%;font-size:.875em;text-align:right;font-variant-numeric:tabular-nums
+      }
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD>button:nth-of-type(3)~.script_actionTime{max-width:32%}
+      .mwi-adaptive-queue .script_actionTime>span{display:block}
+      .mwi-adaptive-queue [class*=QueuedActions_actionText]>div,
+      .mwi-adaptive-queue [class*=QueuedActions_text]>span:last-child,
+      .mwi-adaptive-queue .script_actionTime,.mwi-adaptive-queue .script_actionTime>span,
+      .mwi-adaptive-queue + #script_queueTotalTime{
+        min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+      }
+      .mwi-adaptive-queue + #script_queueTotalTime{text-align:center;margin-top:.35rem}
+      @container (max-width:19.5rem){
+        .mwi-adaptive-queue .QueuedActions_actions__2Lur6 .QueuedActions_action__r3HlD{
+          flex-wrap:wrap;column-gap:.3rem;row-gap:0
+        }
+        .mwi-adaptive-queue .QueuedActions_actions__2Lur6 .QueuedActions_action__r3HlD>.script_actionTime:not(.mwi-queue-infinite){
+          order:2;flex:0 0 100%;max-width:100%;text-align:center
+        }
+        .mwi-adaptive-queue .script_actionTime>span{display:inline;padding-left:.4em}
+      }
     `;
     document.head.append(style);
   }
-  added
-    .querySelectorAll("[class*=QueuedActions_text]>span:last-child")
+  menu
+    .querySelectorAll(
+      "[class*=QueuedActions_text]>span:last-child, [class*=QueuedActions_actionText]>div:not([class*=QueuedActions_text])",
+    )
     .forEach((node) => {
-      node.title = node.textContent;
+      if (
+        node.hasAttribute("title") &&
+        node.title !== node.dataset.mwiQueueTitle
+      )
+        return;
+      if (node.title === node.textContent) return;
+      node.title = node.dataset.mwiQueueTitle = node.textContent;
     });
+}
+
+function queueTiming(seconds, finishAt, isZH, now) {
+  const duration = formatQueueDuration(seconds, isZH);
+  const finish = formatRemainingFinish(finishAt, {
+    isZH,
+    now,
+    showSeconds: seconds < 3600,
+  });
+  const title =
+    seconds < 3600
+      ? duration + finish
+      : formatRemainingTiming(seconds, finishAt, { isZH, now });
+  return { duration, finish, title };
+}
+
+function handleActionQueueMenueCalculateTime(added) {
+  applyQueueLayout(added);
   const rows = added.querySelectorAll("div.QueuedActions_action__r3HlD");
   const actions = orderCharacterActions(runtime.state.currentActionsHridList);
   const { isZH } = runtime.config;
@@ -207,15 +271,19 @@ function handleActionQueueMenueCalculateTime(added) {
     if (queuedRow) {
       const current = queuedRow.querySelector("div.script_actionTime");
       const output = current ?? document.createElement("div");
-      output.className = "script_actionTime";
+      output.className = isInfinite
+        ? "script_actionTime mwi-queue-infinite"
+        : "script_actionTime";
       output.style.color = runtime.config.SCRIPT_COLOR_MAIN;
-      let estimate;
+      let duration;
+      let finish = "";
+      let title;
       if (isInfinite) {
-        estimate = "∞";
+        duration = "∞";
       } else if (unavailable) {
-        estimate = isZH ? "无法预计" : "Unavailable";
+        duration = isZH ? "无法预计" : "Unavailable";
       } else if (priorBlock) {
-        const duration = formatRemainingDuration(totalTimeSec, isZH);
+        duration = formatQueueDuration(totalTimeSec, isZH);
         const reason =
           priorBlock === "infinite"
             ? isZH
@@ -224,18 +292,34 @@ function handleActionQueueMenueCalculateTime(added) {
             : isZH
               ? "前序动作无法预计"
               : "an earlier estimate is unavailable";
-        estimate = isZH
-          ? `${duration}（完成时间未知：${reason}）`
-          : `${duration} (finish time unknown: ${reason})`;
+        finish = isZH ? "完成时间未知" : "Finish unknown";
+        title =
+          formatRemainingDuration(totalTimeSec, isZH) +
+          (isZH
+            ? `（${finish}：${reason}）`
+            : ` (finish time unknown: ${reason})`);
       } else {
-        estimate = formatRemainingTiming(
+        ({ duration, finish, title } = queueTiming(
           totalTimeSec,
           now + prefixSeconds * 1000,
-          { isZH, now },
-        );
+          isZH,
+          now,
+        ));
       }
-      if (output.textContent !== estimate)
-        output.textContent = output.title = estimate;
+      const estimate = title ?? duration;
+      if (
+        output.title !== estimate ||
+        output.textContent !== duration + finish
+      ) {
+        output.title = estimate;
+        output.setAttribute("aria-label", estimate);
+        output.textContent = duration;
+        if (finish) {
+          const line = document.createElement("span");
+          line.textContent = finish;
+          output.append(line);
+        }
+      }
       if (output.parentElement !== queuedRow) queuedRow.append(output);
     }
   }
@@ -248,15 +332,27 @@ function handleActionQueueMenueCalculateTime(added) {
   total.style.color = runtime.config.SCRIPT_COLOR_MAIN;
   const blockedText =
     blockedBy === "infinite" ? "∞" : isZH ? "无法预计" : "Unavailable";
-  const totalText = blockedBy
-    ? prefixSeconds > 0
-      ? `${formatRemainingDuration(prefixSeconds, isZH)} + ${blockedText}`
-      : blockedText
-    : formatRemainingTiming(prefixSeconds, now + prefixSeconds * 1000, {
-        isZH,
-        now,
-      });
-  total.textContent = `${isZH ? "总时间：" : "Total time: "}${totalText}`;
+  const label = isZH ? "总时间：" : "Total time: ";
+  if (blockedBy) {
+    const suffix = prefixSeconds > 0 ? " + " + blockedText : blockedText;
+    total.textContent =
+      label +
+      (prefixSeconds > 0 ? formatQueueDuration(prefixSeconds, isZH) : "") +
+      suffix;
+    total.title =
+      label +
+      (prefixSeconds > 0 ? formatRemainingDuration(prefixSeconds, isZH) : "") +
+      suffix;
+  } else {
+    const { duration, finish, title } = queueTiming(
+      prefixSeconds,
+      now + prefixSeconds * 1000,
+      isZH,
+      now,
+    );
+    total.textContent = label + duration + finish;
+    total.title = label + title;
+  }
   if (!currentTotal) added.insertAdjacentElement("afterend", total);
   return true;
 }

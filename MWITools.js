@@ -79,8 +79,7 @@
 			for (var name in all) __defProp(target, name, { get: all[name], enumerable: !0 });
 		},
 		__copyProps = (to, from, except, desc) => {
-			if ((from && typeof from == "object") || typeof from == "function")
-				for (let key of __getOwnPropNames(from)) !__hasOwnProp.call(to, key) && key !== except && __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+			if ((from && typeof from == "object") || typeof from == "function") for (let key of __getOwnPropNames(from)) !__hasOwnProp.call(to, key) && key !== except && __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
 			return to;
 		};
 	var __toESM = (mod, isNodeMode, target) => (
@@ -181,11 +180,7 @@
 					setFeatureStatus(
 						id2,
 						"waiting",
-						new Error(
-							runtime.config.isZH
-								? `依赖 ${dependencyId} 未就绪（${featureStates.get(dependencyId)?.status ?? "missing"}）：请启用或重试该功能。`
-								: `Dependency ${dependencyId} is not ready (${featureStates.get(dependencyId)?.status ?? "missing"}); enable or retry it.`,
-						),
+						new Error(runtime.config.isZH ? `依赖 ${dependencyId} 未就绪（${featureStates.get(dependencyId)?.status ?? "missing"}）：请启用或重试该功能。` : `Dependency ${dependencyId} is not ready (${featureStates.get(dependencyId)?.status ?? "missing"}); enable or retry it.`),
 					),
 					!1
 				);
@@ -264,12 +259,7 @@
 		init_runtime = __esm({
 			"src/core/runtime.js"() {
 				routeCharacterRequested = /[?&]characterId=/.test(globalThis.location?.search ?? "");
-				((featureDefinitions = /* @__PURE__ */ new Map()),
-					(featureStates = /* @__PURE__ */ new Map()),
-					(featureStatusListeners = /* @__PURE__ */ new Set()),
-					(runtimeStarted = !1),
-					(featureInitializationPaused = !1),
-					(activeCharacterId = ""));
+				((featureDefinitions = /* @__PURE__ */ new Map()), (featureStates = /* @__PURE__ */ new Map()), (featureStatusListeners = /* @__PURE__ */ new Set()), (runtimeStarted = !1), (featureInitializationPaused = !1), (activeCharacterId = ""));
 				runtime = {
 					api: {},
 					config: {},
@@ -384,11 +374,7 @@
 								status: staticDataMissing ? "waiting" : state.status,
 								error:
 									state.error?.message ??
-									(staticDataMissing
-										? runtime.config.isZH
-											? "静态游戏数据尚未就绪（物品／行动表）：请等待加载完成；若长时间不变，请刷新游戏后重试。"
-											: "Static game data is unavailable (items/actions): wait for loading, or refresh the game and retry if it persists."
-										: null),
+									(staticDataMissing ? (runtime.config.isZH ? "静态游戏数据尚未就绪（物品／行动表）：请等待加载完成；若长时间不变，请刷新游戏后重试。" : "Static game data is unavailable (items/actions): wait for loading, or refresh the game and retry if it persists.") : null),
 							};
 						},
 						list() {
@@ -459,10 +445,7 @@
 			return (runtime.dispatchMessage({ type: "__non_json_message__" }, message), message);
 		}
 		return (
-			payload?.type &&
-				(runtime.api.applyGameMessage(payload),
-				payload.type === "init_character_data" && runtime.features.handleCharacterData(payload).catch((error) => console.error("[MWITools] Character initialization failed", error)),
-				runtime.dispatchMessage(payload, message)),
+			payload?.type && (runtime.api.applyGameMessage(payload), payload.type === "init_character_data" && runtime.features.handleCharacterData(payload).catch((error) => console.error("[MWITools] Character initialization failed", error)), runtime.dispatchMessage(payload, message)),
 			message
 		);
 	}
@@ -673,8 +656,7 @@
 			let encoded = serialize(value);
 			if ((draft && (value = JSON.parse(encoded)[BATTLE_STORAGE_KEY]), byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)) return { value, encoded, removed };
 			for (let state of Object.values(value.environments))
-				for (let key of Object.keys(state.data).sort((a, b) => Number(a.includes("active")) - Number(b.includes("active"))))
-					if ((delete state.data[key], (encoded = serialize(value)), byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)) return { value, encoded, removed };
+				for (let key of Object.keys(state.data).sort((a, b) => Number(a.includes("active")) - Number(b.includes("active")))) if ((delete state.data[key], (encoded = serialize(value)), byteLength(encoded) <= MAX_BATTLE_STORAGE_BYTES)) return { value, encoded, removed };
 			for (let [env, state] of Object.entries(value.environments)) for (let entry of state.head?.entries ?? []) candidates.push({ env, entry });
 			candidates.sort((a, b) => +(a.entry.favorite === !0) - +(b.entry.favorite === !0) || time(a.entry) - time(b.entry));
 			for (let { env, entry } of candidates) {
@@ -766,8 +748,7 @@
 						});
 				}
 				(available2() && typeof host.GM_listValues == "function" && !checked && value.checkedLegacyEnvironments.push(env),
-					(checked || state.head) &&
-						deletes.push(headKey, ...fields, ...oldFields, ...names.filter((key) => key.startsWith(`${root2}recovery:`) && [DPS_HISTORY_KEY, LEGACY_HISTORY_KEY].some((candidate) => key.includes(encodeURIComponent(candidate))))));
+					(checked || state.head) && deletes.push(headKey, ...fields, ...oldFields, ...names.filter((key) => key.startsWith(`${root2}recovery:`) && [DPS_HISTORY_KEY, LEGACY_HISTORY_KEY].some((candidate) => key.includes(encodeURIComponent(candidate))))));
 			}
 			let origin = host.location?.origin,
 				local = ORIGINS.includes(origin) ? host.localStorage : null,
@@ -807,9 +788,7 @@
 			}
 			if ((ORIGINS.includes(origin) && !value.checkedOrigins.includes(origin) && value.checkedOrigins.push(origin), available2() && names.includes("new_battle"))) {
 				let state = part(value, environment2());
-				(!value.legacyBattleImported && !value.lastBattleEnvironment && ((state.data.new_battle ??= parse(host.GM_getValue("new_battle", null))), (value.lastBattleEnvironment = environment2())),
-					(value.legacyBattleImported = !0),
-					deletes.push("new_battle"));
+				(!value.legacyBattleImported && !value.lastBattleEnvironment && ((state.data.new_battle ??= parse(host.GM_getValue("new_battle", null))), (value.lastBattleEnvironment = environment2())), (value.legacyBattleImported = !0), deletes.push("new_battle"));
 			}
 			for (let key of names) {
 				if (!/^MWITools_shared_v1:(live|test):/.test(key)) continue;
@@ -1176,18 +1155,14 @@
 							else {
 								if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
 									if (context_w.charCodeAt(0) < 256) {
-										for (i = 0; i < context_numBits; i++)
-											((context_data_val = context_data_val << 1),
-												context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++);
+										for (i = 0; i < context_numBits; i++) ((context_data_val = context_data_val << 1), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++);
 										for (value = context_w.charCodeAt(0), i = 0; i < 8; i++)
 											((context_data_val = (context_data_val << 1) | (value & 1)),
 												context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
 												(value = value >> 1));
 									} else {
 										for (value = 1, i = 0; i < context_numBits; i++)
-											((context_data_val = (context_data_val << 1) | value),
-												context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
-												(value = 0));
+											((context_data_val = (context_data_val << 1) | value), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++, (value = 0));
 										for (value = context_w.charCodeAt(0), i = 0; i < 16; i++)
 											((context_data_val = (context_data_val << 1) | (value & 1)),
 												context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
@@ -1196,43 +1171,29 @@
 									(context_enlargeIn--, context_enlargeIn == 0 && ((context_enlargeIn = Math.pow(2, context_numBits)), context_numBits++), delete context_dictionaryToCreate[context_w]);
 								} else
 									for (value = context_dictionary[context_w], i = 0; i < context_numBits; i++)
-										((context_data_val = (context_data_val << 1) | (value & 1)),
-											context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
-											(value = value >> 1));
+										((context_data_val = (context_data_val << 1) | (value & 1)), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++, (value = value >> 1));
 								(context_enlargeIn--, context_enlargeIn == 0 && ((context_enlargeIn = Math.pow(2, context_numBits)), context_numBits++), (context_dictionary[context_wc] = context_dictSize++), (context_w = String(context_c)));
 							}
 						if (context_w !== "") {
 							if (Object.prototype.hasOwnProperty.call(context_dictionaryToCreate, context_w)) {
 								if (context_w.charCodeAt(0) < 256) {
-									for (i = 0; i < context_numBits; i++)
-										((context_data_val = context_data_val << 1),
-											context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++);
+									for (i = 0; i < context_numBits; i++) ((context_data_val = context_data_val << 1), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++);
 									for (value = context_w.charCodeAt(0), i = 0; i < 8; i++)
-										((context_data_val = (context_data_val << 1) | (value & 1)),
-											context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
-											(value = value >> 1));
+										((context_data_val = (context_data_val << 1) | (value & 1)), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++, (value = value >> 1));
 								} else {
 									for (value = 1, i = 0; i < context_numBits; i++)
-										((context_data_val = (context_data_val << 1) | value),
-											context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
-											(value = 0));
+										((context_data_val = (context_data_val << 1) | value), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++, (value = 0));
 									for (value = context_w.charCodeAt(0), i = 0; i < 16; i++)
-										((context_data_val = (context_data_val << 1) | (value & 1)),
-											context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
-											(value = value >> 1));
+										((context_data_val = (context_data_val << 1) | (value & 1)), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++, (value = value >> 1));
 								}
 								(context_enlargeIn--, context_enlargeIn == 0 && ((context_enlargeIn = Math.pow(2, context_numBits)), context_numBits++), delete context_dictionaryToCreate[context_w]);
 							} else
 								for (value = context_dictionary[context_w], i = 0; i < context_numBits; i++)
-									((context_data_val = (context_data_val << 1) | (value & 1)),
-										context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
-										(value = value >> 1));
+									((context_data_val = (context_data_val << 1) | (value & 1)), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++, (value = value >> 1));
 							(context_enlargeIn--, context_enlargeIn == 0 && ((context_enlargeIn = Math.pow(2, context_numBits)), context_numBits++));
 						}
 						for (value = 2, i = 0; i < context_numBits; i++)
-							((context_data_val = (context_data_val << 1) | (value & 1)),
-								context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++,
-								(value = value >> 1));
+							((context_data_val = (context_data_val << 1) | (value & 1)), context_data_position == bitsPerChar - 1 ? ((context_data_position = 0), context_data.push(getCharFromInt(context_data_val)), (context_data_val = 0)) : context_data_position++, (value = value >> 1));
 						for (;;)
 							if (((context_data_val = context_data_val << 1), context_data_position == bitsPerChar - 1)) {
 								context_data.push(getCharFromInt(context_data_val));
@@ -1459,8 +1420,7 @@
 	function flatten(value, path = [], output = /* @__PURE__ */ new Map()) {
 		let key = JSON.stringify(path);
 		if (value && typeof value == "object" && value.objectKey && value.at != null && Object.hasOwn(value, "xp")) output.set(key, { type: "value", value });
-		else if (Array.isArray(value) && value.length && value.every(identity) && new Set(value.map(identity)).size === value.length)
-			(output.set(key, { type: "records", order: value.map(identity) }), value.forEach((record) => flatten(record, [...path, identity(record)], output)));
+		else if (Array.isArray(value) && value.length && value.every(identity) && new Set(value.map(identity)).size === value.length) (output.set(key, { type: "records", order: value.map(identity) }), value.forEach((record) => flatten(record, [...path, identity(record)], output)));
 		else if (value && typeof value == "object" && !Array.isArray(value)) {
 			output.set(key, { type: "object" });
 			for (let [name, entry] of Object.entries(value)) {
@@ -1730,8 +1690,7 @@
 		};
 	}
 	function validateSharedBackup(backup) {
-		if (backup?.__mwitools_backup__ !== !0 || backup.version !== 1 || !backup.data || typeof backup.data != "object" || Array.isArray(backup.data) || backup.environment !== environment())
-			throw new TypeError("Invalid MWITools backup or environment");
+		if (backup?.__mwitools_backup__ !== !0 || backup.version !== 1 || !backup.data || typeof backup.data != "object" || Array.isArray(backup.data) || backup.environment !== environment()) throw new TypeError("Invalid MWITools backup or environment");
 	}
 	function readSharedBackupItem(backup, key) {
 		validateSharedBackup(backup);
@@ -1740,8 +1699,7 @@
 		for (let [encoded, record] of Object.entries(backup.data)) {
 			if (!encoded.startsWith(prefix)) continue;
 			let path = JSON.parse(decodeURIComponent(encoded.slice(prefix.length)));
-			if (!Array.isArray(path) || path.some((part) => typeof part != "string" || forbidden.has(part)) || !record || (record.deleted !== !0 && !["value", "object", "records"].includes(record.type)))
-				throw new TypeError("Invalid shared backup item");
+			if (!Array.isArray(path) || path.some((part) => typeof part != "string" || forbidden.has(part)) || !record || (record.deleted !== !0 && !["value", "object", "records"].includes(record.type))) throw new TypeError("Invalid shared backup item");
 			entries.set(JSON.stringify(path), record);
 		}
 		if (entries.size) return inflate(entries) ?? null;
@@ -1885,8 +1843,7 @@
 					(canonical = (key) => String(key).replace(/(^|:)china:/g, "$1production:")),
 					(environment = () => (String(globalThis.location?.hostname ?? "").startsWith("test.") ? "test" : "live")),
 					(root = () => `${PREFIX}${environment()}:`),
-					(shared = (key) =>
-						/^(MWITools_|script_settingsMap$|kikimeter:(settings|history):|kbd_|ep_)/.test(key) && !/cache|marketAPI|market_data|game_locale|important_update_manifest|xp_(?:object_)?migrated|popover_scroll|active:/i.test(key)),
+					(shared = (key) => /^(MWITools_|script_settingsMap$|kikimeter:(settings|history):|kbd_|ep_)/.test(key) && !/cache|marketAPI|market_data|game_locale|important_update_manifest|xp_(?:object_)?migrated|popover_scroll|active:/i.test(key)),
 					(available = () => typeof globalThis.GM_getValue == "function" && typeof globalThis.GM_setValue == "function" && typeof globalThis.GM_listValues == "function"),
 					(native = () => globalThis.localStorage),
 					(parse2 = (raw) => {
@@ -2127,19 +2084,7 @@
 	// src/core/game-assets.js
 	function normalizeKind(kind) {
 		let value = String(kind ?? "").toLowerCase();
-		return value === "ability"
-			? "abilities"
-			: value === "action"
-				? "actions"
-				: value === "avatar"
-					? "avatars"
-					: value === "monster" || value === "monsters"
-						? "combat_monsters"
-						: value === "item"
-							? "items"
-							: value === "skill"
-								? "skills"
-								: value;
+		return value === "ability" ? "abilities" : value === "action" ? "actions" : value === "avatar" ? "avatars" : value === "monster" || value === "monsters" ? "combat_monsters" : value === "item" ? "items" : value === "skill" ? "skills" : value;
 	}
 	function registerGameSpriteSource(rawValue, options = {}) {
 		let match = String(rawValue ?? "")
@@ -2641,9 +2586,7 @@
 						},
 						checkEquipment: {
 							id: "checkEquipment",
-							desc: isZH
-								? "页面上方显示：战斗时穿了生产装备，或者生产时没有穿对应的生产装备而库存里有，红字警告"
-								: "Top: Alert when fighting with production equipment equipped, or producing while matching equipment is unequipped in inventory.",
+							desc: isZH ? "页面上方显示：战斗时穿了生产装备，或者生产时没有穿对应的生产装备而库存里有，红字警告" : "Top: Alert when fighting with production equipment equipped, or producing while matching equipment is unequipped in inventory.",
 							isTrue: !0,
 						},
 						notifiEmptyAction: {
@@ -2913,14 +2856,7 @@
 							"在生产次数输入框旁提供常用次数和时长快捷按钮；依赖目标等级与经验功能。",
 							"Add common count and duration shortcuts beside the production input; depends on Target level & XP.",
 						],
-						[
-							"productionSummary",
-							"production",
-							"本次生产摘要",
-							"Production summary",
-							"选择默认折叠、始终展开或完全关闭，并实时显示产出、库存与最大可做次数。",
-							"Choose collapsed, always expanded, or off while showing output, inventory, and maximum craftable count.",
-						],
+						["productionSummary", "production", "本次生产摘要", "Production summary", "选择默认折叠、始终展开或完全关闭，并实时显示产出、库存与最大可做次数。", "Choose collapsed, always expanded, or off while showing output, inventory, and maximum craftable count."],
 						[
 							"productionProfit",
 							"production",
@@ -2937,14 +2873,7 @@
 							"控制购物车入口、采购计划、生产缺料提示和市场采购导航；关闭后相关界面会立即移除，已有清单数据仍保留。",
 							"Control the shopping cart, procurement plans, production shortage hints, and marketplace navigation. Turning it off removes the related UI while preserving saved cart data.",
 						],
-						[
-							"planningPage",
-							"production",
-							"角色页规划入口",
-							"Planning shortcut",
-							"在角色页“盈亏”旁打开统一的制作与采购面板。关闭入口会保留已有计划。",
-							"Open the shared production and shopping panel beside P/L. Hiding this shortcut keeps saved plans.",
-						],
+						["planningPage", "production", "角色页规划入口", "Planning shortcut", "在角色页“盈亏”旁打开统一的制作与采购面板。关闭入口会保留已有计划。", "Open the shared production and shopping panel beside P/L. Hiding this shortcut keeps saved plans."],
 						[
 							"hideReadyProductionShortage",
 							"production",
@@ -2955,34 +2884,13 @@
 						],
 						["actionPanel_foragingTotal", "production", "多产物采集收益", "Multi-output gathering value", "把同一采集动作的多个可能产物合并成期望收益。", "Combine multiple possible gathering outputs into an expected value."],
 						["assetHistory", "inventory", "每日资产盈亏", "Daily asset P/L", "在配装右侧显示资产摘要、分项变化、历史图表和数据管理。", "Show asset summary, component changes, history charts, and data management beside Loadouts."],
-						[
-							"inventoryMarketDoubleClick",
-							"inventory",
-							"双击打开市场",
-							"Double-click to market",
-							"双击库存物品打开对应市场窗口；货币和战利品不响应。",
-							"Double-click an inventory item to open it in the marketplace; currencies and loot are excluded.",
-						],
+						["inventoryMarketDoubleClick", "inventory", "双击打开市场", "Double-click to market", "双击库存物品打开对应市场窗口；货币和战利品不响应。", "Double-click an inventory item to open it in the marketplace; currencies and loot are excluded."],
 						["invWorth", "inventory", "资产与能力概览", "Assets and scores", "在库存上方显示战斗分、战斗着装评分、生活评分和总资产明细。", "Show combat score, Combat Gear Score, skilling score and total assets above inventory."],
 						["showInventoryCombatPower", "inventory", "库存战斗分", "Inventory combat score", "展开后模拟攻击、防御、治疗、进攻辅助和防御辅助。", "Expand to simulate attack, defense, healing, offensive support and defensive support."],
-						[
-							"showInventoryCombatScore",
-							"inventory",
-							"库存战斗着装评分",
-							"Inventory Combat Gear Score",
-							"查看战斗房屋、已装备技能、装备和战斗神龛的估值明细。",
-							"Show the value of combat housing, equipped abilities, gear and combat shrines.",
-						],
+						["showInventoryCombatScore", "inventory", "库存战斗着装评分", "Inventory Combat Gear Score", "查看战斗房屋、已装备技能、装备和战斗神龛的估值明细。", "Show the value of combat housing, equipped abilities, gear and combat shrines."],
 						["showInventorySkillingScore", "inventory", "库存生活评分", "Inventory skilling score", "独立显示或隐藏库存上方的生活评分。", "Show or hide Inventory skilling scores independently."],
 						["showInventoryTotalAssets", "inventory", "库存总资产与盈亏", "Inventory assets and P/L", "独立显示或隐藏库存上方的总资产、明细与盈亏。", "Show or hide Inventory total assets, details, and P/L independently."],
-						[
-							"includeCowbellsInAssets",
-							"inventory",
-							"牛铃计入总资产",
-							"Include cowbells in assets",
-							"开启后，牛铃按市场折算价值计入不可交易代币和总资产；默认关闭。",
-							"Include cowbells at their market-derived value under non-tradable tokens and total assets. Off by default.",
-						],
+						["includeCowbellsInAssets", "inventory", "牛铃计入总资产", "Include cowbells in assets", "开启后，牛铃按市场折算价值计入不可交易代币和总资产；默认关闭。", "Include cowbells at their market-derived value under non-tradable tokens and total assets. Off by default."],
 						[
 							"includeGuildDungeonTokensInAssets",
 							"inventory",
@@ -3008,14 +2916,7 @@
 							"When enabled, ordinary unenhanced and unrefined back-slot equipment, including capes and quivers, uses the current value of a Mirror of Protection. Off by default. All enhanced back equipment, including refined back equipment, always uses Mirrors of Protection for enhancement costs regardless of this option.",
 						],
 						["invSort", "inventory", "按价值整理库存", "Sort inventory by value", "可按市场价值、出售价或收购价整理库存，并显示整堆价值。", "Sort inventory by server value, ask, or bid and show each stack value."],
-						[
-							"profileBuildScore",
-							"inventory",
-							"人物战力与着装评分",
-							"Profile combat and skilling",
-							"查看自己或他人的五维战力图、战斗着装评分和生活着装评分。装备隐藏时无法模拟。",
-							"Show combat radar and both gear scores on profiles. Hidden equipment prevents simulation.",
-						],
+						["profileBuildScore", "inventory", "人物战力与着装评分", "Profile combat and skilling", "查看自己或他人的五维战力图、战斗着装评分和生活着装评分。装备隐藏时无法模拟。", "Show combat radar and both gear scores on profiles. Hidden equipment prevents simulation."],
 						["itemIconLevel", "inventory", "装备等级角标", "Equipment level badges", "在装备图标角落显示物品等级。", "Show item level on equipment icons."],
 						["showsKeyInfoInIcon", "inventory", "钥匙地图编号", "Key zone numbers", "在钥匙和碎片图标上显示对应战斗地图编号。", "Show the related combat zone number on keys and fragments."],
 						["itemTooltip_prices", "market", "悬浮价格", "Tooltip prices", "在物品悬浮窗显示市场价值和当前出售价、收购价。", "Show server value and current ask and bid prices in item tooltips."],
@@ -3029,14 +2930,7 @@
 							"生产利润、宝箱估算和强化成本在桌面端共用一个自定义单键；移动端均需长按。",
 							"Use one shared custom held key for production profit, loot chest, and enhancement cost estimates on desktop; use a long press on touch devices.",
 						],
-						[
-							"lootChestEstimate",
-							"market",
-							"宝箱价值估算",
-							"Loot chest estimate",
-							"在战利品宝箱悬浮窗显示概率加权的开箱期望，并可固定面板调整估值方式。",
-							"Show probability-weighted opening value for loot chests and pin the panel to adjust valuation.",
-						],
+						["lootChestEstimate", "market", "宝箱价值估算", "Loot chest estimate", "在战利品宝箱悬浮窗显示概率加权的开箱期望，并可固定面板调整估值方式。", "Show probability-weighted opening value for loot chests and pin the panel to adjust valuation."],
 						["lootSellAtAsk", "market", "宝箱产物挂单卖出", "List chest drops at ask", "开启：按卖单挂单价估值；关闭：按买单立即卖出价估值。", "On: value drops at ask; off: value immediate sales at bid."],
 						["lootBuyAtAsk", "market", "钥匙材料立即买入", "Buy key materials immediately", "开启：按卖单立即买入钥匙或碎片；关闭：按买单挂单买入。", "On: buy keys or fragments at ask; off: place buy orders at bid."],
 						[
@@ -3047,24 +2941,10 @@
 							"开启：按实际配方、工匠减耗、浓缩倍率和泡饮成本自制钥匙；关闭：购买成品钥匙。",
 							"On: craft keys using the recipe, Artisan reduction, concentration, and drink costs; off: buy finished keys.",
 						],
-						[
-							"lootIgnoreCowbells",
-							"market",
-							"宝箱估值忽略牛铃",
-							"Ignore Cowbells in loot",
-							"开启后，所有直接或嵌套宝箱中的牛铃和牛铃袋均保留掉落显示，但价值按零计算。",
-							"Keep Cowbell and Cowbell Bag drops visible but value them at zero in direct and nested loot estimates.",
-						],
+						["lootIgnoreCowbells", "market", "宝箱估值忽略牛铃", "Ignore Cowbells in loot", "开启后，所有直接或嵌套宝箱中的牛铃和牛铃袋均保留掉落显示，但价值按零计算。", "Keep Cowbell and Cowbell Bag drops visible but value them at zero in direct and nested loot estimates."],
 						["marketFilter", "market", "装备筛选", "Equipment filters", "在市场按等级、战斗职业和装备部位筛选物品。", "Filter marketplace equipment by level, combat class, and slot."],
 						["fillMarketOrderPrice", "market", "自动填写订单价格", "Auto-fill order prices", "创建订单时按最小有效档位匹配或压过当前最优价格。", "Fill the smallest valid price step that matches or improves the current best order."],
-						[
-							"taskInsights",
-							"tasks",
-							"平铺任务布局",
-							"Flat task layout",
-							"按新任务、已完成、普通任务和专业顺序平铺显示；战斗任务统一置底并按地图排序。",
-							"Show a flat list ordered by new, completed, and normal tasks, with combat last and sorted by zone.",
-						],
+						["taskInsights", "tasks", "平铺任务布局", "Flat task layout", "按新任务、已完成、普通任务和专业顺序平铺显示；战斗任务统一置底并按地图排序。", "Show a flat list ordered by new, completed, and normal tasks, with combat last and sorted by zone."],
 						[
 							"semiAutoTrain",
 							"tasks",
@@ -3094,55 +2974,20 @@
 						["taskQueueProgress", "tasks", "任务队列进度", "Task queue progress", "在任务卡上显示已经进入动作队列的数量和进度。", "Show the quantity and progress already placed in the action queue on task cards."],
 						["taskAutoSort", "tasks", "自动整理任务", "Automatically organize tasks", "在每个专业分组内部按等级和生产链整理任务。", "Sort tasks within each profession by level and production chain."],
 						["taskIcons", "tasks", "任务背景图标", "Task artwork", "用低透明度原生图标标识任务物品或怪物。", "Use subtle native item or monster artwork on task cards."],
-						[
-							"taskDungeonIcons",
-							"tasks",
-							"地牢任务图标",
-							"Dungeon task badges",
-							"在任务卡右上角显示独立的地牢小图标；关闭后仍保留怪物主图。",
-							"Show separate dungeon badges in the task card's top-right; monster artwork remains visible when disabled.",
-						],
-						[
-							"taskStatistics",
-							"tasks",
-							"任务统计筛选栏",
-							"Task statistics filters",
-							"显示全部任务、十个生活专业、战斗和四个副本的数量，并可按图标筛选。",
-							"Show counts for all tasks, ten professions, combat, and four dungeons, with icon filters.",
-						],
+						["taskDungeonIcons", "tasks", "地牢任务图标", "Dungeon task badges", "在任务卡右上角显示独立的地牢小图标；关闭后仍保留怪物主图。", "Show separate dungeon badges in the task card's top-right; monster artwork remains visible when disabled."],
+						["taskStatistics", "tasks", "任务统计筛选栏", "Task statistics filters", "显示全部任务、十个生活专业、战斗和四个副本的数量，并可按图标筛选。", "Show counts for all tasks, ten professions, combat, and four dungeons, with icon filters."],
 						["taskClaimCollector", "tasks", "集中领取任务奖励", "Collect task rewards", "把当前可领取任务集中显示在任务页顶部，减少逐项查找。", "Collect currently claimable tasks at the top of the task page for faster claiming."],
 						["taskMergeActions", "tasks", "合并相同任务动作", "Merge matching task actions", "打开动作时自动把多个相同任务的剩余数量合并到输入框。", "Pre-fill the combined remaining quantity for matching active tasks."],
 						["taskMapIndex", "tasks", "战斗任务地图编号", "Combat task zone number", "在战斗任务标题旁显示目标怪物所在地图编号。", "Show the target monster's zone number on combat tasks."],
 						["battlePanel", "combat", "战斗总结", "Combat summary", "战斗结束后查看遭遇次数、收益和经验速率。", "Review encounter, revenue, and XP rates after combat."],
-						[
-							"showDamage",
-							"combat",
-							"DPS / HPS / 承伤统计",
-							"DPS / HPS / Damage Taken",
-							"记录实时伤害、治疗、承伤、战斗片段和历史；详细显示选项在 DPS 面板内设置。",
-							"Track damage, healing, damage taken, segments, and history; configure display details in the DPS panel.",
-						],
+						["showDamage", "combat", "DPS / HPS / 承伤统计", "DPS / HPS / Damage Taken", "记录实时伤害、治疗、承伤、战斗片段和历史；详细显示选项在 DPS 面板内设置。", "Track damage, healing, damage taken, segments, and history; configure display details in the DPS panel."],
 						["battleBuffs", "combat", "战斗 Buff 显示", "Battle buff display", "在每个战斗单位下方显示增益和减益图标，带剩余时间倒计时环。", "Show buff and debuff icons with countdown rings below each combat unit."],
 						["battleBuffShowAuras", "combat", "战斗状态条显示光环", "Show battle auras", "关闭后隐藏光环，仍显示其他增益和减益；不会停止状态跟踪。", "Hide aura icons while retaining other buffs and debuffs and tracking all effects."],
 						["mapIndex", "combat", "战斗地图编号", "Combat zone numbers", "在战斗地图选择页显示连续编号。", "Show sequential numbers in the combat zone selector."],
 						["checkEquipment", "combat", "错装提醒", "Equipment warning", "战斗穿生产装或生产漏穿库存中的对应装备时发出提醒。", "Warn about skilling gear in combat or useful unequipped gear while skilling."],
 						["enhanceSim", "combat", "强化模拟", "Enhancement simulator", "在强化装备悬浮窗中估算成功次数、保护策略和总成本。", "Estimate attempts, protection strategy, and total cost for enhanced equipment."],
-						[
-							"leaderboardOverlay",
-							"leaderboard",
-							"排行榜名次徽章",
-							"Leaderboard rank badges",
-							"在角色名字旁显示信息采集助手提供的技能与名望排行榜名次徽章。",
-							"Show skill and fame leaderboard rank badges supplied by the data collector beside character names.",
-						],
-						[
-							"leaderboardXpRate",
-							"leaderboard",
-							"排行榜经验速率",
-							"Leaderboard XP rates",
-							"在全服技能排行榜增加只读的经验/小时列；此开关不影响名次徽章或排行顺序。",
-							"Add a read-only XP/hour column to standard skill leaderboards without affecting rank badges or row order.",
-						],
+						["leaderboardOverlay", "leaderboard", "排行榜名次徽章", "Leaderboard rank badges", "在角色名字旁显示信息采集助手提供的技能与名望排行榜名次徽章。", "Show skill and fame leaderboard rank badges supplied by the data collector beside character names."],
+						["leaderboardXpRate", "leaderboard", "排行榜经验速率", "Leaderboard XP rates", "在全服技能排行榜增加只读的经验/小时列；此开关不影响名次徽章或排行顺序。", "Add a read-only XP/hour column to standard skill leaderboards without affecting rank badges or row order."],
 						[
 							"leaderboardBadgeGlint",
 							"leaderboard",
@@ -3160,23 +3005,9 @@
 							"Compare the selected conversion with the cheapest way to obtain the same credits using market asks.",
 						],
 						["ThirdPartyLinks", "tools", "第三方工具入口", "External tool shortcuts", "在左侧菜单提供模拟器、计算器和第三方数据入口。", "Add sidebar shortcuts for simulators, calculators, and third-party data."],
-						[
-							"skillbook",
-							"tools",
-							"技能书计算器",
-							"Ability book calculator",
-							"在物品词典实时计算技能书解锁、升级所需本数与参考购买成本。",
-							"Calculate live ability-book unlock, leveling, and reference purchase requirements in the item dictionary.",
-						],
+						["skillbook", "tools", "技能书计算器", "Ability book calculator", "在物品词典实时计算技能书解锁、升级所需本数与参考购买成本。", "Calculate live ability-book unlock, leveling, and reference purchase requirements in the item dictionary."],
 					]));
-				catalogRows.push([
-					"inventoryLootDoubleClick",
-					"inventory",
-					"战利品右键全部打开",
-					"Right-click all loot",
-					"右键库存中的战利品，按最新库存和钥匙数量全部打开；默认关闭。",
-					"Right-click inventory loot to open all available using current stock and keys; off by default.",
-				]);
+				catalogRows.push(["inventoryLootDoubleClick", "inventory", "战利品右键全部打开", "Right-click all loot", "右键库存中的战利品，按最新库存和钥匙数量全部打开；默认关闭。", "Right-click inventory loot to open all available using current stock and keys; off by default."]);
 				settingsCatalog = Object.fromEntries(
 					catalogRows.map(([id2, group, zhTitle, enTitle, zhSummary, enSummary]) => [
 						id2,
@@ -3974,14 +3805,7 @@
 		return !value || typeof value != "object" || Array.isArray(value) ? !1 : Object.keys(value).some((key) => key.startsWith(prefix));
 	}
 	function validateGameLocaleResources(value) {
-		return !!(
-			value &&
-			typeof value == "object" &&
-			validResourceMap(value.itemNames, "/items/") &&
-			validResourceMap(value.actionNames, "/actions/") &&
-			validResourceMap(value.monsterNames, "/monsters/") &&
-			validResourceMap(value.abilityNames, "/abilities/")
-		);
+		return !!(value && typeof value == "object" && validResourceMap(value.itemNames, "/items/") && validResourceMap(value.actionNames, "/actions/") && validResourceMap(value.monsterNames, "/monsters/") && validResourceMap(value.abilityNames, "/abilities/"));
 	}
 	function extractGameLocaleResources(locale = getGameLocale(), target = pageGlobal2()) {
 		let normalizedLocale = normalizeGameLocale(locale),
@@ -4089,8 +3913,7 @@
 				normalizedLocale === "en"
 					? englishResources()
 					: (warnedLocales.has(normalizedLocale) ||
-							(warnedLocales.add(normalizedLocale),
-							console.warn(localizedText(`[MWITools] 官方 ${normalizedLocale} 语言资源尚未就绪，将暂时使用英文名称。`, `[MWITools] Official ${normalizedLocale} resources are not ready; English names will be used temporarily.`))),
+							(warnedLocales.add(normalizedLocale), console.warn(localizedText(`[MWITools] 官方 ${normalizedLocale} 语言资源尚未就绪，将暂时使用英文名称。`, `[MWITools] Official ${normalizedLocale} resources are not ready; English names will be used temporarily.`))),
 						null));
 	}
 	function registerGameLocaleResources(locale, resources) {
@@ -4099,13 +3922,7 @@
 	}
 	function refreshGameLocaleResources(locale = getGameLocale()) {
 		let normalizedLocale = normalizeGameLocale(locale);
-		return (
-			localeResources.delete(normalizedLocale),
-			localeRetryAfter.delete(normalizedLocale),
-			warnedLocales.delete(normalizedLocale),
-			normalizedLocale === "en" && ((englishResourceCache = null), (englishResourceSignature = [])),
-			getGameLocaleResources(normalizedLocale)
-		);
+		return (localeResources.delete(normalizedLocale), localeRetryAfter.delete(normalizedLocale), warnedLocales.delete(normalizedLocale), normalizedLocale === "en" && ((englishResourceCache = null), (englishResourceSignature = [])), getGameLocaleResources(normalizedLocale));
 	}
 	function entityType(kind) {
 		let normalized = TYPE_ALIASES[kind] ?? kind;
@@ -4654,13 +4471,7 @@
 	}
 	function createFormattedNumber(value, options = {}) {
 		let element = document.createElement(options.tagName ?? "span");
-		return (
-			(element.className = options.className ?? "mwi-number"),
-			(element.textContent = numberFormatter(value, options.digits ?? 2)),
-			(element.title = formatExactNumber(value)),
-			options.label && element.setAttribute("aria-label", options.label),
-			element
-		);
+		return ((element.className = options.className ?? "mwi-number"), (element.textContent = numberFormatter(value, options.digits ?? 2)), (element.title = formatExactNumber(value)), options.label && element.setAttribute("aria-label", options.label), element);
 	}
 	function formatScore(value) {
 		let numericValue = Number(value);
@@ -4725,12 +4536,7 @@
 			"/items/expert_task_badge": { a: 0, b: 0 },
 		};
 		for (let [itemHrid, prices] of Object.entries(fixedPrices)) jsonObj.marketData[itemHrid] = { 0: prices };
-		return (
-			(runtime.state.marketApiJson = jsonObj),
-			markAssetValuationMarketDirty(),
-			isSave && (localStorage.setItem("MWITools_marketAPI_timestamp", String(Date.now())), localStorage.setItem("MWITools_marketAPI_json", JSON.stringify(jsonObj))),
-			jsonObj
-		);
+		return ((runtime.state.marketApiJson = jsonObj), markAssetValuationMarketDirty(), isSave && (localStorage.setItem("MWITools_marketAPI_timestamp", String(Date.now())), localStorage.setItem("MWITools_marketAPI_json", JSON.stringify(jsonObj))), jsonObj);
 	}
 	function setMarketFetchFailure(reasonZh, reasonEn) {
 		console.warn(runtime.config.isZH ? `[MWITools] ${reasonZh}；将优先使用可用的市场缓存。` : `[MWITools] ${reasonEn}; using cached market data when available.`);
@@ -5251,9 +5057,7 @@
 		};
 	}
 	function isPlayerDataReady() {
-		return (
-			Array.isArray(runtime.state.initData_characterSkills) && Array.isArray(runtime.state.initData_characterItems) && runtime.state.initData_actionTypeDrinkSlotsMap !== null && runtime.state.initData_actionTypeDrinkSlotsMap !== void 0
-		);
+		return Array.isArray(runtime.state.initData_characterSkills) && Array.isArray(runtime.state.initData_characterItems) && runtime.state.initData_actionTypeDrinkSlotsMap !== null && runtime.state.initData_actionTypeDrinkSlotsMap !== void 0;
 	}
 	function getActionProductionProfile(actionOrHrid, context = {}) {
 		let action = typeof actionOrHrid == "string" ? { actionHrid: actionOrHrid } : (actionOrHrid ?? {}),
@@ -5575,11 +5379,7 @@
 				materialCostPerAction = inputs.reduce((total, input) => {
 					let effectiveCount = getEffectiveInputCount(input, lessResource),
 						priceInfo = getPriceInfo(input.itemHrid, "buy", mode);
-					return (
-						priceInfo.value === null && (missingPrices2.push(input.itemHrid), costMissingPrices.push(input.itemHrid)),
-						priceInfo.fallback && fallbackItemHrids.push(input.itemHrid),
-						total + (priceInfo.value === null ? 0 : effectiveCount * priceInfo.value)
-					);
+					return (priceInfo.value === null && (missingPrices2.push(input.itemHrid), costMissingPrices.push(input.itemHrid)), priceInfo.fallback && fallbackItemHrids.push(input.itemHrid), total + (priceInfo.value === null ? 0 : effectiveCount * priceInfo.value));
 				}, 0),
 				primaryRevenuePerAction = outputs.reduce((total, output) => {
 					let effectiveCount = output.count,
@@ -6084,11 +5884,7 @@
 					(current) => (item.id != null && current.id === item.id) || (item.id == null && current.itemHrid === item.itemHrid && current.itemLocationHrid === item.itemLocationHrid && current.enhancementLevel === item.enhancementLevel),
 				);
 				if (
-					(existingIndex >= 0
-						? item.count === 0
-							? runtime.state.initData_characterItems.splice(existingIndex, 1)
-							: (runtime.state.initData_characterItems[existingIndex] = item)
-						: item.count > 0 && runtime.state.initData_characterItems?.push(item),
+					(existingIndex >= 0 ? (item.count === 0 ? runtime.state.initData_characterItems.splice(existingIndex, 1) : (runtime.state.initData_characterItems[existingIndex] = item)) : item.count > 0 && runtime.state.initData_characterItems?.push(item),
 					item.itemLocationHrid === "/item_locations/inventory")
 				)
 					continue;
@@ -6316,15 +6112,7 @@
 	}
 	function getAllocationQuantity(row, owner) {
 		let allocations = row?.allocations ?? emptyAllocations();
-		return owner?.kind === "planning"
-			? (allocations.planning ?? 0)
-			: owner?.kind === "reserve"
-				? (allocations.reserve ?? 0)
-				: owner?.kind === "direct"
-					? (allocations.direct ?? 0)
-					: owner?.kind === "project"
-						? (allocations.projects?.[owner.id] ?? 0)
-						: (allocations.manual ?? 0);
+		return owner?.kind === "planning" ? (allocations.planning ?? 0) : owner?.kind === "reserve" ? (allocations.reserve ?? 0) : owner?.kind === "direct" ? (allocations.direct ?? 0) : owner?.kind === "project" ? (allocations.projects?.[owner.id] ?? 0) : (allocations.manual ?? 0);
 	}
 	function changeAllocation(row, owner, delta) {
 		if (((row.allocations = normalizeAllocations(row.allocations)), owner.kind === "planning" || owner.kind === "reserve" || owner.kind === "direct")) row.allocations[owner.kind] = Math.max(0, row.allocations[owner.kind] + delta);
@@ -6487,20 +6275,10 @@
 		return id2 ? "id:" + id2 : `slot:${item?.itemLocationHrid ?? ""}:${itemKey(item?.itemHrid, item?.enhancementLevel)}`;
 	}
 	function matchesInventoryEntry(key, item, currentKey, current) {
-		return key === currentKey
-			? !0
-			: key.startsWith("slot:") || currentKey.startsWith("slot:")
-				? sameInventorySlot(current, item)
-				: key.startsWith("id:") || currentKey.startsWith("id:")
-					? String(item.id ?? "").trim() === String(current.id ?? "").trim()
-					: !1;
+		return key === currentKey ? !0 : key.startsWith("slot:") || currentKey.startsWith("slot:") ? sameInventorySlot(current, item) : key.startsWith("id:") || currentKey.startsWith("id:") ? String(item.id ?? "").trim() === String(current.id ?? "").trim() : !1;
 	}
 	function sameInventorySlot(left, right) {
-		return (
-			normalizeItemHrid(left?.itemHrid) === normalizeItemHrid(right?.itemHrid) &&
-			String(left?.itemLocationHrid ?? "") === String(right?.itemLocationHrid ?? "") &&
-			normalizeEnhancementLevel(left?.enhancementLevel) === normalizeEnhancementLevel(right?.enhancementLevel)
-		);
+		return normalizeItemHrid(left?.itemHrid) === normalizeItemHrid(right?.itemHrid) && String(left?.itemLocationHrid ?? "") === String(right?.itemLocationHrid ?? "") && normalizeEnhancementLevel(left?.enhancementLevel) === normalizeEnhancementLevel(right?.enhancementLevel);
 	}
 	function rebuildInventorySnapshot(items) {
 		((inventoryCountSnapshot = null), (reservationSnapshot = null), inventoryEntries.clear());
@@ -6618,8 +6396,7 @@
 	function getGuzzlingPouchLevel() {
 		if (settings.guzzlingPouchLevel >= 0) return settings.guzzlingPouchLevel;
 		let level = -1;
-		for (let item of inventoryEntries.values())
-			normalizeItemHrid(item.itemHrid) === "/items/guzzling_pouch" && item.itemLocationHrid !== "/item_locations/inventory" && (level = Math.max(level, normalizeEnhancementLevel(item.enhancementLevel)));
+		for (let item of inventoryEntries.values()) normalizeItemHrid(item.itemHrid) === "/items/guzzling_pouch" && item.itemLocationHrid !== "/item_locations/inventory" && (level = Math.max(level, normalizeEnhancementLevel(item.enhancementLevel)));
 		return level;
 	}
 	function getProductionProfile(actionHrid) {
@@ -6637,8 +6414,8 @@
 	function isBackEquipmentForProcurement(itemHrid) {
 		let detail = runtime.state.initData_itemDetailMap?.[normalizeItemHrid(itemHrid)],
 			equipment = detail?.equipmentDetail;
-		return [detail?.itemLocationHrid, detail?.equipmentSlotHrid, detail?.slotHrid, equipment?.itemLocationHrid, equipment?.equipmentSlotHrid, equipment?.slotHrid, equipment?.equipmentTypeHrid, equipment?.typeHrid, equipment?.type].some(
-			(value) => /(?:^|[/_])back(?:$|[/_])/.test(String(value ?? "")),
+		return [detail?.itemLocationHrid, detail?.equipmentSlotHrid, detail?.slotHrid, equipment?.itemLocationHrid, equipment?.equipmentSlotHrid, equipment?.slotHrid, equipment?.equipmentTypeHrid, equipment?.typeHrid, equipment?.type].some((value) =>
+			/(?:^|[/_])back(?:$|[/_])/.test(String(value ?? "")),
 		);
 	}
 	function isRefinedBackUpgrade(detail) {
@@ -6806,9 +6583,7 @@
 					if (upgradeMaterial?.purchasable !== !1)
 						if (producer) {
 							let effectiveOutput = getEffectiveProducerOutput(producer, upgradeHrid);
-							!effectiveOutput.known || effectiveOutput.count > 0
-								? visit(producer.actionHrid, Math.ceil(Math.max(0, Number(upgradeMaterial?.suggested) || 0) / effectiveOutput.count), depth + 1)
-								: (unavailableOutputs.add(upgradeHrid), mergeMaterial(leaves, upgradeMaterial));
+							!effectiveOutput.known || effectiveOutput.count > 0 ? visit(producer.actionHrid, Math.ceil(Math.max(0, Number(upgradeMaterial?.suggested) || 0) / effectiveOutput.count), depth + 1) : (unavailableOutputs.add(upgradeHrid), mergeMaterial(leaves, upgradeMaterial));
 						} else upgradeMaterial && mergeMaterial(leaves, upgradeMaterial);
 				}
 				visited.delete(currentHrid);
@@ -6970,10 +6745,7 @@
 		};
 	}
 	function updateAllocationRow(key, row) {
-		((row.quantity = allocationTotal(row.allocations)),
-			(row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)),
-			(row.updatedAt = /* @__PURE__ */ new Date().toISOString()),
-			row.quantity || row.starred ? cart.set(key, row) : cart.delete(key));
+		((row.quantity = allocationTotal(row.allocations)), (row.baselineStock = getInventoryCount2(row.itemHrid, row.enhancementLevel)), (row.updatedAt = /* @__PURE__ */ new Date().toISOString()), row.quantity || row.starred ? cart.set(key, row) : cart.delete(key));
 	}
 	function setManualQuantity(itemHrid, quantity, enhancementLevel = 0) {
 		let key = itemKey(itemHrid, enhancementLevel),
@@ -7419,9 +7191,7 @@
 		for (let plan of plans.values()) {
 			if (plan.status === "completed") continue;
 			let previous = plan.progress;
-			((plan.progress = Math.min(plan.targetCount, Math.max(plan.progress ?? 0, plan.onlineProgress ?? 0))),
-				plan.progress >= plan.targetCount && (plan.status = "completed"),
-				(previous !== plan.progress || plan.status === "completed") && (reservationSnapshot = null));
+			((plan.progress = Math.min(plan.targetCount, Math.max(plan.progress ?? 0, plan.onlineProgress ?? 0))), plan.progress >= plan.targetCount && (plan.status = "completed"), (previous !== plan.progress || plan.status === "completed") && (reservationSnapshot = null));
 		}
 	}
 	function recordActionCompletion(payload) {
@@ -7454,8 +7224,7 @@
 			plan.materials = collectPlanMaterials(chain);
 		}
 		return (
-			(patch.status === "completed" || patch.status === "active") &&
-				(patch.status === "active" && plan.status === "completed" && plan.progress >= plan.targetCount && ((plan.progress = 0), (plan.onlineProgress = 0)), (plan.status = patch.status)),
+			(patch.status === "completed" || patch.status === "active") && (patch.status === "active" && plan.status === "completed" && plan.progress >= plan.targetCount && ((plan.progress = 0), (plan.onlineProgress = 0)), (plan.status = patch.status)),
 			(plan.updatedAt = /* @__PURE__ */ new Date().toISOString()),
 			savePlansAndEmit(),
 			runtime.api.planning?.reconcilePlanningCart?.(),
@@ -7832,10 +7601,7 @@
 				updatedAt: /* @__PURE__ */ new Date().toISOString(),
 			});
 		return next
-			? (previous.kind === "craft" &&
-					previous.enabled &&
-					!next.enabled &&
-					(next.queuedIds = (runtime.state.currentActionsHridList ?? []).filter((action) => action.id != null && action.actionHrid === previous.actionHrid && !action.isDone).map((action) => String(action.id))),
+			? (previous.kind === "craft" && previous.enabled && !next.enabled && (next.queuedIds = (runtime.state.currentActionsHridList ?? []).filter((action) => action.id != null && action.actionHrid === previous.actionHrid && !action.isDone).map((action) => String(action.id))),
 				(state.goals[index] = next),
 				Object.hasOwn(patch ?? {}, "policy") && delete state.overrides[id2],
 				saveState(state, "goal"),
@@ -8091,12 +7857,7 @@
 					reasons: /* @__PURE__ */ new Set(),
 					branches: /* @__PURE__ */ new Map(),
 				};
-				((material.required += entry.amount),
-					(material.inventoryUsed += entry.inventoryUsed),
-					(material.virtualUsed += entry.virtualUsed),
-					material.sourceIds.add(entry.goalId),
-					material.lineages.add([...entry.lineage, entry.itemHrid].join(" > ")),
-					material.reasons.add(reason));
+				((material.required += entry.amount), (material.inventoryUsed += entry.inventoryUsed), (material.virtualUsed += entry.virtualUsed), material.sourceIds.add(entry.goalId), material.lineages.add([...entry.lineage, entry.itemHrid].join(" > ")), material.reasons.add(reason));
 				let branch = material.branches.get(entry.goalId) ?? {
 					goalId: entry.goalId,
 					required: 0,
@@ -8316,10 +8077,7 @@
 		};
 	}
 	function calculate() {
-		return (
-			(cachedResult && cachedRevision === calculationRevision) || ((cachedResult = calculateFresh()), (cachedRevision = calculationRevision), (lastResult = cachedResult), (lastCalculatedAt = /* @__PURE__ */ new Date().toISOString())),
-			cachedResult
-		);
+		return ((cachedResult && cachedRevision === calculationRevision) || ((cachedResult = calculateFresh()), (cachedRevision = calculationRevision), (lastResult = cachedResult), (lastCalculatedAt = /* @__PURE__ */ new Date().toISOString())), cachedResult);
 	}
 	function getResult() {
 		return lastResult;
@@ -8401,17 +8159,7 @@
 					procurement.on(event, () => {
 						publishing || recalculate();
 					});
-				for (let message of [
-					"init_client_data",
-					"house_rooms_updated",
-					"community_buffs_updated",
-					"consumable_buffs_updated",
-					"action_type_consumable_slots_updated",
-					"equipment_buffs_updated",
-					"personal_buffs_updated",
-					"guild_buffs_updated",
-					"init_character_data",
-				])
+				for (let message of ["init_client_data", "house_rooms_updated", "community_buffs_updated", "consumable_buffs_updated", "action_type_consumable_slots_updated", "equipment_buffs_updated", "personal_buffs_updated", "guild_buffs_updated", "init_character_data"])
 					runtime.onMessage(message, () => {
 						procurement.ready && (recalculate(), procurement.emit("planning:refresh"));
 					});
@@ -8716,8 +8464,7 @@
 			Number.isFinite(remaining) && (queued += remaining);
 		}
 		if (!queued) return 0;
-		for (let plan of runtime.api.procurement?.getPlans?.() ?? [])
-			if (plan.actionHrid === actionHrid && plan.enabled !== !1 && plan.status !== "completed" && ((queued -= positiveNumber(plan.targetCount - (plan.progress ?? 0))), queued <= 0)) return 0;
+		for (let plan of runtime.api.procurement?.getPlans?.() ?? []) if (plan.actionHrid === actionHrid && plan.enabled !== !1 && plan.status !== "completed" && ((queued -= positiveNumber(plan.targetCount - (plan.progress ?? 0))), queued <= 0)) return 0;
 		return queued;
 	}
 	function unifiedTrainStops(steps) {
@@ -8825,8 +8572,8 @@
 		if (itemLocationHrid === "/item_locations/back" || /(?:^|_)cape(?:_refined)?$/.test(String(itemHrid).split("/").at(-1))) return !0;
 		let detail = getItemDetails(itemHrid),
 			equipment = detail?.equipmentDetail;
-		return [detail?.itemLocationHrid, detail?.equipmentSlotHrid, detail?.slotHrid, equipment?.itemLocationHrid, equipment?.equipmentSlotHrid, equipment?.slotHrid, equipment?.equipmentTypeHrid, equipment?.typeHrid, equipment?.type].some(
-			(value) => /(?:^|[/_])back(?:$|[/_])/.test(String(value ?? "")),
+		return [detail?.itemLocationHrid, detail?.equipmentSlotHrid, detail?.slotHrid, equipment?.itemLocationHrid, equipment?.equipmentSlotHrid, equipment?.slotHrid, equipment?.equipmentTypeHrid, equipment?.typeHrid, equipment?.type].some((value) =>
+			/(?:^|[/_])back(?:$|[/_])/.test(String(value ?? "")),
 		);
 	}
 	function isEquipment(itemHrid) {
@@ -8950,11 +8697,7 @@
 		if (frozen) return frozen;
 		let key = assetItemKey(itemHrid, level),
 			quote = supplementalQuotes.get(key);
-		return (
-			quote || ((quote = { itemHrid, level, value: 0 }), supplementalQuotes.set(key, quote)),
-			!quote.value && runtime.api.isAssetValuationMarketDirty?.() && (quote.value = positiveNumber2(runtime.api.getFairValue?.(itemHrid, level))),
-			quote.value
-		);
+		return (quote || ((quote = { itemHrid, level, value: 0 }), supplementalQuotes.set(key, quote)), !quote.value && runtime.api.isAssetValuationMarketDirty?.() && (quote.value = positiveNumber2(runtime.api.getFairValue?.(itemHrid, level))), quote.value);
 	}
 	function refreshSupplementalQuotes(changedItem) {
 		let { marketApiJson: marketApiJson2, marketItemValues: marketItemValues2 } = runtime.state;
@@ -9309,14 +9052,7 @@
 			candidates = getActionOutputIndexes().byItemAndLevel.get(assetItemKey(itemHrid, enhancementLevel)) ?? [];
 		for (let { action, outputCount } of candidates) {
 			let inputItems = action?.inputItems ?? [];
-			if (
-				singleProduct &&
-				(action.outputItems.length !== 1 ||
-					!positiveNumber2(action.outputItems[0].count) ||
-					Number(action.outputItems[0].dropRate ?? 1) !== 1 ||
-					inputItems.some((input) => !(input?.itemHrid ?? input?.hrid) || !positiveNumber2(input.count)))
-			)
-				continue;
+			if (singleProduct && (action.outputItems.length !== 1 || !positiveNumber2(action.outputItems[0].count) || Number(action.outputItems[0].dropRate ?? 1) !== 1 || inputItems.some((input) => !(input?.itemHrid ?? input?.hrid) || !positiveNumber2(input.count)))) continue;
 			let totalCost = 0,
 				complete = !0,
 				upgradeItemHrid = action?.upgradeItemHrid;
@@ -9786,9 +9522,7 @@
 			visible2 = (value) => (hidden ? "-" : format2(value)),
 			secondary = combat ? [zh ? "技能：" : "Abilities: ", visible2(values.abilities)] : [zh ? "工具：" : "Tools: ", visible2(values.tools)],
 			shrine = combat ? (zh ? "战斗神龛：" : "Combat shrine: ") : zh ? "生活神龛：" : "Skilling shrine: ";
-		return [[zh ? "房屋：" : "House: ", format2(values.house)], secondary, [zh ? "装备：" : "Equipment: ", visible2(values.equipment)], [shrine, Number.isFinite(values.shrine) ? format2(values.shrine) : "—"]]
-			.map(([label, value]) => renderRow(label, value))
-			.join("");
+		return [[zh ? "房屋：" : "House: ", format2(values.house)], secondary, [zh ? "装备：" : "Equipment: ", visible2(values.equipment)], [shrine, Number.isFinite(values.shrine) ? format2(values.shrine) : "—"]].map(([label, value]) => renderRow(label, value)).join("");
 	}
 	var init_gear_score_rows = __esm({
 		"src/features/gear-score-rows.js"() {
@@ -9943,11 +9677,7 @@
 				});
 			}
 		}
-		return !characterTalismans.length && aggregate && !raw?.length
-			? typeof aggregate != "object" || Array.isArray(aggregate) || !Object.values(aggregate).every(Number.isFinite)
-				? { error: "unsupported" }
-				: { talismanCombatStats: { ...aggregate } }
-			: { characterTalismans };
+		return !characterTalismans.length && aggregate && !raw?.length ? (typeof aggregate != "object" || Array.isArray(aggregate) || !Object.values(aggregate).every(Number.isFinite) ? { error: "unsupported" } : { talismanCombatStats: { ...aggregate } }) : { characterTalismans };
 	}
 	function readCombatCharacter(profile = null) {
 		let state = runtime.state;
@@ -10259,8 +9989,7 @@
 							if (!def) throw Error("unsupported");
 							let index = def.isSpecialAbility ? 0 : slot;
 							if (
-								(index == null &&
-									((index = source.abilities.findIndex((a, j) => a?.hrid === hrid2 && !used.has(j))), index < 1 && (index = abilities.findIndex((a, j) => j > 0 && !a)), index < 1 && (index = [4, 3, 2, 1].find((j) => !used.has(j)))),
+								(index == null && ((index = source.abilities.findIndex((a, j) => a?.hrid === hrid2 && !used.has(j))), index < 1 && (index = abilities.findIndex((a, j) => j > 0 && !a)), index < 1 && (index = [4, 3, 2, 1].find((j) => !used.has(j)))),
 								!Number.isInteger(index) || index < 0 || index >= abilities.length || used.has(index) || !!def.isSpecialAbility != (index === 0))
 							)
 								throw Error("unsupported");
@@ -10583,9 +10312,7 @@
 	}
 	function estimateNote(partialMaps, isZH3) {
 		let list = (isZH3 ? ["石头", "暮光", "地狱", "巨龙", "星座神殿"] : ["Golem Cave", "Twilight Zone", "Infernal Abyss", "Dragon Planet", "Constellation Temple"]).filter((_, i) => partialMaps?.includes(i)).join(isZH3 ? "、" : ", "),
-			description = isZH3
-				? `${list}部分攻击样本未完成。DPS = 累计伤害 ÷ 实际交战时间。其他四项独立计算。`
-				: `Some attack samples${list ? " in " + list : ""} were incomplete. DPS = damage dealt ÷ time in combat. The other four scores are calculated separately.`;
+			description = isZH3 ? `${list}部分攻击样本未完成。DPS = 累计伤害 ÷ 实际交战时间。其他四项独立计算。` : `Some attack samples${list ? " in " + list : ""} were incomplete. DPS = damage dealt ÷ time in combat. The other four scores are calculated separately.`;
 		return `<details class="mwi-power-estimate" style="display:block">
     <summary aria-label="${isZH3 ? "查看攻击估算说明" : "Explain estimated attack"}" title="${description}" style="position:absolute;display:block;left:0;top:0;padding:4px;color:#ffbe96;font-size:.8rem;cursor:pointer;list-style:none;outline-offset:1px">≈ ${isZH3 ? "估算说明" : "Estimate"}</summary>
     <div style="position:absolute;left:0;top:10%;z-index:1;box-sizing:border-box;max-width:100%;padding:7px 9px;border:1px solid #836855;border-radius:6px;background:#192739;color:#ffe4cc;font-size:.78rem;line-height:1.4">${description}</div>
@@ -11337,14 +11064,7 @@
 				scan: scan2,
 				schedule: schedule2,
 				destroy() {
-					destroyed ||
-						((destroyed = !0),
-						(pending2 = !1),
-						pendingTimer !== null && clearTimeoutRef(pendingTimer),
-						(pendingTimer = null),
-						observer?.disconnect(),
-						intervalId !== void 0 && clearIntervalRef?.(intervalId),
-						documentRef?.getElementById(WARNING_ID)?.remove());
+					destroyed || ((destroyed = !0), (pending2 = !1), pendingTimer !== null && clearTimeoutRef(pendingTimer), (pendingTimer = null), observer?.disconnect(), intervalId !== void 0 && clearIntervalRef?.(intervalId), documentRef?.getElementById(WARNING_ID)?.remove());
 				},
 			}
 		);
@@ -11510,12 +11230,7 @@
 			inventoryAsk = 0,
 			inventoryBid = 0;
 		for (let item of runtime.state.initData_characterItems) {
-			if (
-				runtime.api.shouldExcludeItemFromAssets?.(item.itemHrid) ||
-				(item.itemHrid === "/items/cowbell" && !runtime.api.shouldIncludeCowbellsInAssets()) ||
-				(runtime.api.isOptionalTokenAsset?.(item.itemHrid) && !runtime.api.shouldIncludeGuildDungeonTokensInAssets?.())
-			)
-				continue;
+			if (runtime.api.shouldExcludeItemFromAssets?.(item.itemHrid) || (item.itemHrid === "/items/cowbell" && !runtime.api.shouldIncludeCowbellsInAssets()) || (runtime.api.isOptionalTokenAsset?.(item.itemHrid) && !runtime.api.shouldIncludeGuildDungeonTokensInAssets?.())) continue;
 			let count = Math.max(0, Number(item.count ?? 0)),
 				enhancementLevel = item.enhancementLevel ?? 0,
 				fairValue = runtime.api.getAssetValue(item.itemHrid, enhancementLevel, { itemLocationHrid: item.itemLocationHrid }),
@@ -11601,11 +11316,7 @@
 		init_snapshot3 = __esm({
 			"src/features/asset-history/00-snapshot.js"() {
 				init_runtime();
-				((ASSET_COMPONENT_KEYS = ["equipment", "inventory", "marketListings", "houses", "abilities", "nonTradableTokens", "shrine"]),
-					(snapshotListeners = /* @__PURE__ */ new Set()),
-					(latestSnapshot = null),
-					(refreshPromise = null),
-					(refreshTimer = null));
+				((ASSET_COMPONENT_KEYS = ["equipment", "inventory", "marketListings", "houses", "abilities", "nonTradableTokens", "shrine"]), (snapshotListeners = /* @__PURE__ */ new Set()), (latestSnapshot = null), (refreshPromise = null), (refreshTimer = null));
 				Object.assign(runtime.api, {
 					ASSET_COMPONENT_KEYS,
 					calculateMarketListingValues,
@@ -12206,8 +11917,7 @@
 									.map((migration) => migration?.legacyRoleName)
 									.filter(Boolean),
 							),
-							resolvedRoleName =
-								(roleName && Object.hasOwn(totalBuckets, roleName) && roleName) || (characterId && Object.hasOwn(totalBuckets, characterId) && characterId) || Object.keys(totalBuckets).find((name) => !usedBuckets.has(name)) || roleName,
+							resolvedRoleName = (roleName && Object.hasOwn(totalBuckets, roleName) && roleName) || (characterId && Object.hasOwn(totalBuckets, characterId) && characterId) || Object.keys(totalBuckets).find((name) => !usedBuckets.has(name)) || roleName,
 							imported = this.importLegacyPayload(payload, {
 								scopeKey,
 								roleName: resolvedRoleName,
@@ -12669,14 +12379,7 @@
 		for (let key of ["aria-labelledby", "title", "script_translatedfrom"]) tab.removeAttribute(key);
 		(tab.setAttribute("aria-label", label), tab.setAttribute("aria-controls", panelId));
 		for (let className of [...tab.classList]) /(?:^|[_-])(?:active|selected)(?:[_-]|$)/i.test(className) && tab.classList.remove(className);
-		return (
-			(tab.dataset.active = "false"),
-			tab.hasAttribute("data-selected") && (tab.dataset.selected = "false"),
-			tab.hasAttribute("data-state") && (tab.dataset.state = "inactive"),
-			tab.setAttribute("aria-selected", "false"),
-			tab.setAttribute("tabindex", "-1"),
-			tab
-		);
+		return ((tab.dataset.active = "false"), tab.hasAttribute("data-selected") && (tab.dataset.selected = "false"), tab.hasAttribute("data-state") && (tab.dataset.state = "inactive"), tab.setAttribute("aria-selected", "false"), tab.setAttribute("tabindex", "-1"), tab);
 	}
 	function watchCharacterTabs(scope, ensureMounted) {
 		let scheduler = createFrameScheduler(ensureMounted);
@@ -12797,14 +12500,7 @@
 					}
 					renderWithOptions(entries, { mode = "total", range = null, maWindow = 7, lineTension = 0.25, tags = [] } = {}) {
 						let Chart = globalThis.Chart;
-						if (typeof Chart != "function")
-							return (
-								this.destroy(),
-								(this.canvas.hidden = !0),
-								(this.fallback.hidden = !1),
-								(this.fallback.textContent = t2("图表依赖未加载；资产数据与明细仍可正常使用。", "Chart dependencies did not load; asset data is still available.")),
-								!1
-							);
+						if (typeof Chart != "function") return (this.destroy(), (this.canvas.hidden = !0), (this.fallback.hidden = !1), (this.fallback.textContent = t2("图表依赖未加载；资产数据与明细仍可正常使用。", "Chart dependencies did not load; asset data is still available.")), !1);
 						let filtered = filterEntries(entries, range),
 							labels2 = filtered.map(([date]) => date),
 							datasets,
@@ -13320,10 +13016,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 							body.append(modeLabel));
 						let note = document.createElement("p");
 						((note.className = "ep-profit-category-note"),
-							(note.textContent = this.t(
-								"所选资产盈亏扣除公会代币价值。现金模式比较背包金币余额。历史明细不足时显示不可计算。",
-								"Selected asset P/L excludes Guild Tokens. Cash mode compares wallet coin balances. Historical comparisons require a detailed record.",
-							)),
+							(note.textContent = this.t("所选资产盈亏扣除公会代币价值。现金模式比较背包金币余额。历史明细不足时显示不可计算。", "Selected asset P/L excludes Guild Tokens. Cash mode compares wallet coin balances. Historical comparisons require a detailed record.")),
 							selection.append(legend));
 						for (let key of ASSET_COMPONENT_KEYS) {
 							let label = document.createElement("label");
@@ -13440,9 +13133,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 							page.querySelectorAll("[data-period-shift]").forEach((button) =>
 								button.addEventListener("click", () => {
 									let direction = Number(button.dataset.periodShift);
-									(this.reportMode === "week"
-										? ((this.reportDate = new Date(this.reportDate)), this.reportDate.setDate(this.reportDate.getDate() + direction * 7))
-										: (this.reportDate = new Date(this.reportDate.getFullYear(), this.reportDate.getMonth() + direction, 1)),
+									(this.reportMode === "week" ? ((this.reportDate = new Date(this.reportDate)), this.reportDate.setDate(this.reportDate.getDate() + direction * 7)) : (this.reportDate = new Date(this.reportDate.getFullYear(), this.reportDate.getMonth() + direction, 1)),
 										this.render());
 								}),
 							));
@@ -13603,10 +13294,7 @@ ${values.map((item) => item.date).join(`
 							page
 								.querySelectorAll(".ep-section-body")
 								.item(2)
-								?.insertAdjacentHTML(
-									"beforeend",
-									`<details class="ep-section"><summary>${this.t("完整 MIT 许可", "Full MIT License")}</summary><pre style="white-space:pre-wrap;font-size:10px;color:hsl(var(--ep-muted))">${escapeHtml(EP_MIT_LICENSE)}</pre></details>`,
-								),
+								?.insertAdjacentHTML("beforeend", `<details class="ep-section"><summary>${this.t("完整 MIT 许可", "Full MIT License")}</summary><pre style="white-space:pre-wrap;font-size:10px;color:hsl(var(--ep-muted))">${escapeHtml(EP_MIT_LICENSE)}</pre></details>`),
 							page
 								.querySelector(".ep-section-body")
 								.insertAdjacentHTML(
@@ -14155,9 +13843,7 @@ ${values.map((item) => item.date).join(`
       <dialog class="mwi-asset-edit-dialog" id="mwi-asset-edit-dialog"><h3>${t3("编辑分项资产", "Edit asset components")}</h3><div class="mwi-asset-edit-grid">${ASSET_COMPONENT_KEYS.map((key) => {
 				let row = ROWS.find(([candidate]) => candidate === key);
 				return `<label>${t3(row[1], row[2])}<input type="number" min="0" step="any" data-component="${key}"></label>`;
-			}).join(
-				"",
-			)}</div><div class="mwi-asset-edit-actions"><button type="button" class="mwi-asset-action" data-edit-cancel>${t3("取消", "Cancel")}</button><button type="button" class="mwi-asset-action" data-edit-save>${t3("保存", "Save")}</button></div></dialog>
+			}).join("")}</div><div class="mwi-asset-edit-actions"><button type="button" class="mwi-asset-action" data-edit-cancel>${t3("取消", "Cancel")}</button><button type="button" class="mwi-asset-action" data-edit-save>${t3("保存", "Save")}</button></div></dialog>
     `),
 							(this.chart = new AssetHistoryChart(this.host.querySelector("#mwi-asset-chart"), this.host.querySelector(".mwi-asset-chart-fallback"))),
 							this.bind());
@@ -14360,10 +14046,7 @@ ${preview}`,
 											percent,
 											gapDays: comparison.gapDays,
 										});
-									let label =
-										key === "total"
-											? t3(zh, en)
-											: `<button type="button" class="mwi-asset-component-share" data-component-share="${key}" title="${t3(`点击炫耀${zh}变化`, `Click to flex ${en} changes`)}"${canShare ? "" : " disabled"}>${t3(zh, en)}</button>`;
+									let label = key === "total" ? t3(zh, en) : `<button type="button" class="mwi-asset-component-share" data-component-share="${key}" title="${t3(`点击炫耀${zh}变化`, `Click to flex ${en} changes`)}"${canShare ? "" : " disabled"}>${t3(zh, en)}</button>`;
 									return (
 										(row.innerHTML = `<td>${label}</td><td title="${Number.isFinite(currentValue) ? runtime.api.formatExactNumber(currentValue, 0) : ""}">${formatNumber(currentValue)}</td><td class="${valueClass(change)}" title="${Number.isFinite(change) ? runtime.api.formatExactNumber(change, 0) : ""}">${formatNumber(change, !0)}</td><td class="${valueClass(change)}">${formatPercent(currentValue, previousValue)}</td>`),
 										row
@@ -14741,9 +14424,7 @@ ${preview}`,
 				defaults.hidden = goalType.value === "craft";
 			});
 		function setRoom() {
-			((amount.min = String(currentHouseLevel2(room.value) + 1)),
-				(amount.max = String(maxHouseLevel2(room.value))),
-				(amount.value = String(planning.getGoals().find((g) => g.kind === "house" && g.targetHrid === room.value)?.target ?? amount.min)));
+			((amount.min = String(currentHouseLevel2(room.value) + 1)), (amount.max = String(maxHouseLevel2(room.value))), (amount.value = String(planning.getGoals().find((g) => g.kind === "house" && g.targetHrid === room.value)?.target ?? amount.min)));
 		}
 		(house && ((room.onchange = setRoom), setRoom()),
 			(editor.querySelector('[data-action="cancel"]').onclick = () => editor.replaceChildren()),
@@ -14865,9 +14546,7 @@ ${preview}`,
 			result = planning.calculate(),
 			overrides = procurement2.getPlanningData().overrides,
 			open = new Set([...list.querySelectorAll("details[open]")].map((el4) => el4.closest("[data-index]").dataset.index)),
-			html =
-				goals.map((goal, i) => renderGoal(goal, i, goals, result, overrides[goal.id], open.has(String(i)))).join("") ||
-				`<p class="up-empty">${t4("添加制作或房屋目标，购物车会合并计算缺料。", "Add a craft or room to calculate shared shortages.")}</p>`,
+			html = goals.map((goal, i) => renderGoal(goal, i, goals, result, overrides[goal.id], open.has(String(i)))).join("") || `<p class="up-empty">${t4("添加制作或房屋目标，购物车会合并计算缺料。", "Add a craft or room to calculate shared shortages.")}</p>`,
 			active3 = host.getRootNode().activeElement,
 			draft = active3?.matches("[data-target]") && list.contains(active3) ? active3 : null;
 		if (list.upMarkup !== html) {
@@ -15269,11 +14948,7 @@ ${preview}`,
 					placement = profilePlacement ? "profile" : guildPlacement ? "guild" : friendPlacement ? "friend" : settingsNameColor ? "settings" : "inline",
 					signature = `${badgeSignature(visibleBadges)}|effects:${state.showEffects}`,
 					previousPlacement = container?.dataset.mwiLeaderboardPlacement || "";
-				if (
-					(container || ((container = documentRef.createElement("span")), container.setAttribute(BADGE_CONTAINER_ATTRIBUTE, "")),
-					container.dataset.mwiLeaderboardPlacement !== placement && (container.dataset.mwiLeaderboardPlacement = placement),
-					profilePlacement)
-				) {
+				if ((container || ((container = documentRef.createElement("span")), container.setAttribute(BADGE_CONTAINER_ATTRIBUTE, "")), container.dataset.mwiLeaderboardPlacement !== placement && (container.dataset.mwiLeaderboardPlacement = placement), profilePlacement)) {
 					let profileName = profileNameBlock ? nameElement.closest('[class*="CharacterName_characterName"]') || nameElement : host;
 					(container.parentElement !== badgeMount || container.previousElementSibling !== profileName) && profileName.insertAdjacentElement("afterend", container);
 				} else
@@ -15394,8 +15069,7 @@ ${preview}`,
 					(state.showBadges && !nextBadges && removeBadges(), state.showRates && !nextRates && removeRateColumn(), (state.showBadges = nextBadges), (state.showRates = nextRates), (state.showEffects = nextEffects), scheduleRefresh());
 				},
 				destroy() {
-					state.destroyed ||
-						((state.destroyed = !0), observer.disconnect(), removeBadges(), removeRateColumn(), (activeInstances = Math.max(0, activeInstances - 1)), activeInstances === 0 && documentRef.getElementById(STYLE_ID4)?.remove());
+					state.destroyed || ((state.destroyed = !0), observer.disconnect(), removeBadges(), removeRateColumn(), (activeInstances = Math.max(0, activeInstances - 1)), activeInstances === 0 && documentRef.getElementById(STYLE_ID4)?.remove());
 				},
 			}
 		);
@@ -15742,25 +15416,7 @@ ${preview}`,
 						["labyrinth_depth", { zh: "迷宫深度", en: "Labyrinth Depth" }],
 						["fame_points", { zh: "名望", en: "Fame" }],
 					]),
-					(RATE_CATEGORIES = /* @__PURE__ */ new Set([
-						"milking",
-						"foraging",
-						"woodcutting",
-						"cheesesmithing",
-						"crafting",
-						"tailoring",
-						"cooking",
-						"brewing",
-						"alchemy",
-						"enhancing",
-						"stamina",
-						"intelligence",
-						"attack",
-						"defense",
-						"melee",
-						"ranged",
-						"magic",
-					])),
+					(RATE_CATEGORIES = /* @__PURE__ */ new Set(["milking", "foraging", "woodcutting", "cheesesmithing", "crafting", "tailoring", "cooking", "brewing", "alchemy", "enhancing", "stamina", "intelligence", "attack", "defense", "melee", "ranged", "magic"])),
 					(MISC_CATEGORY_SYMBOLS = Object.freeze({
 						total_level: "leaderboard",
 						task_points: "tasks",
@@ -16166,11 +15822,7 @@ ${preview}`,
 			let iconWrap = document.createElement("span");
 			iconWrap.className = "mwi-icon-wrap";
 			let icon2 = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-			(icon2.setAttribute("role", "img"),
-				icon2.setAttribute("aria-label", runtime.config.isZH ? "技能" : "Ability"),
-				icon2.setAttribute("class", "Icon_icon__2LtL_ mwi-icon"),
-				icon2.setAttribute("width", "100%"),
-				icon2.setAttribute("height", "100%"));
+			(icon2.setAttribute("role", "img"), icon2.setAttribute("aria-label", runtime.config.isZH ? "技能" : "Ability"), icon2.setAttribute("class", "Icon_icon__2LtL_ mwi-icon"), icon2.setAttribute("width", "100%"), icon2.setAttribute("height", "100%"));
 			let use = document.createElementNS("http://www.w3.org/2000/svg", "use"),
 				spriteRef = getGameSpriteHref("abilities", effect.abilityHrid);
 			spriteRef ? (use.setAttribute("href", spriteRef), use.setAttribute("xlink:href", spriteRef), icon2.appendChild(use), iconWrap.appendChild(icon2)) : (iconWrap.textContent = "?");
@@ -16263,10 +15915,7 @@ ${preview}`,
 				return;
 			}
 			let buffSignature = `buffs:${entries.map((effect) => effectKey(effect.kind, effect.abilityHrid)).join("")}`;
-			(state.renderSignature !== buffSignature ? (rebuildEffectTrack(bar, entries), (state.renderSignature = buffSignature)) : updateMarqueeMetrics(bar, entries.length),
-				delete bar.dataset.displayMode,
-				updateBarTitle(bar, state),
-				updateCountdownLabels(bar, entries, now));
+			(state.renderSignature !== buffSignature ? (rebuildEffectTrack(bar, entries), (state.renderSignature = buffSignature)) : updateMarqueeMetrics(bar, entries.length), delete bar.dataset.displayMode, updateBarTitle(bar, state), updateCountdownLabels(bar, entries, now));
 		}
 		function updateUnitEffect(unitEl, kind, abilityHrid, durationSec, timing = {}) {
 			let state = getState2(unitEl),
@@ -16398,11 +16047,7 @@ ${preview}`,
 				init_runtime();
 				init_game_assets();
 				((STYLE_ID5 = "mwi-buff-style"), (STATIC_EFFECT_CAPACITY = 3), (MARQUEE_SPEED_PX_PER_SECOND = 24), (abilityEffectIndexSource = null), (abilityEffectIndex = null));
-				((BUFFS = dynamicCollection("buffs")),
-					(DEBUFFS = dynamicCollection("debuffs")),
-					(TEAM_BUFFS = dynamicCollection("teamBuffs")),
-					(SINGLE_TARGET_DEBUFFS = dynamicCollection("singleTargetDebuffs")),
-					(ALL_TARGET_DEBUFFS = dynamicCollection("allTargetDebuffs")));
+				((BUFFS = dynamicCollection("buffs")), (DEBUFFS = dynamicCollection("debuffs")), (TEAM_BUFFS = dynamicCollection("teamBuffs")), (SINGLE_TARGET_DEBUFFS = dynamicCollection("singleTargetDebuffs")), (ALL_TARGET_DEBUFFS = dynamicCollection("allTargetDebuffs")));
 				runtime.features.register({
 					id: "battleBuffs",
 					setting: "battleBuffs",
@@ -16609,9 +16254,7 @@ ${preview}`,
 		let display = {
 			snapshot,
 			categoryValues: calculateInventoryCategoryValues(),
-			itemValues: new Map(
-				(runtime.state.initData_characterItems ?? []).filter((item) => item.itemLocationHrid === "/item_locations/inventory").map((item) => [`${item.itemHrid}:${item.enhancementLevel ?? 0}`, getInventoryStackAssetValue(item)]),
-			),
+			itemValues: new Map((runtime.state.initData_characterItems ?? []).filter((item) => item.itemLocationHrid === "/item_locations/inventory").map((item) => [`${item.itemHrid}:${item.enhancementLevel ?? 0}`, getInventoryStackAssetValue(item)])),
 			version: ++inventoryDisplayVersion,
 		};
 		return (frozenInventoryDisplays.set(key, display), display);
@@ -16825,13 +16468,7 @@ ${preview}`,
 		if (!button) return;
 		let available2 = !!currentAssetShareStats();
 		((button.disabled = !available2),
-			(button.title = available2
-				? runtime.config.isZH
-					? "生成资产对比文案并放入聊天框"
-					: "Generate an asset comparison and paste it into chat"
-				: runtime.config.isZH
-					? "需要至少两天可对比的资产记录"
-					: "At least two comparable asset records are required"));
+			(button.title = available2 ? (runtime.config.isZH ? "生成资产对比文案并放入聊天框" : "Generate an asset comparison and paste it into chat") : runtime.config.isZH ? "需要至少两天可对比的资产记录" : "At least two comparable asset records are required"));
 	}
 	async function addInvSortButton(invElem) {
 		let showSort = runtime.settings.settingsMap.invSort.isTrue,
@@ -17431,9 +17068,7 @@ ${preview}`,
 	}
 	function itemIconMarkup(itemHrid, name) {
 		let href = getGameSpriteHref("items", itemHrid);
-		return href
-			? `<svg class="item-icon" viewBox="0 0 32 32" role="img" aria-label="${escapeHtml3(name)}"><use href="${escapeHtml3(href)}" xlink:href="${escapeHtml3(href)}"></use></svg>`
-			: `<span class="icon-fallback" aria-label="${escapeHtml3(name)}">?</span>`;
+		return href ? `<svg class="item-icon" viewBox="0 0 32 32" role="img" aria-label="${escapeHtml3(name)}"><use href="${escapeHtml3(href)}" xlink:href="${escapeHtml3(href)}"></use></svg>` : `<span class="icon-fallback" aria-label="${escapeHtml3(name)}">?</span>`;
 	}
 	function creditColor(creditItemHrid) {
 		let key = String(creditItemHrid ?? "")
@@ -17567,9 +17202,7 @@ ${preview}`,
 		return !(blocker?.width > 0) || !(blocker?.height > 0) ? !1 : !(left + width <= blocker.left || left >= blocker.right || top + height <= blocker.top || top >= blocker.bottom);
 	}
 	function restoreGuildExchangeAnchor(state = advisorPositionState) {
-		!state?.anchor ||
-			state.originalTranslate === void 0 ||
-			(state.originalTranslate ? state.anchor.style.setProperty("translate", state.originalTranslate, state.originalTranslatePriority) : state.anchor.style.removeProperty("translate"), (state.shiftY = 0));
+		!state?.anchor || state.originalTranslate === void 0 || (state.originalTranslate ? state.anchor.style.setProperty("translate", state.originalTranslate, state.originalTranslatePriority) : state.anchor.style.removeProperty("translate"), (state.shiftY = 0));
 	}
 	function shiftGuildExchangeAnchor(state, shiftY) {
 		let amount = Math.round(shiftY);
@@ -17720,11 +17353,7 @@ ${preview}`,
 				ownedMarkup =
 					`<div class="current-heading">${escapeHtml3(t6("仓库可兑换前 N 名", "Top owned exchange materials"))}</div>` +
 					owned
-						.map(
-							(option2, index) =>
-								rankRowMarkup(option2, index) +
-								`<div class="ratio">${escapeHtml3(t6("持有", "Owned"))} ${formatExact(option2.owned)} · ${escapeHtml3(t6("可兑换批次", "Available batches"))} ${formatExact(Math.floor(option2.owned / option2.itemCount))}</div>`,
-						)
+						.map((option2, index) => rankRowMarkup(option2, index) + `<div class="ratio">${escapeHtml3(t6("持有", "Owned"))} ${formatExact(option2.owned)} · ${escapeHtml3(t6("可兑换批次", "Available batches"))} ${formatExact(Math.floor(option2.owned / option2.itemCount))}</div>`)
 						.join("");
 			((section.innerHTML = ownedMarkup), advisor.append(section));
 		}
@@ -17733,10 +17362,7 @@ ${preview}`,
 				shortage = () =>
 					Math.max(
 						0,
-						selectedConversion.itemCount * context.batchCount +
-							procurement4.getLockedDetails(selectedConversion.itemHrid, 0).total -
-							procurement4.getInventoryCount(selectedConversion.itemHrid, 0) -
-							procurement4.getCartAllocationSummary(selectedConversion.itemHrid, 0).total,
+						selectedConversion.itemCount * context.batchCount + procurement4.getLockedDetails(selectedConversion.itemHrid, 0).total - procurement4.getInventoryCount(selectedConversion.itemHrid, 0) - procurement4.getCartAllocationSummary(selectedConversion.itemHrid, 0).total,
 					);
 			((button.textContent = shortage() ? t6("加入购物车", "Add to cart") : t6("库存或购物车已足够", "Covered by inventory or cart")),
 				(button.disabled = shortage() <= 0),
@@ -17980,9 +17606,7 @@ ${preview}`,
 			detail = projection.detail,
 			directAction = !!options.directAction,
 			title = directAction ? actionName2(projection.actionHrid, detail) : productName,
-			subtitle = directAction
-				? `${t7("全部期望产物", "All expected outputs")} · ${t7("当前玩家实时配置", "Current player configuration")}`
-				: `${actionName2(projection.actionHrid, detail)} · ${t7("当前玩家实时配置", "Current player configuration")}`;
+			subtitle = directAction ? `${t7("全部期望产物", "All expected outputs")} · ${t7("当前玩家实时配置", "Current player configuration")}` : `${actionName2(projection.actionHrid, detail)} · ${t7("当前玩家实时配置", "Current player configuration")}`;
 		if (
 			((panel.dataset.status = status.className),
 			(panel.innerHTML = `
@@ -17996,10 +17620,7 @@ ${preview}`,
     </header>`),
 			projection.status === "waiting")
 		) {
-			panel.insertAdjacentHTML(
-				"beforeend",
-				`<div class="mwi-profit-state">${t7("正在等待当前角色的装备、技能与茶饮数据，未使用任何默认配置。", "Waiting for this character's equipment, skills, and drink data. No defaults are being used.")}</div>`,
-			);
+			panel.insertAdjacentHTML("beforeend", `<div class="mwi-profit-state">${t7("正在等待当前角色的装备、技能与茶饮数据，未使用任何默认配置。", "Waiting for this character's equipment, skills, and drink data. No defaults are being used.")}</div>`);
 			return;
 		}
 		let inputRows = (projection.inputs ?? []).map((item) => renderItemRow(item, "input")).join(""),
@@ -18063,12 +17684,9 @@ ${preview}`,
 		unpricedByproducts.length && warningParts.push(`${t7("以下副产物没有市场价，已从利润中排除：", "These byproducts have no market price and were excluded: ")}${unpricedByproducts.map(itemName3).join(runtime.config.isZH ? "、" : ", ")}`);
 		let derivedMissingPrices = [...new Set(VALUATION_ROWS.flatMap(({ mode }) => projection.valuations?.[mode]?.derivedMissingPrices ?? []))];
 		derivedMissingPrices.length &&
-			warningParts.push(
-				`${t7("派生期望值仍有内部产物缺价，当前利润只计入已知部分：", "Some contents used by derived expected values are unpriced; profit includes only known contents: ")}${derivedMissingPrices.map(itemName3).join(runtime.config.isZH ? "、" : ", ")}`,
-			);
+			warningParts.push(`${t7("派生期望值仍有内部产物缺价，当前利润只计入已知部分：", "Some contents used by derived expected values are unpriced; profit includes only known contents: ")}${derivedMissingPrices.map(itemName3).join(runtime.config.isZH ? "、" : ", ")}`);
 		let fallbackItemHrids = [...new Set(VALUATION_ROWS.flatMap(({ mode }) => projection.valuations?.[mode]?.fallbackItemHrids ?? []))];
-		(fallbackItemHrids.length &&
-			warningParts.push(`${t7("以下物品缺少所选订单簿价格，已使用市场价值兜底：", "Market value was used where the selected order-book price was unavailable: ")}${fallbackItemHrids.map(itemName3).join(runtime.config.isZH ? "、" : ", ")}`),
+		(fallbackItemHrids.length && warningParts.push(`${t7("以下物品缺少所选订单簿价格，已使用市场价值兜底：", "Market value was used where the selected order-book price was unavailable: ")}${fallbackItemHrids.map(itemName3).join(runtime.config.isZH ? "、" : ", ")}`),
 			warningParts.length && panel.insertAdjacentHTML("beforeend", `<div class="mwi-profit-warning">${escapeHtml4(warningParts.join(runtime.config.isZH ? "；" : "; "))}</div>`));
 	}
 	function renderLootChestDropCell(drop) {
@@ -18191,9 +17809,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			chest.missing.length &&
 				panel.insertAdjacentHTML(
 					"beforeend",
-					`<div class="mwi-profit-warning">${escapeHtml4(
-						`${t7("以下物品缺少所选口径的价格或配方，未计入期望：", "These items lack prices or recipes for the selected mode and were excluded: ")}${chest.missing.map(itemName3).join(runtime.config.isZH ? "、" : ", ")}`,
-					)}</div>`,
+					`<div class="mwi-profit-warning">${escapeHtml4(`${t7("以下物品缺少所选口径的价格或配方，未计入期望：", "These items lack prices or recipes for the selected mode and were excluded: ")}${chest.missing.map(itemName3).join(runtime.config.isZH ? "、" : ", ")}`)}</div>`,
 				));
 	}
 	function clamp2(value, minimum, maximum) {
@@ -18569,9 +18185,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		let value = Number(marketValue),
 			efficiency =
 				Number.isFinite(value) && value > 0
-					? restores
-							.map(({ amount, unit }) => (runtime.config.isZH ? `${numberFormatter2((value * 100) / amount, 0)}金/100${unit}` : `${numberFormatter2((value * 100) / amount, 0)} coins/100${unit}`))
-							.join(runtime.config.isZH ? "，" : ", ")
+					? restores.map(({ amount, unit }) => (runtime.config.isZH ? `${numberFormatter2((value * 100) / amount, 0)}金/100${unit}` : `${numberFormatter2((value * 100) / amount, 0)} coins/100${unit}`)).join(runtime.config.isZH ? "，" : ", ")
 					: "-",
 			label = runtime.config.isZH ? "消耗品性价比：" : "Consumable efficiency: ";
 		return `<div data-mwitools-tooltip-market="true" style="color: ${runtime.config.SCRIPT_COLOR_TOOLTIP};">${label}${efficiency}</div>`;
@@ -18754,9 +18368,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			amount = 0,
 			insertAfterElem = null,
 			amountSpan = tooltip.querySelectorAll("span")[1];
-		amountSpan
-			? ((amount = runtime.api.parseCompactNumber(runtime.api.getOriTextFromElement(amountSpan).split(": ")[1])), (insertAfterElem = amountSpan.parentNode.nextSibling))
-			: (insertAfterElem = tooltip.querySelectorAll("span")[0].parentNode.nextSibling);
+		amountSpan ? ((amount = runtime.api.parseCompactNumber(runtime.api.getOriTextFromElement(amountSpan).split(": ")[1])), (insertAfterElem = amountSpan.parentNode.nextSibling)) : (insertAfterElem = tooltip.querySelectorAll("span")[0].parentNode.nextSibling);
 		let appendHTMLStr = "",
 			marketJson = null,
 			ask = null,
@@ -18981,10 +18593,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 								window,
 								"keydown",
 								(event) => {
-									event.repeat ||
-										(isEditableTarget(event.target) && !isModifierShortcutEvent(event)) ||
-										!runtime.api.matchesTooltipProfitShortcut?.(event) ||
-										((hoverPanelShortcutHeld = !0), requiresHoverPanelShortcut() && showHoverPanelContext());
+									event.repeat || (isEditableTarget(event.target) && !isModifierShortcutEvent(event)) || !runtime.api.matchesTooltipProfitShortcut?.(event) || ((hoverPanelShortcutHeld = !0), requiresHoverPanelShortcut() && showHoverPanelContext());
 								},
 								!0,
 							),
@@ -19025,10 +18634,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 								"pointermove",
 								(event) => {
 									let press = touchHoverPanelPress;
-									!press ||
-										press.pointerId !== event.pointerId ||
-										Math.hypot(event.clientX - press.x, event.clientY - press.y) <= TOUCH_PROFIT_MOVE_TOLERANCE ||
-										(clearTimeout(press.timer), (touchHoverPanelPress = null), (touchHoverPanelAuthorizedUntil = 0));
+									!press || press.pointerId !== event.pointerId || Math.hypot(event.clientX - press.x, event.clientY - press.y) <= TOUCH_PROFIT_MOVE_TOLERANCE || (clearTimeout(press.timer), (touchHoverPanelPress = null), (touchHoverPanelAuthorizedUntil = 0));
 								},
 								!0,
 							));
@@ -19156,9 +18762,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 					for (let level = currentLevel2; level < targetLevel; level++) {
 						let needExpToNextLevel = null;
 						if (!Number.isFinite(runtime.state.initData_levelExperienceTable?.[level + 1])) return null;
-						level === currentLevel2
-							? (needExpToNextLevel = runtime.state.initData_levelExperienceTable[level + 1] - currentExp)
-							: (needExpToNextLevel = runtime.state.initData_levelExperienceTable[level + 1] - runtime.state.initData_levelExperienceTable[level]);
+						level === currentLevel2 ? (needExpToNextLevel = runtime.state.initData_levelExperienceTable[level + 1] - currentExp) : (needExpToNextLevel = runtime.state.initData_levelExperienceTable[level + 1] - runtime.state.initData_levelExperienceTable[level]);
 						let extraLevelEffBuff = (level - currentLevel2) * (1 + Number(efficiencyDetails.skillLevelRatio || 0)) * 0.01,
 							needNumOfActionsToNextLevel = Math.ceil(needExpToNextLevel / exp2);
 						((needTotalNumOfActions += needNumOfActionsToNextLevel), (needTotalTimeSec += (needNumOfActionsToNextLevel / (effBuff2 + extraLevelEffBuff)) * duration2));
@@ -19187,9 +18791,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			};
 			(addNativeStat("expPerHour", runtime.config.isZH ? "经验/小时" : "XP/hour", runtime.api.numberFormatter(Math.round((3600 / duration) * exp * effBuff))),
 				addNativeStat("currentEfficiency", runtime.config.isZH ? "当前效率" : "Efficiency", `+${Number((effBuff - 1) * 100).toFixed(1)}%`),
-				runtime.api.mountProductionModule
-					? runtime.api.mountProductionModule(panel, levelCard, "targetLevel")
-					: (panel.querySelector('div[class*="SkillActionDetail_actionContainer"]') ?? inputElem.parentElement).insertAdjacentElement("afterend", levelCard));
+				runtime.api.mountProductionModule ? runtime.api.mountProductionModule(panel, levelCard, "targetLevel") : (panel.querySelector('div[class*="SkillActionDetail_actionContainer"]') ?? inputElem.parentElement).insertAdjacentElement("afterend", levelCard));
 			let targetLevelEdited = !1,
 				updateTargetLevel = () => {
 					let targetLevel = Number(tillLevelInput.value);
@@ -19209,10 +18811,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			}),
 				updateTargetLevel());
 		}
-		if (
-			((panel.dataset.mwitoolsActionPanel = "true"),
-			(panel.querySelector('div[class*="SkillActionDetail_dropTable"]')?.children.length ?? 0) > 1 && runtime.settings.settingsMap.actionPanel_foragingTotal.isTrue && !runtime.api.shouldSuppressMarketFeatures?.())
-		) {
+		if (((panel.dataset.mwitoolsActionPanel = "true"), (panel.querySelector('div[class*="SkillActionDetail_dropTable"]')?.children.length ?? 0) > 1 && runtime.settings.settingsMap.actionPanel_foragingTotal.isTrue && !runtime.api.shouldSuppressMarketFeatures?.())) {
 			let profitPerHour = runtime.api.projectAction?.(actionHrid, 1)?.valuations?.conservative?.profitPerHour;
 			if (!Number.isFinite(profitPerHour)) return !0;
 			let profitPerDay = 24 * profitPerHour,
@@ -19383,11 +18982,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 							let text = element.style.width;
 							text = Number(text.replace("%", "")).toFixed(2) + "%";
 							let span = document.createElement("span");
-							((span.textContent = text),
-								span.classList.add("insertedSpan"),
-								(span.style.fontSize = "0.875rem"),
-								(span.style.color = runtime.config.SCRIPT_COLOR_MAIN),
-								(element.parentNode.parentNode.querySelector("span.NavigationBar_level__3C7eR").style.width = "auto"));
+							((span.textContent = text), span.classList.add("insertedSpan"), (span.style.fontSize = "0.875rem"), (span.style.color = runtime.config.SCRIPT_COLOR_MAIN), (element.parentNode.parentNode.querySelector("span.NavigationBar_level__3C7eR").style.width = "auto"));
 							let insertParent = element.parentNode.parentNode.children[0];
 							insertParent.insertBefore(span, insertParent.children[1]);
 						}));
@@ -19485,9 +19080,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 						scope.add(() => {
 							(clearActionPanelRetries(),
 								targetLevelSelections.clear(),
-								document
-									.querySelectorAll("#showTotalTime,#quickInputHourButtons,#quickInputCountButtons,#mwi-level-progress,#tillLevel,#expPerHour,#currentEfficiency,#totalProfit,.mwi-native-level-stat,.mwi-production-duration-inline")
-									.forEach((node) => node.remove()),
+								document.querySelectorAll("#showTotalTime,#quickInputHourButtons,#quickInputCountButtons,#mwi-level-progress,#tillLevel,#expPerHour,#currentEfficiency,#totalProfit,.mwi-native-level-stat,.mwi-production-duration-inline").forEach((node) => node.remove()),
 								document.querySelectorAll('[data-mwitools-action-panel="true"]').forEach((panel) => delete panel.dataset.mwitoolsActionPanel));
 						});
 					},
@@ -19514,13 +19107,18 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		}
 		return parts.join(isZH3 ? "" : " ");
 	}
-	function format24HourClock(timestamp2, isZH3 = !0) {
+	function formatQueueDuration(seconds, isZH3 = !0) {
+		if (seconds < 3600) return formatRemainingDuration(seconds, isZH3);
+		let unit = seconds >= 86400 ? 3600 : 60;
+		return formatRemainingDuration(Math.floor(seconds / unit) * unit, isZH3);
+	}
+	function format24HourClock(timestamp2, isZH3 = !0, showSeconds = !0) {
 		return Number.isFinite(timestamp2)
 			? new Intl.DateTimeFormat(isZH3 ? "zh-CN" : "en-US", {
 					hour: "2-digit",
 					hourCycle: "h23",
 					minute: "2-digit",
-					second: "2-digit",
+					second: showSeconds ? "2-digit" : void 0,
 				}).format(new Date(timestamp2))
 			: "—";
 	}
@@ -19532,15 +19130,17 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			toDay = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
 		return Math.round((toDay - fromDay) / 864e5);
 	}
-	function formatRemainingTiming(totalSeconds, finishAt, { isZH: isZH3 = !0, now = Date.now() } = {}) {
-		let duration = formatRemainingDuration(totalSeconds, isZH3);
-		if (!Number.isFinite(finishAt)) return duration;
-		let clock = format24HourClock(finishAt, isZH3),
+	function formatRemainingFinish(finishAt, { isZH: isZH3 = !0, now = Date.now(), showSeconds = !0 } = {}) {
+		if (!Number.isFinite(finishAt)) return "";
+		let clock = format24HourClock(finishAt, isZH3, showSeconds),
 			dayOffset = Math.max(0, calendarDayOffset(now, finishAt)),
 			finish = isZH3 ? `（${clock}）` : ` (${clock})`;
-		if (dayOffset === 0) return `${duration}${finish}`;
+		if (dayOffset === 0) return finish;
 		let offset = isZH3 ? `（+${dayOffset}天）` : ` (+${dayOffset} ${dayOffset === 1 ? "day" : "days"})`;
-		return `${duration}${finish}${offset}`;
+		return `${finish}${offset}`;
+	}
+	function formatRemainingTiming(totalSeconds, finishAt, options = {}) {
+		return formatRemainingDuration(totalSeconds, options.isZH) + formatRemainingFinish(finishAt, options);
 	}
 	var init_time_format = __esm({
 		"src/core/time-format.js"() {},
@@ -19671,11 +19271,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		let bar = (host?.closest?.('[class*="Header_currentAction"]') ?? host?.parentElement)?.querySelector?.('[class*="ProgressBar_progressBar"]');
 		if (!bar) return {};
 		let durationPerAction = Number(bar.style?.getPropertyValue?.("--duration"));
-		if (
-			((!Number.isFinite(durationPerAction) || durationPerAction <= 0) && (durationPerAction = parseProductionDurationSeconds(bar.querySelector('[class*="ProgressBar_text"]')?.textContent)),
-			!Number.isFinite(durationPerAction) || durationPerAction <= 0)
-		)
-			return {};
+		if (((!Number.isFinite(durationPerAction) || durationPerAction <= 0) && (durationPerAction = parseProductionDurationSeconds(bar.querySelector('[class*="ProgressBar_text"]')?.textContent)), !Number.isFinite(durationPerAction) || durationPerAction <= 0)) return {};
 		let active3 = bar.querySelector('[class*="ProgressBar_active"]'),
 			transform = active3 ? (active3.ownerDocument?.defaultView?.getComputedStyle(active3).transform ?? active3.style?.transform) : null,
 			match = String(transform ?? "").match(/^matrix(?:3d)?\(\s*(-?[\d.]+)/),
@@ -19737,9 +19333,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		return foundDurationLabel ? null : fallback;
 	}
 	function clearActionDashboard() {
-		(document.querySelector("#mwi-action-dashboard")?.remove(),
-			document.querySelectorAll(".mwi-action-dashboard-host").forEach((element) => element.classList.remove("mwi-action-dashboard-host")),
-			(enhancementTimingCache = { identity: "", count: null }));
+		(document.querySelector("#mwi-action-dashboard")?.remove(), document.querySelectorAll(".mwi-action-dashboard-host").forEach((element) => element.classList.remove("mwi-action-dashboard-host")), (enhancementTimingCache = { identity: "", count: null }));
 	}
 	function nativeActionText(host) {
 		return [...(host?.childNodes ?? [])]
@@ -19821,13 +19415,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			(root2.style.position = "absolute"));
 		let lastNativeChild = [...host.children].filter((element) => element !== root2 && element.id !== "script_item_warning").at(-1),
 			{ left, availableWidth } = actionDashboardLayout(host, lastNativeChild);
-		((root2.style.left = `${left}px`),
-			root2.style.setProperty("--mwi-action-dashboard-left", `${left}px`),
-			availableWidth > 0 ? root2.style.setProperty("--mwi-action-dashboard-max-width", `${availableWidth}px`) : root2.style.removeProperty("--mwi-action-dashboard-max-width"));
+		((root2.style.left = `${left}px`), root2.style.setProperty("--mwi-action-dashboard-left", `${left}px`), availableWidth > 0 ? root2.style.setProperty("--mwi-action-dashboard-max-width", `${availableWidth}px`) : root2.style.removeProperty("--mwi-action-dashboard-max-width"));
 		let viewportWidth = Number(host.ownerDocument?.defaultView?.innerWidth) || 0;
-		((root2.dataset.compact = String((availableWidth > 0 && availableWidth < 420) || (availableWidth === 0 && viewportWidth > 0 && viewportWidth <= 520))),
-			(root2.dataset.tight = String(availableWidth > 0 && availableWidth < 180)),
-			root2.removeAttribute("title"));
+		((root2.dataset.compact = String((availableWidth > 0 && availableWidth < 420) || (availableWidth === 0 && viewportWidth > 0 && viewportWidth <= 520))), (root2.dataset.tight = String(availableWidth > 0 && availableWidth < 180)), root2.removeAttribute("title"));
 		let primary = root2.querySelector(":scope > .mwi-action-line");
 		primary || ((primary = document.createElement("div")), (primary.className = "mwi-action-line"), root2.append(primary));
 		let currentTime = primary.querySelector(":scope > .mwi-action-time");
@@ -19851,14 +19441,9 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	function shouldScheduleActionUi(records) {
 		return records.some((record) => {
 			let target = mutationElement(record.target);
-			if ([...(record.removedNodes ?? [])].some((node) => node?.nodeType === 1 && (node.matches?.(".mwi-production-extensions") || node.querySelector?.(".mwi-production-extensions"))) && target?.closest?.(ACTION_SURFACE_SELECTOR))
-				return !0;
+			if ([...(record.removedNodes ?? [])].some((node) => node?.nodeType === 1 && (node.matches?.(".mwi-production-extensions") || node.querySelector?.(".mwi-production-extensions"))) && target?.closest?.(ACTION_SURFACE_SELECTOR)) return !0;
 			let changed = [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].filter((node) => node?.nodeType === 1);
-			return isOwnedActionUi(target) || (changed.length && changed.every(isOwnedActionUi))
-				? !1
-				: target?.closest?.(ACTION_SURFACE_SELECTOR)
-					? !0
-					: changed.some((node) => node.matches?.(ACTION_SURFACE_SELECTOR) || node.querySelector?.(ACTION_SURFACE_SELECTOR));
+			return isOwnedActionUi(target) || (changed.length && changed.every(isOwnedActionUi)) ? !1 : target?.closest?.(ACTION_SURFACE_SELECTOR) ? !0 : changed.some((node) => node.matches?.(ACTION_SURFACE_SELECTOR) || node.querySelector?.(ACTION_SURFACE_SELECTOR));
 		});
 	}
 	function shouldSettleActionUi(records) {
@@ -19906,9 +19491,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 					.some((node) => node.matches?.(PRODUCTION_DROPDOWN_SELECTOR) || node.querySelector?.(PRODUCTION_DROPDOWN_SELECTOR) || node.matches?.(ACTION_SURFACE_SELECTOR) || node.querySelector?.(ACTION_SURFACE_SELECTOR))
 				? !0
 				: [...(record.removedNodes ?? [])].some(
-						(node) =>
-							node?.nodeType === 1 &&
-							(node.matches?.(PRODUCTION_RECOVERY_MODULE_SELECTOR) || node.querySelector?.(PRODUCTION_RECOVERY_MODULE_SELECTOR) || node.matches?.(ACTION_SURFACE_SELECTOR) || node.querySelector?.(ACTION_SURFACE_SELECTOR)),
+						(node) => node?.nodeType === 1 && (node.matches?.(PRODUCTION_RECOVERY_MODULE_SELECTOR) || node.querySelector?.(PRODUCTION_RECOVERY_MODULE_SELECTOR) || node.matches?.(ACTION_SURFACE_SELECTOR) || node.querySelector?.(ACTION_SURFACE_SELECTOR)),
 					);
 		});
 	}
@@ -20967,9 +20550,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	function renderItemIcon2(item) {
 		let itemHrid = procurement3.normalizeItemHrid(item.itemHrid),
 			href = getGameSpriteHref("items", itemHrid);
-		return href
-			? `<svg viewBox="0 0 32 32" aria-label="${escapeHtml5(item.name)}"><use href="${escapeHtml5(href)}" xlink:href="${escapeHtml5(href)}"></use></svg>`
-			: `<span class="item-icon-fallback">${escapeHtml5((item.name || "?").trim().charAt(0) || "?")}</span>`;
+		return href ? `<svg viewBox="0 0 32 32" aria-label="${escapeHtml5(item.name)}"><use href="${escapeHtml5(href)}" xlink:href="${escapeHtml5(href)}"></use></svg>` : `<span class="item-icon-fallback">${escapeHtml5((item.name || "?").trim().charAt(0) || "?")}</span>`;
 	}
 	function captureCartScroll(body) {
 		if (!body) return null;
@@ -21041,11 +20622,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		((shadow.querySelector(".head-count").textContent = countLabel), (handle.title = `${t9("购物车（可拖动）", "Shopping cart (drag to move)")} · ${countLabel}`), handle.setAttribute("aria-label", handle.title));
 		let expanded = wideRequested && window.innerWidth > 760,
 			settingsMode = activeTab === "settings";
-		((drawer.dataset.expanded = String(expanded)),
-			(drawer.dataset.tall = String(wideRequested)),
-			(drawer.dataset.market = String(marketVisible || marketSessionActive)),
-			(drawer.dataset.settings = String(settingsMode)),
-			(drawer.inert = !drawerOpen));
+		((drawer.dataset.expanded = String(expanded)), (drawer.dataset.tall = String(wideRequested)), (drawer.dataset.market = String(marketVisible || marketSessionActive)), (drawer.dataset.settings = String(settingsMode)), (drawer.inert = !drawerOpen));
 		let toggle = shadow.querySelector(".expand");
 		((toggle.textContent = wideRequested ? t9("收窄", "Compact") : t9("展开", "Expand")),
 			toggle.setAttribute("aria-pressed", String(wideRequested)),
@@ -21099,12 +20676,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 	}
 	function abandonCartDrag() {
 		let drag = activeCartDrag;
-		drag &&
-			((activeCartDrag = null),
-			(drag.row.dataset.dragging = "false"),
-			window.removeEventListener("pointermove", moveCartDrag, !0),
-			window.removeEventListener("pointerup", stopCartDrag, !0),
-			window.removeEventListener("pointercancel", cancelCartDrag, !0));
+		drag && ((activeCartDrag = null), (drag.row.dataset.dragging = "false"), window.removeEventListener("pointermove", moveCartDrag, !0), window.removeEventListener("pointerup", stopCartDrag, !0), window.removeEventListener("pointercancel", cancelCartDrag, !0));
 	}
 	function finishCartDrag(cancelled = !1) {
 		if (activeCartDrag) {
@@ -21281,9 +20853,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			ownedNode = row.querySelector(".owned");
 		((ownedNode.title = exactNumber(owned)), (ownedNode.textContent = `${t9("库存", "Stock")} ${formatNumber4(owned)}`));
 		let priceNode = row.querySelector(".price");
-		((priceNode.hidden = !pricesEnabled || !item.quantity),
-			(priceNode.title = price > 0 ? exactNumber(price * item.quantity) : "—"),
-			(priceNode.textContent = price > 0 ? t9("小计 ", "Total ") + formatNumber4(price * item.quantity) : t9("暂无报价", "No quote")));
+		((priceNode.hidden = !pricesEnabled || !item.quantity), (priceNode.title = price > 0 ? exactNumber(price * item.quantity) : "—"), (priceNode.textContent = price > 0 ? t9("小计 ", "Total ") + formatNumber4(price * item.quantity) : t9("暂无报价", "No quote")));
 		let unit = row.querySelector(".unit-price");
 		((unit.hidden = !pricesEnabled || !(price > 0)), (unit.textContent = t9("单价 ", "Unit ") + formatNumber4(price)), (unit.title = exactNumber(price)));
 		let thresholdWrap = row.querySelector(".threshold-wrap");
@@ -21321,10 +20891,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		if (!items.length) {
 			(activeCartDrag && finishCartDrag(!0), body.replaceChildren());
 			let empty = document.createElement("div");
-			((empty.className = "empty"),
-				(empty.textContent = t9("暂无待购物品。添加物品，或从计划中汇总缺料。", "No pending items. Add an item or plan a production goal.")),
-				body.append(empty),
-				(prepareFooter("empty").textContent = footerSummary()));
+			((empty.className = "empty"), (empty.textContent = t9("暂无待购物品。添加物品，或从计划中汇总缺料。", "No pending items. Add an item or plan a production goal.")), body.append(empty), (prepareFooter("empty").textContent = footerSummary()));
 			return;
 		}
 		body.querySelector(".empty")?.remove();
@@ -21416,15 +20983,11 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		let rows2 = new Map([...body.children].map((row) => [row.dataset.planId, row]));
 		for (let [index, plan] of plans2.entries()) {
 			let row = rows2.get(plan.id);
-			(row || ((row = document.createElement("article")), (row.className = "plan-row"), (row.dataset.planId = plan.id), (row.innerHTML = PLAN_ROW_HTML)),
-				rows2.delete(plan.id),
-				body.children[index] !== row && body.insertBefore(row, body.children[index] ?? null));
+			(row || ((row = document.createElement("article")), (row.className = "plan-row"), (row.dataset.planId = plan.id), (row.innerHTML = PLAN_ROW_HTML)), rows2.delete(plan.id), body.children[index] !== row && body.insertBefore(row, body.children[index] ?? null));
 			let completed = plan.status === "completed",
 				materials = Object.keys(plan.materials ?? {}).length,
 				percent = plan.targetCount ? Math.min(100, (plan.progress / plan.targetCount) * 100) : 0;
-			((row.querySelector(".plan-title").textContent = plan.name),
-				(row.querySelector(".plan-status").textContent = completed ? t9("已完成", "Completed") : t9("进行中", "Active")),
-				(row.querySelector(".progress span").style.width = `${percent}%`));
+			((row.querySelector(".plan-title").textContent = plan.name), (row.querySelector(".plan-status").textContent = completed ? t9("已完成", "Completed") : t9("进行中", "Active")), (row.querySelector(".progress span").style.width = `${percent}%`));
 			let [progress, count] = row.querySelectorAll(".plan-meta span");
 			((progress.textContent = `${formatNumber4(plan.progress)} / ${formatNumber4(plan.targetCount)}`), (count.textContent = `${materials} ${materialNoun(materials)}`));
 			let [edit, toggle, remove] = row.querySelectorAll("button");
@@ -21877,8 +21440,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 			let host = button.parentElement;
 			(button.remove(), host?.classList.remove("mwi-procurement-refresh-host"), host?.classList.remove("mwi-procurement-refresh-position-anchor"));
 		}
-		for (let host of document.querySelectorAll(".mwi-procurement-refresh-host"))
-			host !== keepHost && !host.querySelector(`#${PRODUCTION_REFRESH_ID}`) && (host.classList.remove("mwi-procurement-refresh-host"), host.classList.remove("mwi-procurement-refresh-position-anchor"));
+		for (let host of document.querySelectorAll(".mwi-procurement-refresh-host")) host !== keepHost && !host.querySelector(`#${PRODUCTION_REFRESH_ID}`) && (host.classList.remove("mwi-procurement-refresh-host"), host.classList.remove("mwi-procurement-refresh-position-anchor"));
 	}
 	function resolveInventoryRefreshHost(panel) {
 		if (!panel) return null;
@@ -21891,9 +21453,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 		}
 		let nestedModal = panel.closest?.('[class*="Modal_modalContainer"]')?.querySelector?.(':scope > [class*="Modal_modal__"]:not([class*="Modal_modalContainer"])');
 		if (nestedModal) return { host: nestedModal, sourcePanel: panel };
-		let modalPanel = [...document.querySelectorAll('[class*="Modal_modalContainer"] div[class*="SkillActionDetail_regularComponent"],[class*="Modal_modalContainer"] div[class*="SkillActionDetail_skillActionDetail"]')].find(
-				(candidate) => !isHiddenActionElement2(candidate),
-			),
+		let modalPanel = [...document.querySelectorAll('[class*="Modal_modalContainer"] div[class*="SkillActionDetail_regularComponent"],[class*="Modal_modalContainer"] div[class*="SkillActionDetail_skillActionDetail"]')].find((candidate) => !isHiddenActionElement2(candidate)),
 			activeModal = modalPanel?.closest?.('[class*="Modal_modal__"]:not([class*="Modal_modalContainer"])');
 		return activeModal ? { host: activeModal, sourcePanel: modalPanel } : null;
 	}
@@ -21984,9 +21544,7 @@ ${t7("概率", "Chance")}: ${chance} · ${t7("数量", "Count")}: ${countRange} 
 				(state.textContent = t9("请选择生产数量", "Enter a production quantity")),
 				summary2.append(state),
 				root3.append(summary2),
-				runtime.api.mountProductionModule
-					? runtime.api.mountProductionModule(context.panel, root3, "shortage")
-					: (context.panel.querySelector('div[class*="SkillActionDetail_actionContainer"]') ?? context.input.parentElement).insertAdjacentElement("afterend", root3),
+				runtime.api.mountProductionModule ? runtime.api.mountProductionModule(context.panel, root3, "shortage") : (context.panel.querySelector('div[class*="SkillActionDetail_actionContainer"]') ?? context.input.parentElement).insertAdjacentElement("afterend", root3),
 				ensureInventoryRefreshButton(context.panel));
 			return;
 		}
@@ -22053,11 +21611,7 @@ ${locks}`
 		let chainModeInput = null;
 		if (hasSelectableChain) {
 			let chainMode = document.createElement("label");
-			((chainMode.className = "mwi-procurement-chain-mode"),
-				(chainModeInput = document.createElement("input")),
-				(chainModeInput.type = "checkbox"),
-				chainModeInput.setAttribute("role", "switch"),
-				chainModeInput.setAttribute("aria-label", t9("所选链条", "Selected chain")));
+			((chainMode.className = "mwi-procurement-chain-mode"), (chainModeInput = document.createElement("input")), (chainModeInput.type = "checkbox"), chainModeInput.setAttribute("role", "switch"), chainModeInput.setAttribute("aria-label", t9("所选链条", "Selected chain")));
 			let chainModeLabel = document.createElement("span");
 			((chainModeLabel.textContent = t9("所选链条", "Selected chain")), chainMode.append(chainModeInput, chainModeLabel), summary.append(summaryState, chainMode));
 		} else summary.append(summaryState);
@@ -22074,9 +21628,7 @@ ${locks}`
 				let scopedMaterials = selectedMaterials(),
 					missing = scopedMaterials.filter((material) => material.purchasable && material.shortage > 0),
 					addable = scopedMaterials.filter((material) => material.purchasable && material.addableShortage > 0);
-				((summaryState.innerHTML = missing.length
-					? `${t9("缺少", "Missing")} <strong>${missing.length}</strong> ${materialNoun(missing.length)} · ${t9("建议准备已包含安全余量", "Suggested amounts include a safety margin")}`
-					: t9("材料充足", "Materials ready")),
+				((summaryState.innerHTML = missing.length ? `${t9("缺少", "Missing")} <strong>${missing.length}</strong> ${materialNoun(missing.length)} · ${t9("建议准备已包含安全余量", "Suggested amounts include a safety margin")}` : t9("材料充足", "Materials ready")),
 					(root2.hidden = !!(!missing.length && runtime.settings.get("hideReadyProductionShortage"))),
 					createGoal
 						? ((add.disabled = !!(chainModeInput?.checked && !stageInputs.some((input) => input.checked))), (add.textContent = t9("加入计划", "Add to plan")))
@@ -22120,9 +21672,7 @@ ${locks}`
 			list.className = "mwi-procurement-chain-list";
 			for (let stage of chain.stages) {
 				let row = document.createElement("label");
-				((row.className = "mwi-procurement-chain-stage"),
-					(row.innerHTML = `<input type="checkbox" checked data-action="${escapeHtml5(stage.actionHrid)}"><span>${escapeHtml5(stage.name)}</span><span>×${formatNumber4(stage.count)}</span>`),
-					list.append(row));
+				((row.className = "mwi-procurement-chain-stage"), (row.innerHTML = `<input type="checkbox" checked data-action="${escapeHtml5(stage.actionHrid)}"><span>${escapeHtml5(stage.name)}</span><span>×${formatNumber4(stage.count)}</span>`), list.append(row));
 			}
 			let presets = document.createElement("div");
 			presets.className = "mwi-procurement-chain-presets";
@@ -22165,10 +21715,7 @@ ${locks}`
 		if (characterId != null && procurement3.activeCharacterId != null && String(characterId) !== String(procurement3.activeCharacterId)) return null;
 		let source = state.characterItemMap,
 			values;
-		return (
-			Array.isArray(source) ? (values = source) : typeof source?.values == "function" ? (values = [...source.values()]) : (values = Object.values(source ?? {})),
-			values.filter((item) => item?.itemHrid && Number(item.count) > 0).map((item) => ({ ...item }))
-		);
+		return (Array.isArray(source) ? (values = source) : typeof source?.values == "function" ? (values = [...source.values()]) : (values = Object.values(source ?? {})), values.filter((item) => item?.itemHrid && Number(item.count) > 0).map((item) => ({ ...item })));
 	}
 	function resolveLiveCharacterItems(panel) {
 		let fiber = findReactFiber(panel),
@@ -22185,8 +21732,7 @@ ${locks}`
 				candidate && typeof candidate == "object" && fibers.push(candidate);
 			};
 		(pushFiber(root2?._reactRootContainer?.current), pushFiber(root2?._reactRootContainer?._internalRoot?.current));
-		for (let element of [root2, document.body])
-			for (let key of Object.getOwnPropertyNames(element ?? {})) (key.startsWith("__reactContainer") || key.startsWith("__reactFiber") || key.startsWith("__reactInternalInstance")) && pushFiber(element[key]);
+		for (let element of [root2, document.body]) for (let key of Object.getOwnPropertyNames(element ?? {})) (key.startsWith("__reactContainer") || key.startsWith("__reactFiber") || key.startsWith("__reactInternalInstance")) && pushFiber(element[key]);
 		let seen = /* @__PURE__ */ new Set();
 		for (; fibers.length && seen.size < 5e4;) {
 			let candidate = fibers.pop();
@@ -22289,14 +21835,7 @@ ${locks}`
 			}),
 			houseGoal = resolveHouseTarget(modal, requirements),
 			existingGoal = houseGoal && runtime.api.planning?.getGoals().find((goal) => goal.kind === "house" && goal.targetHrid === houseGoal.targetHrid),
-			signature = JSON.stringify([
-				"housing",
-				houseGoal,
-				existingGoal?.enabled,
-				existingGoal?.target,
-				runtime.config.isZH,
-				materials.map((material) => [material.itemHrid, material.suggested, material.owned, material.shortage, material.addableShortage]),
-			]);
+			signature = JSON.stringify(["housing", houseGoal, existingGoal?.enabled, existingGoal?.target, runtime.config.isZH, materials.map((material) => [material.itemHrid, material.suggested, material.owned, material.shortage, material.addableShortage])]);
 		if (signature === lastProductionSignature && modal.querySelector(`#${PRODUCTION_ID}`)) return;
 		(document.getElementById(PRODUCTION_ID)?.remove(), (lastProductionSignature = signature));
 		let root2 = document.createElement("section");
@@ -22321,9 +21860,7 @@ ${locks}`
 					return;
 				}
 				let result = procurement3.addRequirementsToCart(materials, "housing");
-				(showToast(result.added ? t9(`已加入 ${result.added} 种材料`, `Added ${result.added} ${materialNoun(result.added)}`) : t9("没有新的缺料", "No new shortages")),
-					(lastProductionSignature = ""),
-					globalThis.queueMicrotask(() => renderHouseProcurement(modal)));
+				(showToast(result.added ? t9(`已加入 ${result.added} 种材料`, `Added ${result.added} ${materialNoun(result.added)}`) : t9("没有新的缺料", "No new shortages")), (lastProductionSignature = ""), globalThis.queueMicrotask(() => renderHouseProcurement(modal)));
 			}),
 			root2.append(add),
 			(modal.querySelector('[class*="HousePanel_buttonContainer"]') ?? modal.querySelector('[class*="HousePanel_upgradeButton"]') ?? modal.lastElementChild)?.insertAdjacentElement("beforebegin", root2));
@@ -22336,8 +21873,7 @@ ${locks}`
 				fiber && typeof fiber == "object" && !fibers.includes(fiber) && fibers.push(fiber);
 			};
 		(pushFiber(root2?._reactRootContainer?.current), pushFiber(root2?._reactRootContainer?._internalRoot?.current));
-		for (let element of [root2, document.body])
-			for (let key of Object.getOwnPropertyNames(element ?? {})) (key.startsWith("__reactContainer") || key.startsWith("__reactFiber") || key.startsWith("__reactInternalInstance")) && pushFiber(element[key]);
+		for (let element of [root2, document.body]) for (let key of Object.getOwnPropertyNames(element ?? {})) (key.startsWith("__reactContainer") || key.startsWith("__reactFiber") || key.startsWith("__reactInternalInstance")) && pushFiber(element[key]);
 		let seen = /* @__PURE__ */ new Set(),
 			fallback = null;
 		for (; fibers.length && seen.size < 5e4;) {
@@ -22441,11 +21977,7 @@ ${locks}`
 			} catch (error) {
 				lastError = error;
 			}
-		return (
-			console.warn(runtime.config.isZH ? "[MWITools] 无法在市场中打开购物清单物品。" : "[MWITools] Failed to open the shopping-list item in the marketplace.", lastError),
-			showToast(t9("市场跳转失败", "Marketplace navigation failed")),
-			!1
-		);
+		return (console.warn(runtime.config.isZH ? "[MWITools] 无法在市场中打开购物清单物品。" : "[MWITools] Failed to open the shopping-list item in the marketplace.", lastError), showToast(t9("市场跳转失败", "Marketplace navigation failed")), !1);
 	}
 	function findMarketPanel() {
 		let visible2 = [...document.querySelectorAll('[class*="MarketplacePanel_marketplacePanel"]')].filter((candidate) => candidate.getClientRects().length);
@@ -22554,10 +22086,7 @@ ${locks}`
 		let detectedCurrent = detectMarketItem(panel),
 			current = currentMarketTarget || detectedCurrent,
 			currentKey = procurement3.itemKey(current, currentMarketLevel),
-			rows2 = [
-				...items.map((item) => ({ ...item, done: !1 })),
-				...[...marketSessionDone.values()].filter((done) => !items.some((item) => procurement3.itemKey(item.itemHrid, item.enhancementLevel) === procurement3.itemKey(done.itemHrid, done.enhancementLevel))),
-			],
+			rows2 = [...items.map((item) => ({ ...item, done: !1 })), ...[...marketSessionDone.values()].filter((done) => !items.some((item) => procurement3.itemKey(item.itemHrid, item.enhancementLevel) === procurement3.itemKey(done.itemHrid, done.enhancementLevel)))],
 			nav = document.getElementById(MARKET_NAV_ID);
 		nav || ((nav = document.createElement("div")), (nav.id = MARKET_NAV_ID), document.body.appendChild(nav));
 		let progressText = t9(`待购 ${items.length}`, `${items.length} pending`),
@@ -22664,11 +22193,7 @@ ${locks}`
 	}
 	function subscribeProcurement(scope) {
 		let rerender = ({ reason, added, plans: plans2 } = {}) => {
-			(!drawerOpen && reason === "add" && Number(added) > 0 && procurement3.getSettings().autoExpandOnAddEnabled && ((drawerOpen = !0), (activeTab = "cart")),
-				renderShell(),
-				plans2 && (lastProductionSignature = ""),
-				renderProductionProcurement(),
-				updateMarketUi());
+			(!drawerOpen && reason === "add" && Number(added) > 0 && procurement3.getSettings().autoExpandOnAddEnabled && ((drawerOpen = !0), (activeTab = "cart")), renderShell(), plans2 && (lastProductionSignature = ""), renderProductionProcurement(), updateMarketUi());
 		};
 		(scope.add(procurement3.on("cart:change", rerender)),
 			scope.add(procurement3.on("plan:change", rerender)),
@@ -22701,10 +22226,7 @@ ${locks}`
 					}),
 						isCurrentMarketItem(item) && (fulfilledNextKey = nextItemKey || ""));
 					let next = pendingItems().find((candidate) => procurement3.itemKey(candidate.itemHrid, candidate.enhancementLevel) === nextItemKey) ?? pendingItems().at(0);
-					(showToast(
-						next ? t9(`${procurement3.resolveItemName(item.itemHrid)} 已补齐，下一项：${next.name}`, `${procurement3.resolveItemName(item.itemHrid)} fulfilled. Next: ${next.name}`) : t9("购物清单已全部补齐", "Shopping list fulfilled"),
-					),
-						updateMarketUi());
+					(showToast(next ? t9(`${procurement3.resolveItemName(item.itemHrid)} 已补齐，下一项：${next.name}`, `${procurement3.resolveItemName(item.itemHrid)} fulfilled. Next: ${next.name}`) : t9("购物清单已全部补齐", "Shopping list fulfilled")), updateMarketUi());
 				}),
 			),
 			scope.add(
@@ -22894,9 +22416,7 @@ ${locks}`
 											changed = [...record.addedNodes, ...record.removedNodes].filter((node) => node?.nodeType === 1);
 										return [...record.removedNodes].some(
 											(node) =>
-												node?.nodeType === 1 &&
-												(node.matches?.(`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`) ||
-													node.querySelector?.(`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`)),
+												node?.nodeType === 1 && (node.matches?.(`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`) || node.querySelector?.(`#${PRODUCTION_ID},.mwi-production-quick-inputs,#mwi-production-summary,#mwi-level-progress`)),
 										) ||
 											changed.some(
 												(node) =>
@@ -23036,11 +22556,7 @@ ${locks}`
 	}
 	function localizeStep(step, index) {
 		let output = localizedItem(step.outputHrid);
-		return step.kind === "shop"
-			? `${index + 1}. ${t10("商店购买", "Buy from shop")}「${output}」`
-			: step.kind === "craft"
-				? `${index + 1}. ${t10("制造", "Craft")}「${output}」`
-				: `${index + 1}. ${t10("升级", "Upgrade")}「${localizedItem(step.inputHrid)}」→「${output}」`;
+		return step.kind === "shop" ? `${index + 1}. ${t10("商店购买", "Buy from shop")}「${output}」` : step.kind === "craft" ? `${index + 1}. ${t10("制造", "Craft")}「${output}」` : `${index + 1}. ${t10("升级", "Upgrade")}「${localizedItem(step.inputHrid)}」→「${output}」`;
 	}
 	function createButton(text, kind, handler) {
 		let button = document.createElement("button");
@@ -23059,9 +22575,7 @@ ${locks}`
 		document.querySelector(`.${DETAIL_CLASS}`)?.remove();
 	}
 	function trainWindow(panel) {
-		return (
-			panel?.closest?.('[class*="Modal_modalContainer"]')?.querySelector(':scope > [class*="Modal_modal"]:not([class*="Modal_modalContainer"])') ?? panel?.closest?.('[class*="Modal_modal"]:not([class*="Modal_modalContainer"])') ?? null
-		);
+		return panel?.closest?.('[class*="Modal_modalContainer"]')?.querySelector(':scope > [class*="Modal_modal"]:not([class*="Modal_modalContainer"])') ?? panel?.closest?.('[class*="Modal_modal"]:not([class*="Modal_modalContainer"])') ?? null;
 	}
 	function setTrainWindowWide(panel, wide) {
 		trainWindow(panel)?.classList.toggle(WIDE_WINDOW_CLASS, !!wide);
@@ -23100,10 +22614,7 @@ ${locks}`
 				label.textContent = `${index === currentIndex ? "▶ " : "　"}${localizeStep(step, index)}`;
 				let count = document.createElement("span");
 				if (
-					((count.className = "mwi-train-detail-count"),
-					(count.textContent = Number.isFinite(step.count) ? `× ${runtime.api.formatExactNumber?.(step.count) ?? step.count}` : t10("保持当前次数", "Keep current count")),
-					row.append(label, count),
-					index === plan.steps.length - 1)
+					((count.className = "mwi-train-detail-count"), (count.textContent = Number.isFinite(step.count) ? `× ${runtime.api.formatExactNumber?.(step.count) ?? step.count}` : t10("保持当前次数", "Keep current count")), row.append(label, count), index === plan.steps.length - 1)
 				) {
 					let terminal = document.createElement("span");
 					((terminal.className = "mwi-train-detail-terminal"), (terminal.textContent = t10("终点", "Final")), row.appendChild(terminal));
@@ -23195,13 +22706,7 @@ ${locks}`
 			skill = String(actionHrid).match(/^\/actions\/([^/]+)\//)?.[1];
 		if (clickActionCard(actionHrid)) return !0;
 		let navigation = [...document.querySelectorAll('[class*="NavigationBar_navigationLink"],button,a,[data-target]')].find((candidate) => {
-			let identity2 = [
-				candidate.getAttribute("data-target"),
-				candidate.getAttribute("href"),
-				candidate.getAttribute("aria-label"),
-				candidate.id,
-				...[...(candidate.querySelectorAll?.("use") ?? [])].map((use) => use.getAttribute("href") ?? use.getAttribute("xlink:href") ?? ""),
-			]
+			let identity2 = [candidate.getAttribute("data-target"), candidate.getAttribute("href"), candidate.getAttribute("aria-label"), candidate.id, ...[...(candidate.querySelectorAll?.("use") ?? [])].map((use) => use.getAttribute("href") ?? use.getAttribute("xlink:href") ?? "")]
 				.filter(Boolean)
 				.join(" ")
 				.toLowerCase();
@@ -23493,9 +22998,7 @@ ${locks}`
 			});
 		}
 		let stops = runtime.api.trainPlanning.unifiedTrainStops(steps);
-		return stops.length
-			? startTrain({ unified: !0, steps: stops }, options)
-			: (stopUnifiedTrain(), showToast2(steps.length ? t10("所需制作已在游戏队列中", "All planned actions are already queued") : t10("暂无需要制作的步骤", "There are no production steps to queue")), !1);
+		return stops.length ? startTrain({ unified: !0, steps: stops }, options) : (stopUnifiedTrain(), showToast2(steps.length ? t10("所需制作已在游戏队列中", "All planned actions are already queued") : t10("暂无需要制作的步骤", "There are no production steps to queue")), !1);
 	}
 	function sameStop(a, b) {
 		return a.actionHrid === b.actionHrid && a.shopHrid === b.shopHrid;
@@ -23676,18 +23179,7 @@ ${locks}`
 			controls?.remove();
 			return;
 		}
-		let signature = JSON.stringify([
-			!!activeTrain,
-			activeTrain?.index ?? -1,
-			plan.steps.length,
-			runningStep?.kind ?? "",
-			activeTrain?.autoCartEnabled ?? !1,
-			activeTrain?.unified ?? !1,
-			resume,
-			plan?.hasExplicitCount !== !1,
-			context.actionHrid,
-			runtime.config.isZH,
-		]);
+		let signature = JSON.stringify([!!activeTrain, activeTrain?.index ?? -1, plan.steps.length, runningStep?.kind ?? "", activeTrain?.autoCartEnabled ?? !1, activeTrain?.unified ?? !1, resume, plan?.hasExplicitCount !== !1, context.actionHrid, runtime.config.isZH]);
 		if (controls?.dataset.signature !== signature) {
 			if (
 				(controls?.remove(),
@@ -23721,17 +23213,9 @@ ${locks}`
 				let cart2 = createButton(runningStep.kind === "shop" ? t10("本步无需加购", "No cart items") : t10("🛒 本步加购", "🛒 Add step shortages"), "cart", () => addCurrentTrainStepToCart(context));
 				((cart2.disabled = runningStep.kind === "shop"),
 					controls.appendChild(cart2),
-					controls.appendChild(
-						createButton(`🛑 ${activeTrain.unified ? t10("停止火车", "Stop train") : t10("取消火车", "Cancel train")} (${activeTrain.index + 1}/${activeTrain.steps.length})`, "cancel", () =>
-							cancelTrain(t10("用户取消", "Cancelled by user")),
-						),
-					));
+					controls.appendChild(createButton(`🛑 ${activeTrain.unified ? t10("停止火车", "Stop train") : t10("取消火车", "Cancel train")} (${activeTrain.index + 1}/${activeTrain.steps.length})`, "cancel", () => cancelTrain(t10("用户取消", "Cancelled by user")))));
 			} else {
-				let start3 = createButton(
-					resume ? t10("🚂 继续火车", "🚂 Resume train") : `🚂 ${t10("开始火车", "Start train")} (${plan.steps.length === 1 ? t10("单站计划", "Single stop") : `${plan.steps.length}${t10("步", " stops")}`})`,
-					"start",
-					() => startFromProduction(context),
-				);
+				let start3 = createButton(resume ? t10("🚂 继续火车", "🚂 Resume train") : `🚂 ${t10("开始火车", "Start train")} (${plan.steps.length === 1 ? t10("单站计划", "Single stop") : `${plan.steps.length}${t10("步", " stops")}`})`, "start", () => startFromProduction(context));
 				((start3.disabled = !resume && plan.hasExplicitCount === !1), start3.disabled && (start3.title = t10("请先填写生产数量", "Enter a production count first")), controls.appendChild(start3));
 			}
 			host.appendChild(controls);
@@ -23792,16 +23276,7 @@ ${locks}`
 					(BUTTONS_SELECTOR = '[class*="SkillActionDetail_buttonsContainer"]'),
 					(TRAIN_TIMEOUT_MS = 6e4),
 					(QUEUE_CONFIRMATION_TIMEOUT_MS = 15e3),
-					(ACTION_NAVIGATION_HANDLERS = [
-						"handleGoToActionTypeDetail",
-						"handleClickActionTypeDetail",
-						"handleGoToActionType",
-						"handleSelectActionType",
-						"handleGoToActionDetail",
-						"handleSelectAction",
-						"handleClickAction",
-						"handleGoToAction",
-					]),
+					(ACTION_NAVIGATION_HANDLERS = ["handleGoToActionTypeDetail", "handleClickActionTypeDetail", "handleGoToActionType", "handleSelectActionType", "handleGoToActionDetail", "handleSelectAction", "handleClickAction", "handleGoToAction"]),
 					(activeTrain = null),
 					(scanScheduler = createFrameScheduler(scan)),
 					(navigationRequestId = 0));
@@ -24034,11 +23509,7 @@ ${locks}`
 			let target = targetElement(record);
 			if (ignored && target?.closest?.(ignored)) return !1;
 			let changedNodes = [...(record.addedNodes ?? []), ...(record.removedNodes ?? [])].filter((node) => node?.nodeType === 1);
-			return ignored && changedNodes.length && changedNodes.every((node) => node.matches?.(ignored) || node.closest?.(ignored))
-				? !1
-				: target?.closest?.(selector)
-					? !0
-					: changedNodes.some((node) => node.matches?.(selector) || node.querySelector?.(selector));
+			return ignored && changedNodes.length && changedNodes.every((node) => node.matches?.(ignored) || node.closest?.(ignored)) ? !1 : target?.closest?.(selector) ? !0 : changedNodes.some((node) => node.matches?.(selector) || node.querySelector?.(selector));
 		});
 	}
 	function lostTaskDecoration(records, selector) {
@@ -24197,8 +23668,7 @@ ${locks}`
 					(monsters = hasDungeonSpawns ? fightMonsterHrids([dungeonInfo.randomSpawnInfoMap, dungeonInfo.fixedSpawnsMap]) : /* @__PURE__ */ new Set()));
 			} else monsters = fightMonsterHrids(detail?.combatZoneInfo?.fightInfo);
 			for (let monsterHrid of monsters)
-				(combatByMonster.has(monsterHrid) || combatByMonster.set(monsterHrid, detail),
-					detail?.combatZoneInfo?.isDungeon && (dungeonsByMonster.has(monsterHrid) || dungeonsByMonster.set(monsterHrid, []), dungeonsByMonster.get(monsterHrid).push(detail)));
+				(combatByMonster.has(monsterHrid) || combatByMonster.set(monsterHrid, detail), detail?.combatZoneInfo?.isDungeon && (dungeonsByMonster.has(monsterHrid) || dungeonsByMonster.set(monsterHrid, []), dungeonsByMonster.get(monsterHrid).push(detail)));
 		}
 		return (
 			(cachedTaskActionIndexMap = actionMap),
@@ -24659,8 +24129,7 @@ ${locks}`
 			let id2 = taskId(tasks[index]),
 				existingSlot = Number(card.dataset.mwitoolsOriginalIndex),
 				slot = Number.isInteger(existingSlot) ? existingSlot : void 0;
-			if ((slot === void 0 && id2 && (slot = knownSlotByTaskId.get(id2)), slot === void 0 && replacementSlots.length && (slot = replacementSlots.shift()), slot === void 0 || usedSlots.has(slot)))
-				for (slot = 0; usedSlots.has(slot);) slot += 1;
+			if ((slot === void 0 && id2 && (slot = knownSlotByTaskId.get(id2)), slot === void 0 && replacementSlots.length && (slot = replacementSlots.shift()), slot === void 0 || usedSlots.has(slot))) for (slot = 0; usedSlots.has(slot);) slot += 1;
 			usedSlots.add(slot);
 			let slotValue = String(slot);
 			card.dataset.mwitoolsOriginalIndex !== slotValue && (card.dataset.mwitoolsOriginalIndex = slotValue);
@@ -24689,11 +24158,7 @@ ${locks}`
 			let slot = Number(card.dataset.mwitoolsOriginalIndex ?? index);
 			activeIds.add(id2);
 			let previousId = pageTaskIds.get(slot);
-			(enteredNewTaskPage || !previousId
-				? freshIds.has(id2) && pageNewTaskIds.add(id2)
-				: previousId && previousId !== id2
-					? (freshIds.has(id2) && pageNewTaskIds.add(id2), pendingResetSlots.delete(slot))
-					: freshIds.has(id2) && pageNewTaskIds.add(id2),
+			(enteredNewTaskPage || !previousId ? freshIds.has(id2) && pageNewTaskIds.add(id2) : previousId && previousId !== id2 ? (freshIds.has(id2) && pageNewTaskIds.add(id2), pendingResetSlots.delete(slot)) : freshIds.has(id2) && pageNewTaskIds.add(id2),
 				pageTaskIds.set(slot, id2),
 				card.dataset.mwitoolsTaskId !== id2 && (card.dataset.mwitoolsTaskId = id2));
 		});
@@ -24869,11 +24334,7 @@ ${locks}`
 	function syncTaskFilterPressedIndicators(root2 = document) {
 		for (let button of root2.querySelectorAll?.(".mwi-task-filter") ?? []) {
 			let { filterKind: kind, filterValue: value } = button.dataset;
-			kind === "profession"
-				? updatePressedState(button, activeProfessionFilters.has(value))
-				: kind === "combat"
-					? updatePressedState(button, combatFilterEnabled)
-					: kind === "dungeon" && updatePressedState(button, activeDungeonFilters.has(value));
+			kind === "profession" ? updatePressedState(button, activeProfessionFilters.has(value)) : kind === "combat" ? updatePressedState(button, combatFilterEnabled) : kind === "dungeon" && updatePressedState(button, activeDungeonFilters.has(value));
 		}
 	}
 	function wireTaskFilterLongPress(button, onLongPress, { holdMs = TASK_FILTER_LOCK_HOLD_MS, feedbackDelayMs = TASK_FILTER_LOCK_FEEDBACK_DELAY_MS, moveTolerance = TASK_FILTER_LOCK_MOVE_TOLERANCE } = {}) {
@@ -25087,10 +24548,7 @@ ${locks}`
 							fallback: "◆",
 							onLongPress: () => toggleTaskFilterLock("dungeon", dungeon.actionHrid),
 							onClick: () => {
-								(activeDungeonFilters.has(dungeon.actionHrid) ? activeDungeonFilters.delete(dungeon.actionHrid) : activeDungeonFilters.add(dungeon.actionHrid),
-									syncTaskFilterPressedIndicators(),
-									(lastTaskRenderSignature = ""),
-									renderTasks());
+								(activeDungeonFilters.has(dungeon.actionHrid) ? activeDungeonFilters.delete(dungeon.actionHrid) : activeDungeonFilters.add(dungeon.actionHrid), syncTaskFilterPressedIndicators(), (lastTaskRenderSignature = ""), renderTasks());
 							},
 						}),
 					);
@@ -25339,10 +24797,7 @@ ${locks}`
 		let toast = document.createElement("div");
 		((toast.className = "mwi-task-merge-toast"),
 			toast.setAttribute("role", "status"),
-			(toast.textContent = t11(
-				`已合并 ${pending2.taskCount} 个同动作任务，共 ${runtime.api.formatExactNumber(pending2.count)} 次。`,
-				`Merged ${pending2.taskCount} matching tasks for ${runtime.api.formatExactNumber(pending2.count)} actions.`,
-			)),
+			(toast.textContent = t11(`已合并 ${pending2.taskCount} 个同动作任务，共 ${runtime.api.formatExactNumber(pending2.count)} 次。`, `Merged ${pending2.taskCount} matching tasks for ${runtime.api.formatExactNumber(pending2.count)} actions.`)),
 			document.body.append(toast),
 			setTimeout(() => toast.remove(), 3200)?.unref?.());
 	}
@@ -25439,8 +24894,7 @@ ${locks}`
 	}
 	function cleanupClosedRerollContexts(containers) {
 		let liveContainers = new Set(containers);
-		for (let context of [...rerollContextsBySlot.values()])
-			!context.optionsSeen || !context.container || (context.container.isConnected && liveContainers.has(context.container)) || clearRerollContext(context, { cancelled: !context.confirmed });
+		for (let context of [...rerollContextsBySlot.values()]) !context.optionsSeen || !context.container || (context.container.isConnected && liveContainers.has(context.container)) || clearRerollContext(context, { cancelled: !context.confirmed });
 	}
 	function hasUnconfirmedRerollContext() {
 		return [...rerollContextsBySlot.values()].some((context) => context.optionsSeen && !context.confirmed);
@@ -25504,14 +24958,7 @@ ${locks}`
 		return [...settings2, ...rows2].join("");
 	}
 	function renderTasks({ forceSort = !1, allowReusedPositional = !0 } = {}) {
-		if (
-			(ensureTaskFilterLockState(),
-			runtime.settings.get("taskStatistics") || clearTaskFilterLocks(),
-			syncTaskRerollLocks(),
-			repairRangedWayIdleRerollButtons(),
-			document.querySelector(REROLL_OPTIONS_SELECTOR) && hasUnconfirmedRerollContext())
-		)
-			return !0;
+		if ((ensureTaskFilterLockState(), runtime.settings.get("taskStatistics") || clearTaskFilterLocks(), syncTaskRerollLocks(), repairRangedWayIdleRerollButtons(), document.querySelector(REROLL_OPTIONS_SELECTOR) && hasUnconfirmedRerollContext())) return !0;
 		let cards = [...document.querySelectorAll(TASK_SELECTOR)];
 		if (!cards.length)
 			return (
@@ -25571,8 +25018,7 @@ ${locks}`
 			sameCards = cards.length === lastRenderedCards.length && cards.every((card, index) => card === lastRenderedCards[index]),
 			actionDetails = runtime.state.initData_actionDetailMap,
 			actionCategories = runtime.state.initData_actionCategoryDetailMap;
-		if (!enteredNewTaskPage && !forceSort && sameCards && actionDetails === lastActionDetails && actionCategories === lastActionCategories && signature === lastTaskRenderSignature && cardEntries.every(({ card }) => taskIconMatches(card)))
-			return (applyPendingMerge(), !0);
+		if (!enteredNewTaskPage && !forceSort && sameCards && actionDetails === lastActionDetails && actionCategories === lastActionCategories && signature === lastTaskRenderSignature && cardEntries.every(({ card }) => taskIconMatches(card))) return (applyPendingMerge(), !0);
 		((originalCards = [...cards]),
 			originalCards.forEach((card, index) => {
 				"mwitoolsOriginalOrder" in card.dataset || (card.dataset.mwitoolsOriginalOrder = card.style.order);
@@ -26219,8 +25665,7 @@ ${locks}`
 			},
 			rootElement = document.getElementById("root");
 		(push(rootElement?._reactRootContainer?.current), push(rootElement?._reactRootContainer?._internalRoot?.current));
-		for (let element of [rootElement, document.body])
-			for (let key of Object.getOwnPropertyNames(element ?? {})) (key.startsWith("__reactContainer") || key.startsWith("__reactFiber") || key.startsWith("__reactInternalInstance")) && push(element[key]);
+		for (let element of [rootElement, document.body]) for (let key of Object.getOwnPropertyNames(element ?? {})) (key.startsWith("__reactContainer") || key.startsWith("__reactFiber") || key.startsWith("__reactInternalInstance")) && push(element[key]);
 		let seen = /* @__PURE__ */ new Set();
 		for (; roots.length && seen.size < 5e4;) {
 			let fiber = roots.pop();
@@ -26577,11 +26022,7 @@ ${locks}`
 			target = Number(targetValues.get(itemHrid) ?? defaultTarget);
 		(Number.isInteger(target) || (target = defaultTarget), String(input.value) !== String(target) && (input.value = String(target)), targetValues.set(itemHrid, target));
 		let exact = runtime.api.formatExactNumber ?? ((value) => String(value));
-		(setPanelText(
-			panel,
-			".mwi-book-state",
-			data.isLearned ? t13(`当前 Lv.${data.level} · 总经验 ${exact(data.experience, 0)}`, `Current Lv.${data.level} · total XP ${exact(data.experience, 0)}`) : t13("当前：未学习", "Current: not learned"),
-		),
+		(setPanelText(panel, ".mwi-book-state", data.isLearned ? t13(`当前 Lv.${data.level} · 总经验 ${exact(data.experience, 0)}`, `Current Lv.${data.level} · total XP ${exact(data.experience, 0)}`) : t13("当前：未学习", "Current: not learned")),
 			setPanelText(panel, ".mwi-book-per-book", t13(`每本增加 ${exact(data.experienceGain, 0)} 经验`, `${exact(data.experienceGain, 0)} XP per book`)));
 		let requirement = calculateAbilityBookRequirement({
 			isLearned: data.isLearned,
@@ -26609,10 +26050,7 @@ ${locks}`
 				books === 0
 					? t13("参考购买成本：0", "Reference purchase cost: 0")
 					: ask > 0
-						? t13(
-								`参考购买成本：${runtime.api.numberFormatter(books * ask)}（最低出售价 ${runtime.api.numberFormatter(ask)}/本）`,
-								`Reference purchase cost: ${runtime.api.numberFormatter(books * ask)} (best ask ${runtime.api.numberFormatter(ask)}/book)`,
-							)
+						? t13(`参考购买成本：${runtime.api.numberFormatter(books * ask)}（最低出售价 ${runtime.api.numberFormatter(ask)}/本）`, `Reference purchase cost: ${runtime.api.numberFormatter(books * ask)} (best ask ${runtime.api.numberFormatter(ask)}/book)`)
 						: t13("参考购买成本：暂无出售价", "Reference purchase cost: no ask price")),
 			setPanelText(panel, ".mwi-book-cost", costText),
 			updateCartButton(panel, itemHrid, requirement));
@@ -26679,8 +26117,7 @@ ${locks}`
 							},
 							observer = new MutationObserver(schedule2);
 						scope.observer(observer, document.body, { childList: !0, subtree: !0 });
-						for (let type of ["init_client_data", "init_character_data", "abilities_updated", "character_abilities_updated", "action_completed", "market_item_values_updated", "market_item_order_books_updated"])
-							scope.add(runtime.onMessage(type, schedule2));
+						for (let type of ["init_client_data", "init_character_data", "abilities_updated", "character_abilities_updated", "action_completed", "market_item_values_updated", "market_item_order_books_updated"]) scope.add(runtime.onMessage(type, schedule2));
 						for (let type of ["cart:change", "inventory:change"]) {
 							let unsubscribe = runtime.api.procurement?.on?.(type, schedule2);
 							typeof unsubscribe == "function" && scope.add(unsubscribe);
@@ -26737,8 +26174,7 @@ ${locks}`
 								.reduce((sum, entry) => sum + Number(entry.count || 0), 0),
 						submit = () => {
 							if (!pending2 || !runtime.settings.get("inventoryLootDoubleClick") || String(runtime.state.currentCharacterId) !== String(characterId)) return stop();
-							pending2.element.isConnected ||
-								(pending2.element = [...document.querySelectorAll('[class*="Inventory_items"] [class*="Item_itemContainer"]')].find((element) => nativeLootItem(element, pending2.itemHrid)?.props.hash === pending2.hash));
+							pending2.element.isConnected || (pending2.element = [...document.querySelectorAll('[class*="Inventory_items"] [class*="Item_itemContainer"]')].find((element) => nativeLootItem(element, pending2.itemHrid)?.props.hash === pending2.hash));
 							let native2 = nativeLootItem(pending2.element, pending2.itemHrid);
 							if (!native2 || native2.instance?.canOpen?.() === !1) return stop();
 							let count = Math.min(pending2.remaining, lootOpenCount(native2.props, pending2.detail, runtime.state.initData_characterItems ?? []));
@@ -26777,13 +26213,7 @@ ${locks}`
 								let native2 = nativeLootItem(item),
 									itemHrid = native2?.props.itemHrid || resolveEntityFromElement("item", item),
 									detail = runtime.state.initData_itemDetailMap?.[itemHrid];
-								if (
-									detail?.categoryHrid !== "/item_categories/loot" ||
-									(event.preventDefault(), event.stopImmediatePropagation(), pending2) ||
-									!native2 ||
-									native2.instance?.canOpen?.() === !1 ||
-									!lootOpenCount(native2.props, detail, runtime.state.initData_characterItems ?? [])
-								)
+								if (detail?.categoryHrid !== "/item_categories/loot" || (event.preventDefault(), event.stopImmediatePropagation(), pending2) || !native2 || native2.instance?.canOpen?.() === !1 || !lootOpenCount(native2.props, detail, runtime.state.initData_characterItems ?? []))
 									return;
 								let availableProps = {
 										...native2.props,
@@ -26874,6 +26304,7 @@ ${locks}`
 									"火车｜共用的自制步骤会合并，先做前置材料。停止引导会保留目标、进度和已排队的行动。",
 									"购物车｜可搜索并单独加购物品，设置制作后要保留的库存。跳转市场会预填合计数量，购买仍需自己确认。",
 									"购物车布局｜每件物品用两行显示名称、库存、待买数量和小计。点待买数量可编辑常备和额外购买量。",
+									"行动队列｜长名称和次数不再撑宽菜单。每项耗时和总时间最多显示两级单位，满一小时省略秒，满一天省略分和秒。悬停可查看完整内容。",
 									"制作｜修改次数时，同配方旧项目预留的材料仍算作可用库存。修复部分材料在库存更新时漏算的问题。",
 									"图标｜跟随当前游戏使用的图标文件，修复星座精华等新物品图标空白的问题。",
 									"资产｜背包里的新品在收到首个有效报价后即可计价。缺少报价和其他估值时，部分可交易成品按完整配方成本估算。星座代币遵循地下城代币设置。",
@@ -26887,6 +26318,7 @@ ${locks}`
 									"Train · Shared crafting steps run once, before the items that need them. Stopping guidance keeps your goals, progress and queued actions.",
 									"Cart · Search for items to buy separately and set the stock to keep after crafting. The market fills in the total quantity and waits for your confirmation.",
 									"Cart layout · Each row shows the item, stock, quantity to buy and subtotal. Select the quantity to edit extra purchases or minimum stock.",
+									"Action queue · Long names and counts no longer widen the menu. Each duration and the total show at most two units, dropping seconds after an hour and minutes after a day. Hover for full details.",
 									"Crafting · When editing a quantity, materials reserved for the same recipe remain available in the preview. Fixed missing stacks after inventory updates.",
 									"Icons · The panel now uses the active game’s icon file so Constellation Essence and other new items appear correctly.",
 									"Assets · Inventory picks up a new item’s first valid quote. Tradable products with no other valuation can use a complete recipe cost. Constellation Tokens follow the dungeon token setting.",
@@ -27291,11 +26723,7 @@ ${locks}`
 		let totalLevel = findHeaderTotalLevel(documentRef);
 		if (!totalLevel?.parentElement) return null;
 		let host = documentRef.getElementById(HEADER_TOOLS_ID);
-		return (
-			host || ((host = documentRef.createElement("div")), (host.id = HEADER_TOOLS_ID)),
-			(host.parentElement !== totalLevel.parentElement || host.previousElementSibling !== totalLevel) && totalLevel.insertAdjacentElement("afterend", host),
-			host
-		);
+		return (host || ((host = documentRef.createElement("div")), (host.id = HEADER_TOOLS_ID)), (host.parentElement !== totalLevel.parentElement || host.previousElementSibling !== totalLevel) && totalLevel.insertAdjacentElement("afterend", host), host);
 	}
 	function removeHeaderToolsHostIfEmpty(documentRef = document) {
 		let host = documentRef.getElementById(HEADER_TOOLS_ID);
@@ -27430,13 +26858,7 @@ ${locks}`
 								dot = makeElement("span", "mwi-opinion-dot");
 							((dot.hidden = !0), button.append(icon2, label, dot), this.scope.event(button, "click", () => this.open()));
 						}
-						return (
-							(this.launcher = button),
-							(button.querySelector(".mwi-opinion-label").textContent = "MWITools"),
-							(button.parentElement !== host || button !== host.lastElementChild) && host.append(button),
-							this.updateUnreadIndicator(),
-							button
-						);
+						return ((this.launcher = button), (button.querySelector(".mwi-opinion-label").textContent = "MWITools"), (button.parentElement !== host || button !== host.lastElementChild) && host.append(button), this.updateUnreadIndicator(), button);
 					}
 					findTotalLevel() {
 						return findHeaderTotalLevel();
@@ -27672,8 +27094,7 @@ ${locks}`
 							let messageList = makeElement("div", "mwi-feedback-messages");
 							for (let message of item.messages ?? []) {
 								let box = makeElement("div", `mwi-feedback-message ${message.actor}`);
-								(box.append(makeElement("strong", "", message.actor === "admin" ? t15("管理员", "Admin") : t15("我", "Me")), makeElement("div", "mwi-feedback-copy", message.body), makeElement("time", "", formatTime(message.createdAt))),
-									messageList.append(box));
+								(box.append(makeElement("strong", "", message.actor === "admin" ? t15("管理员", "Admin") : t15("我", "Me")), makeElement("div", "mwi-feedback-copy", message.body), makeElement("time", "", formatTime(message.createdAt))), messageList.append(box));
 							}
 							if ((messageList.childElementCount || messageList.append(makeElement("div", "mwi-feedback-card-meta", t15("暂无留言", "No messages"))), messages2.append(messageList), detail.append(messages2), item.status !== "closed")) {
 								let actions = makeElement("div", "mwi-feedback-actions"),
@@ -27791,10 +27212,7 @@ ${locks}`
 							(records) => {
 								records.some((record) =>
 									[...record.addedNodes, ...record.removedNodes].some(
-										(node) =>
-											node?.nodeType === 1 &&
-											!node.matches?.("#mwitools-feedback-root,#mwitools-feedback-button") &&
-											(node.matches?.('[class*="Header_totalLevel"],[class*="totalLevel"]') || node.querySelector?.('[class*="Header_totalLevel"],[class*="totalLevel"]')),
+										(node) => node?.nodeType === 1 && !node.matches?.("#mwitools-feedback-root,#mwitools-feedback-button") && (node.matches?.('[class*="Header_totalLevel"],[class*="totalLevel"]') || node.querySelector?.('[class*="Header_totalLevel"],[class*="totalLevel"]')),
 									),
 								) && ensureScheduler.schedule();
 							},
@@ -27885,9 +27303,7 @@ ${locks}`
 			tryTimes++;
 			let elem = document.querySelector(".BattlePanel_gainedExp__3SaCa")?.parentElement;
 			if (elem) {
-				elem
-					.querySelectorAll('[data-mwitools-battle-summary="true"],#script_battleNumbers,#script_totalIncome,#script_averageIncome,#script_totalIncomeDay,#script_avgRawCoinHour,#script_totalSkillsExp,#script_averageSkillsExp')
-					.forEach((node) => node.remove());
+				elem.querySelectorAll('[data-mwitools-battle-summary="true"],#script_battleNumbers,#script_totalIncome,#script_averageIncome,#script_totalIncomeDay,#script_avgRawCoinHour,#script_totalSkillsExp,#script_averageSkillsExp').forEach((node) => node.remove());
 				let appendSummary = (id2, html) => {
 						let row = document.createElement("div");
 						return ((row.id = id2), (row.dataset.mwitoolsBattleSummary = "true"), (row.style.color = runtime.config.SCRIPT_COLOR_MAIN), (row.innerHTML = html), elem.append(row), row);
@@ -27903,11 +27319,7 @@ ${locks}`
 						appendSummary("script_battleNumbers", `${runtime.config.isZH ? "每小时战斗: " : "Encounters/hour: "}${efficiencyPerHour}${runtime.config.isZH ? " 次" : ""}`);
 					}
 				}
-				if (
-					!suppressMarket &&
-					marketJson &&
-					(appendSummary("script_totalIncome", `${runtime.config.isZH ? "总收获: " : "Total revenue: "}${runtime.api.numberFormatter(totalPriceAsk)} / ${runtime.api.numberFormatter(totalPriceAskBid)}`), battleDurationSec)
-				) {
+				if (!suppressMarket && marketJson && (appendSummary("script_totalIncome", `${runtime.config.isZH ? "总收获: " : "Total revenue: "}${runtime.api.numberFormatter(totalPriceAsk)} / ${runtime.api.numberFormatter(totalPriceAskBid)}`), battleDurationSec)) {
 					let hours = battleDurationSec / 3600;
 					(appendSummary("script_averageIncome", `${runtime.config.isZH ? "每小时收获: " : "Revenue/hour: "}${runtime.api.numberFormatter(totalPriceAsk / hours)} / ${runtime.api.numberFormatter(totalPriceAskBid / hours)}`),
 						appendSummary("script_totalIncomeDay", `${runtime.config.isZH ? "每天收获: " : "Revenue/day: "}${runtime.api.numberFormatter((totalPriceAsk / hours) * 24)} / ${runtime.api.numberFormatter((totalPriceAskBid / hours) * 24)}`),
@@ -27931,10 +27343,7 @@ ${locks}`
 						].forEach((skill) => {
 							let expGained = message.unit.totalSkillExperienceMap?.[skill.skillHrid];
 							expGained &&
-								appendSummary(
-									`script_${skill.skillHrid.split("/").at(-1)}ExpHour`,
-									`${runtime.config.isZH ? "每小时" : ""}${runtime.config.isZH ? skill.zhName : skill.enName}${runtime.config.isZH ? "经验: " : " exp/hour: "}${runtime.api.numberFormatter(expGained / hours)}`,
-								);
+								appendSummary(`script_${skill.skillHrid.split("/").at(-1)}ExpHour`, `${runtime.config.isZH ? "每小时" : ""}${runtime.config.isZH ? skill.zhName : skill.enName}${runtime.config.isZH ? "经验: " : " exp/hour: "}${runtime.api.numberFormatter(expGained / hours)}`);
 						}));
 				} else console.error(runtime.config.isZH ? "[MWITools] 战斗时长无效，无法显示平均经验。" : "[MWITools] Battle duration is invalid; average XP cannot be displayed.");
 			} else tryTimes <= 10 ? setTimeout(findElem, 200) : console.error(runtime.config.isZH ? "[MWITools] 重试 10 次后仍未找到战斗总结。" : "[MWITools] Battle summary was not found after 10 attempts.");
@@ -28138,9 +27547,7 @@ ${locks}`
 				for (let requirement of levelRequirements) if (requirement.skillHrid.includes(type2)) return !0;
 			})),
 			onlyShowItemsSkillReq === "all" && (isRequired = !0),
-			itemLevel >= onlyShowItemsAboveLevel && itemLevel < onlyShowItemsBelowLevel && isType && isRequired
-				? restoreMarketCard(div)
-				: (Object.hasOwn(div.dataset, "mwitoolsFilterDisplay") || (div.dataset.mwitoolsFilterDisplay = div.style.display), (div.style.display = "none")));
+			itemLevel >= onlyShowItemsAboveLevel && itemLevel < onlyShowItemsBelowLevel && isType && isRequired ? restoreMarketCard(div) : (Object.hasOwn(div.dataset, "mwitoolsFilterDisplay") || (div.dataset.mwitoolsFilterDisplay = div.style.display), (div.style.display = "none")));
 	}
 	function handleTaskCard() {
 		let taskNameDivs = document.querySelectorAll('div[class*="RandomTask_randomTask"] div[class*="RandomTask_name"]');
@@ -28168,10 +27575,7 @@ ${locks}`
 						break;
 					}
 					let fightInfo = action.combatZoneInfo?.fightInfo;
-					if (
-						fightInfo?.battlesPerBoss === 10 &&
-						fightInfo.bossSpawns?.some(({ combatMonsterHrid }) => combatMonsterHrid === actionHrid.replaceAll("/actions/combat/", "/monsters/") || combatMonsterHrid === "/monsters/" + monsterName.toLowerCase().replaceAll(" ", "_"))
-					) {
+					if (fightInfo?.battlesPerBoss === 10 && fightInfo.bossSpawns?.some(({ combatMonsterHrid }) => combatMonsterHrid === actionHrid.replaceAll("/actions/combat/", "/monsters/") || combatMonsterHrid === "/monsters/" + monsterName.toLowerCase().replaceAll(" ", "_"))) {
 						actionObj = action;
 						break;
 					}
@@ -28320,14 +27724,7 @@ ${locks}`
 	// src/features/navigation-action-queue.js
 	function createMinorNavigationLink(label, onClick) {
 		let div = document.createElement("div");
-		return (
-			div.setAttribute("class", "NavigationBar_minorNavigationLink__31K7Y"),
-			(div.dataset.mwitoolsExternalLink = "true"),
-			(div.style.color = runtime.config.SCRIPT_COLOR_MAIN),
-			(div.textContent = label),
-			div.addEventListener("click", onClick),
-			div
-		);
+		return (div.setAttribute("class", "NavigationBar_minorNavigationLink__31K7Y"), (div.dataset.mwitoolsExternalLink = "true"), (div.style.color = runtime.config.SCRIPT_COLOR_MAIN), (div.textContent = label), div.addEventListener("click", onClick), div);
 	}
 	function add3rdPartyLinks() {
 		if (!runtime.settings.get("ThirdPartyLinks")) return;
@@ -28349,6 +27746,9 @@ ${locks}`
 			: (activeQueue.frameId !== null && (globalThis.cancelAnimationFrame ?? clearTimeout)(activeQueue.frameId),
 				clearTimeout(activeQueue.retryId),
 				activeQueue.observer.disconnect(),
+				activeQueue.menu.querySelectorAll("[data-mwi-queue-title]").forEach((node) => {
+					(node.title === node.dataset.mwiQueueTitle && node.removeAttribute("title"), delete node.dataset.mwiQueueTitle);
+				}),
 				activeQueue.menu.classList.remove("mwi-adaptive-queue"),
 				(activeQueue = null),
 				!0);
@@ -28389,22 +27789,63 @@ ${locks}`
 			observer.observe(listDiv, { childList: !0 }),
 			handleActionQueueMenueCalculateTime(added) || scheduleActionQueueRefresh());
 	}
-	function handleActionQueueMenueCalculateTime(added) {
-		if ((added.classList.add("mwi-adaptive-queue"), !document.getElementById("mwi-adaptive-queue-style"))) {
+	function applyQueueLayout(menu) {
+		if ((menu.classList.add("mwi-adaptive-queue"), !document.getElementById("mwi-adaptive-queue-style"))) {
 			let style = document.createElement("style");
 			((style.id = "mwi-adaptive-queue-style"),
 				(style.textContent = `
-      .mwi-adaptive-queue{width:max-content!important;min-width:min(280px,100%)!important;max-width:min(100%,calc(100vw - 24px))!important;box-sizing:border-box}
-      .mwi-adaptive-queue .QueuedActions_action__r3HlD{min-width:0;flex-wrap:nowrap}
+      div.mwi-adaptive-queue,.mwi-adaptive-queue + #script_queueTotalTime{
+        box-sizing:border-box;width:min(21.5rem,calc(100vw - 3rem));min-width:0;max-width:100%
+      }
+      .mwi-adaptive-queue .QueuedActions_actions__2Lur6{min-width:0;container-type:inline-size}
+      .mwi-adaptive-queue .QueuedActions_actions__2Lur6 .QueuedActions_action__r3HlD{
+        min-width:0;flex-wrap:nowrap;gap:.4rem;padding:.25rem 0
+      }
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD>button,
+      .mwi-adaptive-queue [class*=QueuedActions_dragHandle],
+      .mwi-adaptive-queue [class*=QueuedActions_text]>:not(span:last-child){flex:none}
       .mwi-adaptive-queue .QueuedActions_action__r3HlD>button:last-of-type{order:1}
-      .mwi-adaptive-queue .script_actionTime{max-width:50%;font-size:.875em}
-      .mwi-adaptive-queue .script_actionTime,.mwi-adaptive-queue [class*=QueuedActions_text]>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .mwi-adaptive-queue [class*=QueuedActions_actionText]{flex:1 1 0;min-width:0}
+      .mwi-adaptive-queue .script_actionTime{
+        flex:0 1 auto;max-width:38%;font-size:.875em;text-align:right;font-variant-numeric:tabular-nums
+      }
+      .mwi-adaptive-queue .QueuedActions_action__r3HlD>button:nth-of-type(3)~.script_actionTime{max-width:32%}
+      .mwi-adaptive-queue .script_actionTime>span{display:block}
+      .mwi-adaptive-queue [class*=QueuedActions_actionText]>div,
+      .mwi-adaptive-queue [class*=QueuedActions_text]>span:last-child,
+      .mwi-adaptive-queue .script_actionTime,.mwi-adaptive-queue .script_actionTime>span,
+      .mwi-adaptive-queue + #script_queueTotalTime{
+        min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+      }
+      .mwi-adaptive-queue + #script_queueTotalTime{text-align:center;margin-top:.35rem}
+      @container (max-width:19.5rem){
+        .mwi-adaptive-queue .QueuedActions_actions__2Lur6 .QueuedActions_action__r3HlD{
+          flex-wrap:wrap;column-gap:.3rem;row-gap:0
+        }
+        .mwi-adaptive-queue .QueuedActions_actions__2Lur6 .QueuedActions_action__r3HlD>.script_actionTime:not(.mwi-queue-infinite){
+          order:2;flex:0 0 100%;max-width:100%;text-align:center
+        }
+        .mwi-adaptive-queue .script_actionTime>span{display:inline;padding-left:.4em}
+      }
     `),
 				document.head.append(style));
 		}
-		added.querySelectorAll("[class*=QueuedActions_text]>span:last-child").forEach((node) => {
-			node.title = node.textContent;
+		menu.querySelectorAll("[class*=QueuedActions_text]>span:last-child, [class*=QueuedActions_actionText]>div:not([class*=QueuedActions_text])").forEach((node) => {
+			(node.hasAttribute("title") && node.title !== node.dataset.mwiQueueTitle) || (node.title !== node.textContent && (node.title = node.dataset.mwiQueueTitle = node.textContent));
 		});
+	}
+	function queueTiming(seconds, finishAt, isZH3, now) {
+		let duration = formatQueueDuration(seconds, isZH3),
+			finish = formatRemainingFinish(finishAt, {
+				isZH: isZH3,
+				now,
+				showSeconds: seconds < 3600,
+			}),
+			title = seconds < 3600 ? duration + finish : formatRemainingTiming(seconds, finishAt, { isZH: isZH3, now });
+		return { duration, finish, title };
+	}
+	function handleActionQueueMenueCalculateTime(added) {
+		applyQueueLayout(added);
 		let rows2 = added.querySelectorAll("div.QueuedActions_action__r3HlD"),
 			actions = orderCharacterActions(runtime.state.currentActionsHridList),
 			{ isZH: isZH3 } = runtime.config;
@@ -28418,39 +27859,42 @@ ${locks}`
 				actionHrid = String(actionObj.actionHrid ?? ""),
 				count = runtime.api.getActionRemainingCount(actionObj),
 				isInfinite = !Number.isFinite(count) || actionHrid.includes("/combat/"),
-				totalTimeSec = runtime.api.projectActionTiming?.(
-					actionObj,
-					isInfinite ? 1 / 0 : count,
-					index === 0 && !isInfinite ? runtime.api.getLiveActionTiming?.(document.querySelector('div[class*="Header_actionName"]'), actionObj) : void 0,
-				)?.totalSeconds,
+				totalTimeSec = runtime.api.projectActionTiming?.(actionObj, isInfinite ? 1 / 0 : count, index === 0 && !isInfinite ? runtime.api.getLiveActionTiming?.(document.querySelector('div[class*="Header_actionName"]'), actionObj) : void 0)?.totalSeconds,
 				unavailable = !Number.isFinite(totalTimeSec);
 			if ((priorBlock || (isInfinite || unavailable ? (blockedBy = isInfinite ? "infinite" : "unavailable") : (prefixSeconds += totalTimeSec)), queuedRow)) {
 				let output = queuedRow.querySelector("div.script_actionTime") ?? document.createElement("div");
-				((output.className = "script_actionTime"), (output.style.color = runtime.config.SCRIPT_COLOR_MAIN));
-				let estimate;
-				if (isInfinite) estimate = "∞";
-				else if (unavailable) estimate = isZH3 ? "无法预计" : "Unavailable";
+				((output.className = isInfinite ? "script_actionTime mwi-queue-infinite" : "script_actionTime"), (output.style.color = runtime.config.SCRIPT_COLOR_MAIN));
+				let duration,
+					finish = "",
+					title;
+				if (isInfinite) duration = "∞";
+				else if (unavailable) duration = isZH3 ? "无法预计" : "Unavailable";
 				else if (priorBlock) {
-					let duration = formatRemainingDuration(totalTimeSec, isZH3),
-						reason = priorBlock === "infinite" ? (isZH3 ? "前序动作无限" : "an earlier action is infinite") : isZH3 ? "前序动作无法预计" : "an earlier estimate is unavailable";
-					estimate = isZH3 ? `${duration}（完成时间未知：${reason}）` : `${duration} (finish time unknown: ${reason})`;
-				} else estimate = formatRemainingTiming(totalTimeSec, now + prefixSeconds * 1e3, { isZH: isZH3, now });
-				(output.textContent !== estimate && (output.textContent = output.title = estimate), output.parentElement !== queuedRow && queuedRow.append(output));
+					duration = formatQueueDuration(totalTimeSec, isZH3);
+					let reason = priorBlock === "infinite" ? (isZH3 ? "前序动作无限" : "an earlier action is infinite") : isZH3 ? "前序动作无法预计" : "an earlier estimate is unavailable";
+					((finish = isZH3 ? "完成时间未知" : "Finish unknown"), (title = formatRemainingDuration(totalTimeSec, isZH3) + (isZH3 ? `（${finish}：${reason}）` : ` (finish time unknown: ${reason})`)));
+				} else ({ duration, finish, title } = queueTiming(totalTimeSec, now + prefixSeconds * 1e3, isZH3, now));
+				let estimate = title ?? duration;
+				if ((output.title !== estimate || output.textContent !== duration + finish) && ((output.title = estimate), output.setAttribute("aria-label", estimate), (output.textContent = duration), finish)) {
+					let line = document.createElement("span");
+					((line.textContent = finish), output.append(line));
+				}
+				output.parentElement !== queuedRow && queuedRow.append(output);
 			}
 		}
 		let currentTotal = added.parentElement?.querySelector(":scope > div#script_queueTotalTime"),
 			total = currentTotal ?? document.createElement("div");
 		((total.id = "script_queueTotalTime"), (total.style.color = runtime.config.SCRIPT_COLOR_MAIN));
 		let blockedText = blockedBy === "infinite" ? "∞" : isZH3 ? "无法预计" : "Unavailable",
-			totalText = blockedBy
-				? prefixSeconds > 0
-					? `${formatRemainingDuration(prefixSeconds, isZH3)} + ${blockedText}`
-					: blockedText
-				: formatRemainingTiming(prefixSeconds, now + prefixSeconds * 1e3, {
-						isZH: isZH3,
-						now,
-					});
-		return ((total.textContent = `${isZH3 ? "总时间：" : "Total time: "}${totalText}`), currentTotal || added.insertAdjacentElement("afterend", total), !0);
+			label = isZH3 ? "总时间：" : "Total time: ";
+		if (blockedBy) {
+			let suffix = prefixSeconds > 0 ? " + " + blockedText : blockedText;
+			((total.textContent = label + (prefixSeconds > 0 ? formatQueueDuration(prefixSeconds, isZH3) : "") + suffix), (total.title = label + (prefixSeconds > 0 ? formatRemainingDuration(prefixSeconds, isZH3) : "") + suffix));
+		} else {
+			let { duration, finish, title } = queueTiming(prefixSeconds, now + prefixSeconds * 1e3, isZH3, now);
+			((total.textContent = label + duration + finish), (total.title = label + title));
+		}
+		return (currentTotal || added.insertAdjacentElement("afterend", total), !0);
 	}
 	function actionQueueMenuFromNode(node) {
 		return node?.nodeType !== 1 ? null : node.matches?.(ACTION_QUEUE_MENU_SELECTOR) ? node : (node.querySelector?.(ACTION_QUEUE_MENU_SELECTOR) ?? null);
@@ -28872,9 +28316,7 @@ ${locks}`
 	}
 	function refinementRecipe(itemHrid, baseItemHrid, actionDetailMap) {
 		if (itemHrid === baseItemHrid) return { actionHrid: "", inputItems: [] };
-		let match = (actionDetailMap instanceof Map ? [...actionDetailMap.entries()] : Object.entries(actionDetailMap ?? {})).find(
-			([, detail]) => detail?.upgradeItemHrid === baseItemHrid && detail?.outputItems?.some((output) => output.itemHrid === itemHrid),
-		);
+		let match = (actionDetailMap instanceof Map ? [...actionDetailMap.entries()] : Object.entries(actionDetailMap ?? {})).find(([, detail]) => detail?.upgradeItemHrid === baseItemHrid && detail?.outputItems?.some((output) => output.itemHrid === itemHrid));
 		if (!match) return null;
 		let [fallbackHrid, action] = match;
 		return {
@@ -29013,11 +28455,7 @@ ${locks}`
 					let flow = flowTable.philosopher[philosopherStartLevel][protectLevel];
 					if (!flow || flow.baseItemCount < -EPSILON2 || (flow.protectionCount > EPSILON2 && !protectionPrice)) continue;
 					let totalCost =
-						flow.baseItemCount * basePrice +
-						flow.totalActions * (materialCostPerAction + ultraTeaCostPerAction) +
-						(flow.totalActions - flow.mirrorCount) * blessedTeaCostPerNormalAction +
-						flow.protectionCount * protectionPrice +
-						flow.mirrorCount * philosopherMirrorPrice;
+						flow.baseItemCount * basePrice + flow.totalActions * (materialCostPerAction + ultraTeaCostPerAction) + (flow.totalActions - flow.mirrorCount) * blessedTeaCostPerNormalAction + flow.protectionCount * protectionPrice + flow.mirrorCount * philosopherMirrorPrice;
 					(!best || totalCost < best.totalCost) &&
 						(best = {
 							mode: "philosopher",
@@ -29210,9 +28648,7 @@ ${locks}`
 			? ((placement = "left"), (left = anchorRect.left - panelRect.width - PANEL_GAP3))
 			: roomRight < panelRect.width + PANEL_GAP3 &&
 				roomLeft < panelRect.width + PANEL_GAP3 &&
-				(roomBelow >= panelRect.height + PANEL_GAP3 || roomBelow >= roomAbove
-					? ((placement = "bottom"), (left = anchorRect.left), (top = anchorRect.bottom + PANEL_GAP3))
-					: ((placement = "top"), (left = anchorRect.left), (top = anchorRect.top - panelRect.height - PANEL_GAP3))),
+				(roomBelow >= panelRect.height + PANEL_GAP3 || roomBelow >= roomAbove ? ((placement = "bottom"), (left = anchorRect.left), (top = anchorRect.bottom + PANEL_GAP3)) : ((placement = "top"), (left = anchorRect.left), (top = anchorRect.top - panelRect.height - PANEL_GAP3))),
 			(left = Math.min(Math.max(VIEWPORT_MARGIN3, left), viewportWidth - panelRect.width - VIEWPORT_MARGIN3)),
 			(top = Math.min(Math.max(VIEWPORT_MARGIN3, top), viewportHeight - panelRect.height - VIEWPORT_MARGIN3)),
 			(state.panel.dataset.placement = placement),
@@ -29253,12 +28689,7 @@ ${locks}`
 		if (activePanel2?.anchor === anchor && activePanel2.panel?.isConnected && activePanel2.sticky === sticky) return (renderPanel2(activePanel2.panel, plan), activePanel2.position(), activePanel2.panel);
 		(hideEnhancementCostPanel(), addStyles13());
 		let panel = document.createElement("aside");
-		((panel.id = PANEL_ID4),
-			panel.classList.toggle("mwi-enhancement-sticky", sticky),
-			panel.setAttribute("role", "status"),
-			panel.setAttribute("aria-live", "polite"),
-			renderPanel2(panel, plan),
-			anchor.insertAdjacentElement("afterend", panel));
+		((panel.id = PANEL_ID4), panel.classList.toggle("mwi-enhancement-sticky", sticky), panel.setAttribute("role", "status"), panel.setAttribute("aria-live", "polite"), renderPanel2(panel, plan), anchor.insertAdjacentElement("afterend", panel));
 		let position = () => globalThis.requestAnimationFrame?.(positionPanel2) ?? positionPanel2(),
 			mutationObserver = sticky
 				? null
@@ -29366,8 +28797,7 @@ ${locks}`
 			(clearEnhancementContext(tooltip), hideEnhancementCostPanel());
 			return;
 		}
-		if ((runtime.settings.settingsMap.enhanceSim.isTrue ? setEnhancementContext(tooltip, null) : (clearEnhancementContext(tooltip), hideEnhancementCostPanel()), runtime.api.shouldSuppressMarketFeatures?.()))
-			appendMarketRows(tooltipContent, itemHrid, enhancementLevel);
+		if ((runtime.settings.settingsMap.enhanceSim.isTrue ? setEnhancementContext(tooltip, null) : (clearEnhancementContext(tooltip), hideEnhancementCostPanel()), runtime.api.shouldSuppressMarketFeatures?.())) appendMarketRows(tooltipContent, itemHrid, enhancementLevel);
 		else {
 			if ((await runtime.api.fetchMarketJSON(), !tooltip.isConnected)) return;
 			appendMarketRows(tooltipContent, itemHrid, enhancementLevel);
@@ -29627,9 +29057,7 @@ ${locks}`
 	}
 	function createSelectSettingCard(definition, options = {}) {
 		let card = document.createElement("article");
-		((card.className = "mwi-setting-card"),
-			options.child && card.classList.add("mwi-setting-child"),
-			(card.dataset.search = [definition.title?.zh, definition.title?.en, definition.summary?.zh, definition.summary?.en].filter(Boolean).join(" ").toLowerCase()));
+		((card.className = "mwi-setting-card"), options.child && card.classList.add("mwi-setting-child"), (card.dataset.search = [definition.title?.zh, definition.title?.en, definition.summary?.zh, definition.summary?.en].filter(Boolean).join(" ").toLowerCase()));
 		let row = document.createElement("div");
 		row.className = "mwi-setting-row";
 		let copy = document.createElement("div");
@@ -29700,18 +29128,9 @@ ${locks}`
 		status.className = "mwi-setting-status";
 		let setStatus = () => {
 			let current = featureStatusForSetting(definition.id);
-			if (
-				((status.dataset.status = current.status),
-				(status.textContent = current.status === "waiting" && current.error ? current.error : statusLabel2(current.status)),
-				current.error && (status.title = current.error),
-				["failed", "waiting"].includes(current.status))
-			) {
+			if (((status.dataset.status = current.status), (status.textContent = current.status === "waiting" && current.error ? current.error : statusLabel2(current.status)), current.error && (status.title = current.error), ["failed", "waiting"].includes(current.status))) {
 				let retry = document.createElement("button");
-				((retry.className = "mwi-setting-retry"),
-					(retry.type = "button"),
-					(retry.textContent = runtime.config.isZH ? "重试" : "Retry"),
-					retry.addEventListener("click", () => runtime.features.restart(definition.id)),
-					status.appendChild(retry));
+				((retry.className = "mwi-setting-retry"), (retry.type = "button"), (retry.textContent = runtime.config.isZH ? "重试" : "Retry"), retry.addEventListener("click", () => runtime.features.restart(definition.id)), status.appendChild(retry));
 			}
 			for (let control of auxiliaryControls) control.disabled = !checkbox.checked;
 		};
@@ -29721,11 +29140,7 @@ ${locks}`
 		let toggle = document.createElement("label");
 		toggle.className = "mwi-setting-toggle";
 		let checkbox = document.createElement("input");
-		((checkbox.type = "checkbox"),
-			(checkbox.dataset.settingId = definition.id),
-			(checkbox.checked = !!setting.isTrue),
-			definition.parent && (checkbox.disabled = !areSettingParentsEnabled(definition)),
-			checkbox.setAttribute("aria-label", localizedText2(definition.title)));
+		((checkbox.type = "checkbox"), (checkbox.dataset.settingId = definition.id), (checkbox.checked = !!setting.isTrue), definition.parent && (checkbox.disabled = !areSettingParentsEnabled(definition)), checkbox.setAttribute("aria-label", localizedText2(definition.title)));
 		let track = document.createElement("span");
 		if ((toggle.append(checkbox, track), definition.details)) {
 			let details = document.createElement("details");
@@ -29909,12 +29324,7 @@ ${locks}`
 				runtime.api.openPerformanceOnboarding?.({ firstRun: !1 });
 			}));
 		let onProfileChange = () => update();
-		return (
-			document.addEventListener("mwitools:performance-profile-change", onProfileChange),
-			(card._mwitoolsCleanup = () => document.removeEventListener("mwitools:performance-profile-change", onProfileChange)),
-			card.append(copy, button),
-			card
-		);
+		return (document.addEventListener("mwitools:performance-profile-change", onProfileChange), (card._mwitoolsCleanup = () => document.removeEventListener("mwitools:performance-profile-change", onProfileChange)), card.append(copy, button), card);
 	}
 	async function resetSettingsFromPage(groupId) {
 		(await runtime.settings.reset(groupId),
@@ -29959,21 +29369,14 @@ ${locks}`
 		((heading.className = "mwi-settings-title"), (heading.textContent = "MWITools"));
 		let subtitle = document.createElement("div");
 		((subtitle.className = "mwi-settings-subtitle"),
-			(subtitle.textContent = runtime.config.isZH
-				? "所有设置会立即生效。持久化插件数据在同一脚本管理器内共享，测试服独立。"
-				: "Settings apply immediately. Persistent plugin data is shared within the same userscript manager; the test server stays separate."),
+			(subtitle.textContent = runtime.config.isZH ? "所有设置会立即生效。持久化插件数据在同一脚本管理器内共享，测试服独立。" : "Settings apply immediately. Persistent plugin data is shared within the same userscript manager; the test server stays separate."),
 			heroCopy.append(heading, subtitle));
 		let search = document.createElement("input");
 		((search.className = "mwi-settings-search"), (search.type = "search"), (search.placeholder = runtime.config.isZH ? "搜索功能或说明" : "Search settings"));
 		let heroActions = document.createElement("div");
 		if (((heroActions.className = "mwi-settings-hero-actions"), heroActions.append(search, createSettingsResetButton(root2)), root2.hasAttribute(SETTINGS_ROOT_ATTRIBUTE))) {
 			let close = document.createElement("button");
-			((close.type = "button"),
-				(close.className = "mwi-settings-close"),
-				(close.dataset.mwitoolsSettingsClose = ""),
-				close.setAttribute("aria-label", runtime.config.isZH ? "关闭" : "Close"),
-				(close.textContent = "×"),
-				heroActions.append(close));
+			((close.type = "button"), (close.className = "mwi-settings-close"), (close.dataset.mwitoolsSettingsClose = ""), close.setAttribute("aria-label", runtime.config.isZH ? "关闭" : "Close"), (close.textContent = "×"), heroActions.append(close));
 		}
 		(hero.append(heroCopy, heroActions), root2.append(hero));
 		for (let [groupId, group] of Object.entries(runtime.settings.groups)) {
@@ -30042,11 +29445,7 @@ ${locks}`
 	function ensureSettingsPopover() {
 		let popover = document.getElementById(SETTINGS_POPOVER_ID);
 		if (popover) return (popover.setAttribute("aria-label", runtime.config.isZH ? "MWITools 快捷设置" : "MWITools quick settings"), popover);
-		((popover = document.createElement("section")),
-			(popover.id = SETTINGS_POPOVER_ID),
-			(popover.hidden = !0),
-			popover.setAttribute("role", "dialog"),
-			popover.setAttribute("aria-label", runtime.config.isZH ? "MWITools 快捷设置" : "MWITools quick settings"));
+		((popover = document.createElement("section")), (popover.id = SETTINGS_POPOVER_ID), (popover.hidden = !0), popover.setAttribute("role", "dialog"), popover.setAttribute("aria-label", runtime.config.isZH ? "MWITools 快捷设置" : "MWITools quick settings"));
 		let root2 = document.createElement("div");
 		return (
 			root2.setAttribute(SETTINGS_ROOT_ATTRIBUTE, ""),
@@ -30131,12 +29530,7 @@ ${locks}`
 			tabList.append(customTab));
 		let customPanel = panelsContainer.querySelector(`[${SETTINGS_PANEL_ATTRIBUTE}]`);
 		customPanel ||
-			((customPanel = document.createElement("div")),
-			(customPanel.className = nativePanels[0].className),
-			customPanel.setAttribute(SETTINGS_PANEL_ATTRIBUTE, ""),
-			customPanel.setAttribute("role", "tabpanel"),
-			(customPanel.hidden = !0),
-			panelsContainer.append(customPanel));
+			((customPanel = document.createElement("div")), (customPanel.className = nativePanels[0].className), customPanel.setAttribute(SETTINGS_PANEL_ATTRIBUTE, ""), customPanel.setAttribute("role", "tabpanel"), (customPanel.hidden = !0), panelsContainer.append(customPanel));
 		let root2 = document.querySelector("#script_settings");
 		if (
 			(root2 || ((root2 = document.createElement("div")), (root2.id = "script_settings")),
@@ -30149,10 +29543,7 @@ ${locks}`
 				for (let panel of nativePanels) panel.hidden = !0;
 				(customTab.setAttribute("aria-selected", "true"), (customTab.tabIndex = 0), customTab.classList.add("Mui-selected"), (customPanel.hidden = !1));
 				let indicator = tabList.querySelector('[class*="MuiTabs-indicator"]');
-				indicator &&
-					(indicator.dataset.mwitoolsOriginalStyle == null && (indicator.dataset.mwitoolsOriginalStyle = indicator.getAttribute("style") ?? ""),
-					(indicator.style.left = `${customTab.offsetLeft}px`),
-					(indicator.style.width = `${customTab.offsetWidth}px`));
+				indicator && (indicator.dataset.mwitoolsOriginalStyle == null && (indicator.dataset.mwitoolsOriginalStyle = indicator.getAttribute("style") ?? ""), (indicator.style.left = `${customTab.offsetLeft}px`), (indicator.style.width = `${customTab.offsetWidth}px`));
 			};
 			(customTab.addEventListener("click", activate), (customTab._mwitoolsActivateSettings = activate));
 		}
@@ -30384,9 +29775,7 @@ ${locks}`
 											? !0
 											: [...record.addedNodes, ...record.removedNodes].some(
 													(node) =>
-														node?.nodeType === 1 &&
-														(node.matches?.('[class*="SettingsPanel_settingsPanel"],[class*="Header_totalLevel"],[class*="totalLevel"]') ||
-															node.querySelector?.('[class*="SettingsPanel_settingsPanel"],[class*="Header_totalLevel"],[class*="totalLevel"]')),
+														node?.nodeType === 1 && (node.matches?.('[class*="SettingsPanel_settingsPanel"],[class*="Header_totalLevel"],[class*="totalLevel"]') || node.querySelector?.('[class*="SettingsPanel_settingsPanel"],[class*="Header_totalLevel"],[class*="totalLevel"]')),
 												);
 								}) && scheduler.schedule();
 							},
@@ -30869,9 +30258,7 @@ ${locks}`
 							: "Off";
 	}
 	async function openPerformanceOnboarding(options = {}) {
-		return activeOnboarding
-			? activeOnboarding.promise
-			: (document.body || (await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: !0 }))), (activeOnboarding = new PerformanceOnboarding(options)), activeOnboarding.open());
+		return activeOnboarding ? activeOnboarding.promise : (document.body || (await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: !0 }))), (activeOnboarding = new PerformanceOnboarding(options)), activeOnboarding.open());
 	}
 	async function runPerformanceOnboardingIfNeeded() {
 		return (initializePerformancePolicy(), shouldRunPerformanceOnboarding() ? (await openPerformanceOnboarding({ firstRun: !0 })).profile : getProfileState());
@@ -31159,15 +30546,7 @@ ${locks}`
 							this.head.append(title, progress),
 							this.body.replaceChildren(),
 							this.footer.replaceChildren(),
-							this.stage === "welcome"
-								? this.renderWelcome()
-								: this.stage === "usage"
-									? this.renderOptions("usage")
-									: this.stage === "tier"
-										? this.renderOptions("tier")
-										: this.stage.startsWith("custom:")
-											? this.renderCustom()
-											: this.renderReview(),
+							this.stage === "welcome" ? this.renderWelcome() : this.stage === "usage" ? this.renderOptions("usage") : this.stage === "tier" ? this.renderOptions("tier") : this.stage.startsWith("custom:") ? this.renderCustom() : this.renderReview(),
 							this.renderFooter());
 					}
 					renderWelcome() {
@@ -31262,11 +30641,7 @@ ${locks}`
 					renderFooter() {
 						if (this.stage !== "welcome") {
 							let back = document.createElement("button");
-							((back.type = "button"),
-								(back.className = "mwi-performance-button mwi-performance-button-secondary"),
-								(back.textContent = isZH2() ? "返回" : "Back"),
-								back.addEventListener("click", () => this.goBack()),
-								this.footer.append(back));
+							((back.type = "button"), (back.className = "mwi-performance-button mwi-performance-button-secondary"), (back.textContent = isZH2() ? "返回" : "Back"), back.addEventListener("click", () => this.goBack()), this.footer.append(back));
 						}
 						let next = document.createElement("button");
 						((next.type = "button"),
@@ -31725,18 +31100,7 @@ ${locks}`
 				.some((value) => label.startsWith(value))
 		)
 			return !1;
-		let contextLabels = [
-				getGameTranslation("guildPanel.trials"),
-				getGameTranslation("guildPanel.combatTrial"),
-				getGameTranslation("guildPanel.skillingTrial"),
-				getGameTranslation("navigationBar.guild"),
-				"试炼",
-				"試煉",
-				"trial",
-				"公会",
-				"公會",
-				"guild",
-			]
+		let contextLabels = [getGameTranslation("guildPanel.trials"), getGameTranslation("guildPanel.combatTrial"), getGameTranslation("guildPanel.skillingTrial"), getGameTranslation("navigationBar.guild"), "试炼", "試煉", "trial", "公会", "公會", "guild"]
 				.map((value) => String(value).replace(/\s+/g, "").toLowerCase())
 				.filter(Boolean),
 			node = container;
@@ -32112,19 +31476,7 @@ ${locks}`
 							if (damageType === "nature") return "nature";
 							if (damageType === "water") return "water";
 						}
-						return style === "slash"
-							? "sword"
-							: style === "stab"
-								? "spear"
-								: style === "smash"
-									? primary === "defense"
-										? "shield"
-										: "mace"
-									: style === "ranged" && interval > 0
-										? Math.abs(interval - 32e8) <= Math.abs(interval - 36e8)
-											? "bow"
-											: "crossbow"
-										: UNKNOWN;
+						return style === "slash" ? "sword" : style === "stab" ? "spear" : style === "smash" ? (primary === "defense" ? "shield" : "mace") : style === "ranged" && interval > 0 ? (Math.abs(interval - 32e8) <= Math.abs(interval - 36e8) ? "bow" : "crossbow") : UNKNOWN;
 					}
 					function itemDetailFor(weaponHrid) {
 						let exact = String(weaponHrid || ""),
@@ -32464,16 +31816,7 @@ ${locks}`
 									(lines.push("#" + (eventIndex + 1) + " " + event.type + "｜" + event.time + "｜战斗标识 " + (event.battleKey || "无") + "｜玩家 " + event.playerCount),
 										event.players.forEach((p) => {
 											(lines.push("  [" + p.index + "] " + p.name + " → " + p.detectedClass + "（" + p.detectedLabel + "）｜读取路径 " + p.selectedPath),
-												lines.push(
-													"      规范化：style=" +
-														(p.normalized.style || "空") +
-														"，damageType=" +
-														(p.normalized.damageType || "空") +
-														"，primaryTraining=" +
-														(p.normalized.primaryTraining || "空") +
-														"，attackInterval=" +
-														(p.normalized.attackInterval || 0),
-												),
+												lines.push("      规范化：style=" + (p.normalized.style || "空") + "，damageType=" + (p.normalized.damageType || "空") + "，primaryTraining=" + (p.normalized.primaryTraining || "空") + "，attackInterval=" + (p.normalized.attackInterval || 0)),
 												p.candidates.length ? p.candidates.forEach((c) => lines.push("      候选 " + c.path + "：" + JSON.stringify(c))) : lines.push("      未找到 combatStats；顶层字段：" + p.topLevelKeys.join(", ")));
 										}),
 										lines.push(""));
@@ -32688,12 +32031,7 @@ ${locks}`
 									})));
 						}
 						function detachInteractionObservers() {
-							(clickHandler && document.removeEventListener && document.removeEventListener("click", clickHandler, !0),
-								(clickHandler = null),
-								domObserver && domObserver.disconnect(),
-								(domObserver = null),
-								domTimer !== null && clearTimeout(domTimer),
-								(domTimer = null));
+							(clickHandler && document.removeEventListener && document.removeEventListener("click", clickHandler, !0), (clickHandler = null), domObserver && domObserver.disconnect(), (domObserver = null), domTimer !== null && clearTimeout(domTimer), (domTimer = null));
 						}
 						function scanRelevant(value, path = "", depth = 0, out = { paths: [], values: {}, hrids: [] }) {
 							return depth > 5 || value === null || value === void 0
@@ -32707,9 +32045,7 @@ ${locks}`
 													/ability|combat|style|damage|type|training|attack|interval|weapon|equipment|item|hrid|auto/i.test(key) &&
 														(child === null || typeof child != "object"
 															? (out.values[childPath] || (out.values[childPath] = []), addUnique(out.values[childPath], safeValue(child)))
-															: Array.isArray(child) &&
-																child.every((item) => item === null || typeof item != "object") &&
-																(out.values[childPath] || (out.values[childPath] = []), child.slice(0, 12).forEach((item) => addUnique(out.values[childPath], safeValue(item))))),
+															: Array.isArray(child) && child.every((item) => item === null || typeof item != "object") && (out.values[childPath] || (out.values[childPath] = []), child.slice(0, 12).forEach((item) => addUnique(out.values[childPath], safeValue(item))))),
 													typeof child == "string" && child.startsWith("/") && addUnique(out.hrids, child, 40),
 													child && typeof child == "object" && scanRelevant(child, childPath, depth + 1, out));
 											}),
@@ -32832,10 +32168,7 @@ ${locks}`
 							if (
 								(type === "init_client_data" && cacheClientData(payload),
 								!!active3 &&
-									((state.messageCounts[type] = (state.messageCounts[type] || 0) + 1),
-									state.messageShapes[type] || (state.messageShapes[type] = []),
-									Object.keys(payload || {}).forEach((key) => addUnique(state.messageShapes[type], key, 80)),
-									!!recordFullMessage(type, payload)))
+									((state.messageCounts[type] = (state.messageCounts[type] || 0) + 1), state.messageShapes[type] || (state.messageShapes[type] = []), Object.keys(payload || {}).forEach((key) => addUnique(state.messageShapes[type], key, 80)), !!recordFullMessage(type, payload)))
 							) {
 								if (
 									(type === "new_guild_battle" && recordRoster(payload, "trial"),
@@ -32952,9 +32285,7 @@ ${locks}`
 									.sort((a, b) => a.channel.localeCompare(b.channel) || a.generation - b.generation || Number(a.slot) - Number(b.slot))
 									.forEach((player) => {
 										let formation = player.generation >= 0 ? "第" + (player.generation + 1) + "阵容" : "未知阵容";
-										(lines.push(
-											"[" + channelLabel(player.channel) + " " + formation + " slot " + player.slot + "] " + player.name + "｜更新 " + player.updateCount + "｜MP下降 " + player.mpDropCount + "｜自动攻击 " + player.autoAttackCount,
-										),
+										(lines.push("[" + channelLabel(player.channel) + " " + formation + " slot " + player.slot + "] " + player.name + "｜更新 " + player.updateCount + "｜MP下降 " + player.mpDropCount + "｜自动攻击 " + player.autoAttackCount),
 											lines.push("  pMap字段：" + (player.fieldKeys.join(", ") || "无")),
 											lines.push("  技能：" + (player.abilities.join(", ") || "未出现")),
 											lines.push("  MP消耗：" + (player.mpDropValues.join(", ") || "未出现")),
@@ -33338,8 +32669,7 @@ ${locks}`
 			valid = (x) => Number.isFinite(x) && x >= 0,
 			square = (a) => Array.isArray(a) && a.length === n && a.every((row) => Array.isArray(row) && row.length === n && row.every(valid)),
 			entries = Object.entries(bySource ?? {});
-		if (seconds !== 7200 || !Array.isArray(damage) || damage.length !== n || !damage.every(valid) || !square(transfers) || !entries.length || entries.some(([k, v]) => (k !== "curse" && !directSkills.includes(k)) || !square(v)))
-			throw Error("invalid report");
+		if (seconds !== 7200 || !Array.isArray(damage) || damage.length !== n || !damage.every(valid) || !square(transfers) || !entries.length || entries.some(([k, v]) => (k !== "curse" && !directSkills.includes(k)) || !square(v))) throw Error("invalid report");
 		return transfers.map((row, i) => {
 			let d = damage[i],
 				rates = [];
@@ -34468,9 +33798,7 @@ ${locks}`
 								for (; cur && depth < 6;) {
 									let cls = (cur.className || "") + "" || "(无类名)",
 										siblingsTexts = cur.parentElement ? [...cur.parentElement.children].slice(0, 8).map((s) => s.textContent.trim().slice(0, 16)) : [];
-									(console.log(`  层级 ${depth} | <${cur.tagName}> 类名="${cls}" | 子元素=${cur.children.length} | 同级元素=${cur.parentElement ? cur.parentElement.children.length : 0} | 同级示例: [${siblingsTexts.join(" ¦ ")}]`),
-										(cur = cur.parentElement),
-										depth++);
+									(console.log(`  层级 ${depth} | <${cur.tagName}> 类名="${cls}" | 子元素=${cur.children.length} | 同级元素=${cur.parentElement ? cur.parentElement.children.length : 0} | 同级示例: [${siblingsTexts.join(" ¦ ")}]`), (cur = cur.parentElement), depth++);
 								}
 								console.log("  ---");
 							}),
@@ -34975,18 +34303,12 @@ ${locks}`
 								byType = [...(reflectionTypeSources.get(type) || [])],
 								known = [...(playerKnownReflectionAbilities[slot] || [])],
 								evidence = unique.toLowerCase(),
-								exact =
-									byUnique ||
-									(byType.length === 1 ? byType[0] : "") ||
-									(known.length === 1 ? known[0] : "") ||
-									(evidence.includes("spike_shell") ? "/abilities/spike_shell" : evidence.includes("retribution") ? "/abilities/retribution" : "");
+								exact = byUnique || (byType.length === 1 ? byType[0] : "") || (known.length === 1 ? known[0] : "") || (evidence.includes("spike_shell") ? "/abilities/spike_shell" : evidence.includes("retribution") ? "/abilities/retribution" : "");
 							exact && (playerReflectSource[slot] = exact);
 						});
 						let stats = (unit.combatDetails && unit.combatDetails.combatStats) || {};
 						if (
-							(!foundBuff && (Number(stats.physicalThorns) || Number(stats.elementalThorns) || Number(stats.retaliation))
-								? (playerReflectUntil[slot] = 1 / 0)
-								: remaining > 0 && (playerReflectUntil[slot] = Math.max(playerReflectUntil[slot] || 0, nowPerf + remaining)),
+							(!foundBuff && (Number(stats.physicalThorns) || Number(stats.elementalThorns) || Number(stats.retaliation)) ? (playerReflectUntil[slot] = 1 / 0) : remaining > 0 && (playerReflectUntil[slot] = Math.max(playerReflectUntil[slot] || 0, nowPerf + remaining)),
 							!playerReflectSource[slot])
 						) {
 							let known = [...(playerKnownReflectionAbilities[slot] || [])];
@@ -35021,11 +34343,7 @@ ${locks}`
 								evidence = unique.toLowerCase();
 							slots.forEach((slot) => {
 								let known = [...(guildKnownReflectionAbilities[slot] || [])],
-									exact =
-										byUnique ||
-										(byType.length === 1 ? byType[0] : "") ||
-										(known.length === 1 ? known[0] : "") ||
-										(evidence.includes("spike_shell") ? "/abilities/spike_shell" : evidence.includes("retribution") ? "/abilities/retribution" : "");
+									exact = byUnique || (byType.length === 1 ? byType[0] : "") || (known.length === 1 ? known[0] : "") || (evidence.includes("spike_shell") ? "/abilities/spike_shell" : evidence.includes("retribution") ? "/abilities/retribution" : "");
 								exact && (guildReflectSource[slot] = exact);
 							});
 						});
@@ -35130,8 +34448,7 @@ ${locks}`
 							}),
 							(p.monsters || []).forEach((monster, index) => {
 								let key = String(index);
-								((guildMonstersHP[key] = Number(monster.currentHitpoints !== void 0 ? monster.currentHitpoints : monster.cHP) || 0),
-									(guildMonstersMHP[key] = Number(monster.maxHitpoints !== void 0 ? monster.maxHitpoints : monster.mHP) || 0));
+								((guildMonstersHP[key] = Number(monster.currentHitpoints !== void 0 ? monster.currentHitpoints : monster.cHP) || 0), (guildMonstersMHP[key] = Number(monster.maxHitpoints !== void 0 ? monster.maxHitpoints : monster.mHP) || 0));
 								let counter = monsterDamageCounter(monster);
 								(counter !== void 0 && (guildMonstersDmgCounter[key] = counter),
 									(guildMonstersAtkCounter[key] = playerAttackCounter(monster) ?? 0),
@@ -35270,12 +34587,7 @@ ${locks}`
 							let unit = pMap[k],
 								counter = playerAttackCounter(unit),
 								previous = guildPlayersAtkCounter[k];
-							if (
-								(rememberAbilityKnowledge(guildKnownDotAbilities, guildKnownReflectionAbilities, k, unit),
-								unit.abilityHrid && ClassSystem.learnAbility(guildSlotLabel(k), unit.abilityHrid),
-								(guildPlayersMP[k] = Number(unit.cMP) || 0),
-								counter !== void 0)
-							) {
+							if ((rememberAbilityKnowledge(guildKnownDotAbilities, guildKnownReflectionAbilities, k, unit), unit.abilityHrid && ClassSystem.learnAbility(guildSlotLabel(k), unit.abilityHrid), (guildPlayersMP[k] = Number(unit.cMP) || 0), counter !== void 0)) {
 								if (previous !== void 0 && counter > previous) {
 									let completed = guildCurrentAction[k] || (unit.isAutoAtk || unit.isAutoAttack ? "auto" : "unknown");
 									(counterActors.push(k), (counterDeltas[k] = counter - previous), (completedActions[k] = completed), activateGuildReflection(k, completed, ts), activateDot(guildDotUntil, guildKnownDotAbilities, k, completed, ts));
@@ -35284,8 +34596,7 @@ ${locks}`
 							}
 							let damageCounter = monsterDamageCounter(unit),
 								previousDamage = guildPlayersDmgCounter[k];
-							(damageCounter !== void 0 && (previousDamage !== void 0 && damageCounter > previousDamage && hitPlayers.add(k), (guildPlayersDmgCounter[k] = damageCounter)),
-								(guildCurrentAction[k] = actionFromUpdate(unit, guildCurrentAction[k])));
+							(damageCounter !== void 0 && (previousDamage !== void 0 && damageCounter > previousDamage && hitPlayers.add(k), (guildPlayersDmgCounter[k] = damageCounter)), (guildCurrentAction[k] = actionFromUpdate(unit, guildCurrentAction[k])));
 						}
 						let monsterActors = [],
 							monsterCompletedActions = {};
@@ -35302,10 +34613,7 @@ ${locks}`
 							}
 							guildMonsterCurrentAction[mk] = actionFromUpdate(unit, guildMonsterCurrentAction[mk]);
 						}
-						let soleAccuracyActor =
-								counterActors.length === 1 && counterDeltas[counterActors[0]] === 1 && monsterActors.length === 0 && Object.keys(mMap).length > 0 && actionDamageKind(completedActions[counterActors[0]]) === "direct"
-									? counterActors[0]
-									: null,
+						let soleAccuracyActor = counterActors.length === 1 && counterDeltas[counterActors[0]] === 1 && monsterActors.length === 0 && Object.keys(mMap).length > 0 && actionDamageKind(completedActions[counterActors[0]]) === "direct" ? counterActors[0] : null,
 							accuracyAction = soleAccuracyActor === null ? "" : completedActions[soleAccuracyActor] || "",
 							accuracyAliveMonsterKeys = Object.keys(guildMonstersHP).filter((key) => mMap[key] && Number(guildMonstersHP[key]) > 0),
 							incomingTakenSource = TakenSources.encode("未知怪物", "", "unknown");
@@ -35398,9 +34706,7 @@ ${locks}`
 							}
 							if (attributedKey === null && monsterActors.length === 0) {
 								let dotKey = uniqueDotCandidate(idx, guildKnownDotAbilities, guildDotUntil, ts);
-								dotKey !== null
-									? ((attributedKey = dotKey), (source = dotSourceFor(guildKnownDotAbilities, guildDotUntil, dotKey, ts)))
-									: idx.length === 1 && ((attributedKey = idx[0]), (source = dotSourceFor(guildKnownDotAbilities, guildDotUntil, idx[0], ts)));
+								dotKey !== null ? ((attributedKey = dotKey), (source = dotSourceFor(guildKnownDotAbilities, guildDotUntil, dotKey, ts))) : idx.length === 1 && ((attributedKey = idx[0]), (source = dotSourceFor(guildKnownDotAbilities, guildDotUntil, idx[0], ts)));
 							}
 							if (attributedKey !== null) {
 								let name = guildSlotLabel(attributedKey),
@@ -35670,10 +34976,7 @@ ${locks}`
 								monstersAtkCounter[i] = counter;
 							}
 						}
-						let soleAccuracyActor =
-								counterActors.length === 1 && counterDeltas[counterActors[0]] === 1 && monsterActors.length === 0 && Object.keys(mMap).length > 0 && actionDamageKind(completedActions[counterActors[0]]) === "direct"
-									? counterActors[0]
-									: null,
+						let soleAccuracyActor = counterActors.length === 1 && counterDeltas[counterActors[0]] === 1 && monsterActors.length === 0 && Object.keys(mMap).length > 0 && actionDamageKind(completedActions[counterActors[0]]) === "direct" ? counterActors[0] : null,
 							accuracyAction = soleAccuracyActor === null ? "" : completedActions[soleAccuracyActor] || "",
 							accuracyAliveMonsterKeys = monstersAlive.map((alive, index) => (alive ? String(index) : null)).filter((key) => key !== null && mMap[key]),
 							incomingTakenSource = TakenSources.encode("未知怪物", "", "unknown");
@@ -35750,8 +35053,7 @@ ${locks}`
 							if (attributedKey === null && reflectors.length === 0 && monsterActors.length === 0) {
 								let playerKeys = [...keyToName.keys()],
 									activeKeys = activeDotCandidates(playerKeys, playerDotUntil, ts);
-								if (((scheduledDot = scheduledDotDamage(playerDotCasts, monsterHits, ts)), scheduledDot.groups.length))
-									scheduledDot.groups.length === 1 && scheduledDot.unmatchedAmount === 0 && (killAttributionKey = scheduledDot.groups[0].key);
+								if (((scheduledDot = scheduledDotDamage(playerDotCasts, monsterHits, ts)), scheduledDot.groups.length)) scheduledDot.groups.length === 1 && scheduledDot.unmatchedAmount === 0 && (killAttributionKey = scheduledDot.groups[0].key);
 								else if (!scheduledDot.ambiguous && !scheduledDot.hasPendingTargetSchedule && activeKeys.length === 1) {
 									let activeKey = uniqueActiveDotCandidate(playerKeys, playerDotUntil, ts);
 									((attributedKey = activeKey), (attributedSource = activeDotSourceFor(playerDotUntil, activeKey, ts)), (killAttributionKey = activeKey));
@@ -36215,9 +35517,7 @@ ${locks}`
 								button
 							);
 						},
-						star = miniButton(item.entry.favorite === !0 ? "★" : "☆", item.entry.favorite === !0 ? langText("取消收藏", "Remove favorite") : langText("收藏", "Favorite"), "#facc15", () =>
-							HistoryStore.setFavorite(id2, item.entry.favorite !== !0),
-						),
+						star = miniButton(item.entry.favorite === !0 ? "★" : "☆", item.entry.favorite === !0 ? langText("取消收藏", "Remove favorite") : langText("收藏", "Favorite"), "#facc15", () => HistoryStore.setFavorite(id2, item.entry.favorite !== !0)),
 						rename =
 							item.entry.favorite === !0
 								? miniButton("✎", langText("修改收藏名称", "Rename favorite"), "#93c5fd", () => {
@@ -36535,9 +35835,7 @@ ${locks}`
 								type = entry.type || "combat",
 								typeLabel = Settings.getLanguage() === "en" ? { combat: "Combat", labyrinth: "Labyrinth", trial: "Trial" }[type] || "Combat" : { combat: "普通", labyrinth: "迷宫", trial: "试炼" }[type] || "普通",
 								count = (entry.players || []).length;
-							return Settings.getLanguage() === "en"
-								? `${typeLabel} ${count} players ${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-								: `${typeLabel} ${count}人 ${d.getMonth() + 1}月${d.getDate()}日${pad(d.getHours())}:${pad(d.getMinutes())}`;
+							return Settings.getLanguage() === "en" ? `${typeLabel} ${count} players ${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}` : `${typeLabel} ${count}人 ${d.getMonth() + 1}月${d.getDate()}日${pad(d.getHours())}:${pad(d.getMinutes())}`;
 						}
 						function options() {
 							let revision = HistoryStore.getRevision(),
@@ -36859,14 +36157,7 @@ ${locks}`
 			let padding = { top: 27, right: 10, bottom: 19, left: 39 },
 				drawWidth = width - padding.left - padding.right,
 				drawHeight = height - padding.top - padding.bottom;
-			if (
-				((ctx.font = "600 9px 'Microsoft YaHei','Noto Sans SC',sans-serif"),
-				(ctx.textBaseline = "middle"),
-				(ctx.fillStyle = "rgba(255,255,255,.72)"),
-				(ctx.textAlign = "left"),
-				ctx.fillText(english ? "TEAM DPS TREND" : "团队 DPS 趋势", 10, 13),
-				!points2.length)
-			) {
+			if (((ctx.font = "600 9px 'Microsoft YaHei','Noto Sans SC',sans-serif"), (ctx.textBaseline = "middle"), (ctx.fillStyle = "rgba(255,255,255,.72)"), (ctx.textAlign = "left"), ctx.fillText(english ? "TEAM DPS TREND" : "团队 DPS 趋势", 10, 13), !points2.length)) {
 				((ctx.fillStyle = "rgba(255,255,255,.34)"), (ctx.textAlign = "center"), (ctx.font = "10px 'Microsoft YaHei','Noto Sans SC',sans-serif"), ctx.fillText(english ? "Waiting for combat data" : "等待战斗数据", width / 2, 62));
 				return;
 			}
@@ -36951,8 +36242,7 @@ ${locks}`
 				ctx.stroke(),
 				ctx.restore());
 			for (let index = 1; index < count; index++)
-				coords[index].isBoss &&
-					(ctx.beginPath(), ctx.moveTo(coords[index - 1].x, coords[index - 1].y), ctx.lineTo(coords[index].x, coords[index].y), (ctx.strokeStyle = BOSS_COLOR), (ctx.lineWidth = 2.2), (ctx.lineCap = "round"), ctx.stroke());
+				coords[index].isBoss && (ctx.beginPath(), ctx.moveTo(coords[index - 1].x, coords[index - 1].y), ctx.lineTo(coords[index].x, coords[index].y), (ctx.strokeStyle = BOSS_COLOR), (ctx.lineWidth = 2.2), (ctx.lineCap = "round"), ctx.stroke());
 			let peakIndex = smoothed.findIndex((point2) => point2.dps === peakValue),
 				peakPoint = coords[Math.max(0, peakIndex)],
 				latest = coords[count - 1];
@@ -37025,11 +36315,7 @@ ${locks}`
 			let name = el("span", { minWidth: "0", color }),
 				amount = el("span", { textAlign: "right", color }),
 				dps = el("span", { textAlign: "right", color });
-			((name.textContent = label),
-				(amount.textContent = " " + sign + damage.toLocaleString()),
-				(rate ??= elapsed >= 1 ? damage / elapsed : 0),
-				(dps.textContent = " " + sign + (rate > 0 && rate < 0.01 ? "<0.01" : formatRating(rate)) + " DPS"),
-				summary.append(name, amount, dps));
+			((name.textContent = label), (amount.textContent = " " + sign + damage.toLocaleString()), (rate ??= elapsed >= 1 ? damage / elapsed : 0), (dps.textContent = " " + sign + (rate > 0 && rate < 0.01 ? "<0.01" : formatRating(rate)) + " DPS"), summary.append(name, amount, dps));
 		}
 		if (
 			(entry(langText2("原始伤害", "Raw damage"), rawDamage, "", base, rawDps),
@@ -37106,8 +36392,7 @@ ${locks}`
 				(button.type = "button"),
 				(button.dataset.kikimeterAccuracyPlayerTab = row.name),
 				button.addEventListener("click", () => {
-					((container.dataset.kikimeterAccuracyPlayer = button.dataset.kikimeterAccuracyPlayerTab),
-						renderAccuracyRows(container, container._kikimeterAccuracyRows ?? [], container._kikimeterAccuracyRerender, container._kikimeterAccuracyEmptyText));
+					((container.dataset.kikimeterAccuracyPlayer = button.dataset.kikimeterAccuracyPlayerTab), renderAccuracyRows(container, container._kikimeterAccuracyRows ?? [], container._kikimeterAccuracyRerender, container._kikimeterAccuracyEmptyText));
 				})),
 				(button.textContent = row.name),
 				(button.title = row.name),
@@ -37392,10 +36677,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							textOverflow: "ellipsis",
 							whiteSpace: "nowrap",
 						});
-						((headerText.textContent = row.name + " · " + (row.breakdownTitle || langText4("伤害构成", "Damage Breakdown"))),
-							header.append(classIcon, headerText),
-							popup.appendChild(header),
-							row.credit && popup.appendChild(creditSummary(row)));
+						((headerText.textContent = row.name + " · " + (row.breakdownTitle || langText4("伤害构成", "Damage Breakdown"))), header.append(classIcon, headerText), popup.appendChild(header), row.credit && popup.appendChild(creditSummary(row)));
 						let items = Array.isArray(row.breakdown) ? row.breakdown : [],
 							max = items.length ? Math.max(...items.map((item) => Number(item.value) || 0), 1) : 1;
 						if (
@@ -37638,10 +36920,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								fontSize: "9px",
 								lineHeight: "1.4",
 							});
-							((note.textContent = langText2("仅包含可判定目标；多怪物时无法确定目标的未命中不会硬性分配。", "Resolved targets only; ambiguous misses with multiple monsters are not assigned.")),
-								popup.appendChild(note),
-								position(lastAnchor),
-								(popup.scrollTop = scrollTop));
+							((note.textContent = langText2("仅包含可判定目标；多怪物时无法确定目标的未命中不会硬性分配。", "Resolved targets only; ambiguous misses with multiple monsters are not assigned.")), popup.appendChild(note), position(lastAnchor), (popup.scrollTop = scrollTop));
 						}
 						function show(anchor, row, owner) {
 							(cancelClose(),
@@ -37869,13 +37148,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							refreshLauncherMode());
 					}
 					function toggleLanguage() {
-						(DamageBreakdownTooltip.close(),
-							AccuracyBreakdownTooltip.close(),
-							closeSettingsMenu(),
-							Settings.setLanguage(Settings.getLanguage() === "zh" ? "en" : "zh"),
-							refreshLanguageSwitch(),
-							refreshToolbarLanguage(),
-							renderView(ViewData.get()));
+						(DamageBreakdownTooltip.close(), AccuracyBreakdownTooltip.close(), closeSettingsMenu(), Settings.setLanguage(Settings.getLanguage() === "zh" ? "en" : "zh"), refreshLanguageSwitch(), refreshToolbarLanguage(), renderView(ViewData.get()));
 					}
 					function applyPanelOpacity() {
 						if (!panel) return;
@@ -38606,12 +37879,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					function creditRanking(view) {
 						let credit = Settings.getDamageCredit() && mainMode === "dps" && view.current && view.type === "combat" ? getCreditView(view, Settings.getLanguage() !== "en") : null,
 							ready2 = credit?.status === "ready";
-						if (
-							(displayingDamageCredit !== ready2 && DamageBreakdownTooltip.close(),
-							(displayingDamageCredit = ready2),
-							!!credit != !!creditStatus?.isConnected && (playersListEl.style.marginBottom = playersListEl.style.paddingBottom = credit ? "0" : "8px"),
-							!credit)
-						)
+						if ((displayingDamageCredit !== ready2 && DamageBreakdownTooltip.close(), (displayingDamageCredit = ready2), !!credit != !!creditStatus?.isConnected && (playersListEl.style.marginBottom = playersListEl.style.paddingBottom = credit ? "0" : "8px"), !credit))
 							return (creditStatus?.remove(), null);
 						(creditStatus ||
 							((creditStatus = el("div", {
@@ -38721,10 +37989,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 									(event.preventDefault(), stopProbe.disabled || ClassProbe.stop());
 								}),
 								downloadProbe.addEventListener("mousedown", (event) => {
-									(event.preventDefault(),
-										!downloadProbe.disabled &&
-											ClassProbe.download() &&
-											((downloadProbe.textContent = langText4("✓ 已下载", "✓ Downloaded")), setTimeout(() => (downloadProbe.textContent = langText4("⬇ 下载全量 MSG", "⬇ Download full messages")), 1500)));
+									(event.preventDefault(), !downloadProbe.disabled && ClassProbe.download() && ((downloadProbe.textContent = langText4("✓ 已下载", "✓ Downloaded")), setTimeout(() => (downloadProbe.textContent = langText4("⬇ 下载全量 MSG", "⬇ Download full messages")), 1500)));
 								}),
 								probeButtons.append(startProbe, stopProbe, downloadProbe));
 							let report = el("pre", {
@@ -38892,8 +38157,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 							});
 						if (
 							(storage.persistent
-								? (!storage.legacyCleanupAvailable || storage.uncheckedOrigins.length) &&
-									(notice.textContent = langText4("当前战斗存储上限为 500 KB。尚有站点的旧副本待清理。", "Current battle storage is capped at 500 KB. Some sites still need a legacy storage check."))
+								? (!storage.legacyCleanupAvailable || storage.uncheckedOrigins.length) && (notice.textContent = langText4("当前战斗存储上限为 500 KB。尚有站点的旧副本待清理。", "Current battle storage is capped at 500 KB. Some sites still need a legacy storage check."))
 								: (notice.textContent = langText4("脚本管理器存储不可用。新战斗记录仅保留在当前页面。", "Userscript storage is unavailable. New battles are kept for this page only.")),
 							storage.lastRemoval)
 						) {
@@ -39258,8 +38522,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				Session.renamePlayer(ev.detail.oldName, ev.detail.newName);
 			}),
 			scope.event(SocketHook.bus, "newBattle", (ev) => {
-				(ev.detail && ev.detail.parallelGuildBattle) ||
-					(beginEncounter(ev.detail, SocketHook.isInLabyrinth() ? "labyrinth" : "combat"), (currentPlayerNames = ev.detail.names), (currentIsBoss = ev.detail.isBoss), Session.setBoss(ev.detail.isBoss));
+				(ev.detail && ev.detail.parallelGuildBattle) || (beginEncounter(ev.detail, SocketHook.isInLabyrinth() ? "labyrinth" : "combat"), (currentPlayerNames = ev.detail.names), (currentIsBoss = ev.detail.isBoss), Session.setBoss(ev.detail.isBoss));
 			}));
 		function acceptsCombatEvent(detail = {}) {
 			return combatEventMatchesSession(detail, Session.getMeta());
@@ -39542,8 +38805,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 			let i = 1;
 			for (let member2 of Object.values(characterObj.partyInfo.partySlotMap)) {
 				if (member2.characterID)
-					if (member2.characterID === characterObj.character.id)
-						((exportObj[i] = JSON.stringify(constructSelfPlayerExportObjFromInitCharacterData(characterObj, clientObj))), (playerIDs[i - 1] = characterObj.character.name), (importedPlayerPositions[i - 1] = !0));
+					if (member2.characterID === characterObj.character.id) ((exportObj[i] = JSON.stringify(constructSelfPlayerExportObjFromInitCharacterData(characterObj, clientObj))), (playerIDs[i - 1] = characterObj.character.name), (importedPlayerPositions[i - 1] = !0));
 					else {
 						let profileList = storedProfileList.filter((item) => item.characterID === member2.characterID);
 						if (profileList.length !== 1) {
@@ -39826,12 +39088,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 		let deathDiv = document.querySelector("div#simulationResultPlayerDeaths"),
 			expDiv = document.querySelector("div#simulationResultExperienceGain"),
 			consumeDiv = document.querySelector("div#simulationResultConsumablesUsed");
-		((deathDiv.style.backgroundColor = "#FFEAE9"),
-			(deathDiv.style.color = "black"),
-			(expDiv.style.backgroundColor = "#CDFFDD"),
-			(expDiv.style.color = "black"),
-			(consumeDiv.style.backgroundColor = "#F0F8FF"),
-			(consumeDiv.style.color = "black"));
+		((deathDiv.style.backgroundColor = "#FFEAE9"), (deathDiv.style.color = "black"), (expDiv.style.backgroundColor = "#CDFFDD"), (expDiv.style.color = "black"), (consumeDiv.style.backgroundColor = "#F0F8FF"), (consumeDiv.style.color = "black"));
 		let div = document.createElement("div");
 		((div.id = "tillLevel"),
 			(div.style.backgroundColor = "#FFFFE0"),
@@ -39881,11 +39138,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 			skill.skillHrid.includes("stamina")
 				? ((skillLevels.stamina = {}), (skillLevels.stamina.skillName = "Stamina"), (skillLevels.stamina.skillZhName = "耐力"), (skillLevels.stamina.currentLevel = skill.level), (skillLevels.stamina.currentExp = skill.experience))
 				: skill.skillHrid.includes("intelligence")
-					? ((skillLevels.intelligence = {}),
-						(skillLevels.intelligence.skillName = "Intelligence"),
-						(skillLevels.intelligence.skillZhName = "智力"),
-						(skillLevels.intelligence.currentLevel = skill.level),
-						(skillLevels.intelligence.currentExp = skill.experience))
+					? ((skillLevels.intelligence = {}), (skillLevels.intelligence.skillName = "Intelligence"), (skillLevels.intelligence.skillZhName = "智力"), (skillLevels.intelligence.currentLevel = skill.level), (skillLevels.intelligence.currentExp = skill.experience))
 					: skill.skillHrid.includes("attack")
 						? ((skillLevels.attack = {}), (skillLevels.attack.skillName = "Attack"), (skillLevels.attack.skillZhName = "攻击"), (skillLevels.attack.currentLevel = skill.level), (skillLevels.attack.currentExp = skill.experience))
 						: skill.skillHrid.includes("melee")
@@ -39894,8 +39147,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 								? ((skillLevels.defense = {}), (skillLevels.defense.skillName = "Defense"), (skillLevels.defense.skillZhName = "防御"), (skillLevels.defense.currentLevel = skill.level), (skillLevels.defense.currentExp = skill.experience))
 								: skill.skillHrid.includes("ranged")
 									? ((skillLevels.ranged = {}), (skillLevels.ranged.skillName = "Ranged"), (skillLevels.ranged.skillZhName = "远程"), (skillLevels.ranged.currentLevel = skill.level), (skillLevels.ranged.currentExp = skill.experience))
-									: skill.skillHrid.includes("magic") &&
-										((skillLevels.magic = {}), (skillLevels.magic.skillName = "Magic"), (skillLevels.magic.skillZhName = "魔法"), (skillLevels.magic.currentLevel = skill.level), (skillLevels.magic.currentExp = skill.experience));
+									: skill.skillHrid.includes("magic") && ((skillLevels.magic = {}), (skillLevels.magic.skillName = "Magic"), (skillLevels.magic.skillZhName = "魔法"), (skillLevels.magic.currentLevel = skill.level), (skillLevels.magic.currentExp = skill.experience));
 		let skillNamesInOrder = ["stamina", "intelligence", "attack", "melee", "defense", "ranged", "magic"],
 			hTMLStr = "";
 		for (let skill of skillNamesInOrder)
@@ -39957,8 +39209,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 					let minExpAtLevel = initData_levelExperienceTable2[level],
 						expSpanInLevel = initData_levelExperienceTable2[level + 1] - 1 - minExpAtLevel,
 						levelPercentage = Number(((exp - minExpAtLevel) / expSpanInLevel) * 100).toFixed(1);
-					((resultLevels[skillName.toLowerCase()] = level),
-						(html += `<div>${isZHIn3rdPartyWebsites ? skill.skillZhName : skill.skillName} ${isZHIn3rdPartyWebsites ? "" : "level"} ${level} ${isZHIn3rdPartyWebsites ? "级" : ""} ${levelPercentage}%</div>`));
+					((resultLevels[skillName.toLowerCase()] = level), (html += `<div>${isZHIn3rdPartyWebsites ? skill.skillZhName : skill.skillName} ${isZHIn3rdPartyWebsites ? "" : "level"} ${level} ${isZHIn3rdPartyWebsites ? "级" : ""} ${levelPercentage}%</div>`));
 					break;
 				}
 		let combatLevel =
@@ -39969,8 +39220,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 	function calculateTill(skillName, skillInputElem, skillLevels, parentDiv, perHourGainExp, isZHIn3rdPartyWebsites) {
 		let initData_levelExperienceTable2 = JSON.parse(GM_getValue("init_client_data", null)).levelExperienceTable,
 			targetLevel = Number(skillInputElem.value);
-		parentDiv.querySelector("div#needDiv").textContent =
-			`${isZHIn3rdPartyWebsites ? skillLevels[skillName].skillZhName : skillLevels[skillName].skillName} ${isZHIn3rdPartyWebsites ? "到" : "to level"} ${targetLevel} ${isZHIn3rdPartyWebsites ? "级 还需：" : " takes: "}`;
+		parentDiv.querySelector("div#needDiv").textContent = `${isZHIn3rdPartyWebsites ? skillLevels[skillName].skillZhName : skillLevels[skillName].skillName} ${isZHIn3rdPartyWebsites ? "到" : "to level"} ${targetLevel} ${isZHIn3rdPartyWebsites ? "级 还需：" : " takes: "}`;
 		let listDiv = parentDiv.querySelector("div#needListDiv"),
 			currentLevel = Number(skillLevels[skillName].currentLevel),
 			currentExp = Number(skillLevels[skillName].currentExp);
@@ -40026,8 +39276,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 		((lsObj.state.settings.equipment = {}), (lsObj.state.settings.equipmentLevels = {}));
 		for (let item of characterData.characterItems)
 			item.itemLocationHrid !== "/item_locations/inventory" &&
-				((lsObj.state.settings.equipment[item.itemLocationHrid.replace("item_locations", "equipment_types")] = item.itemHrid),
-				(lsObj.state.settings.equipmentLevels[item.itemLocationHrid.replace("item_locations", "equipment_types")] = item.enhancementLevel));
+				((lsObj.state.settings.equipment[item.itemLocationHrid.replace("item_locations", "equipment_types")] = item.itemHrid), (lsObj.state.settings.equipmentLevels[item.itemLocationHrid.replace("item_locations", "equipment_types")] = item.enhancementLevel));
 		lsObj.state.settings.houseRooms = {};
 		for (let house of Object.values(characterData.characterHouseRoomMap)) lsObj.state.settings.houseRooms[house.houseRoomHrid] = house.level;
 		return JSON.stringify(lsObj);
@@ -40119,9 +39368,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				},
 				(records) => {
 					records.some((record) =>
-						(record.target?.nodeType === 1 ? record.target : record.target?.parentElement)?.closest?.(selector)
-							? !0
-							: [...record.addedNodes, ...record.removedNodes].some((node) => node?.nodeType === 1 && (node.matches?.(selector) || node.querySelector?.(selector))),
+						(record.target?.nodeType === 1 ? record.target : record.target?.parentElement)?.closest?.(selector) ? !0 : [...record.addedNodes, ...record.removedNodes].some((node) => node?.nodeType === 1 && (node.matches?.(selector) || node.querySelector?.(selector))),
 					) && scheduler.schedule();
 				},
 			),
@@ -40290,8 +39537,7 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				runtime.onMessage("profile_shared", (payload) => {
 					let stored = GM_getValue("profile_export_list", null);
 					(stored
-						? JSON.parse(stored)?.filter ||
-							(console.error(runtime.config.isZH ? "[MWITools] 已保存的资料导出列表无效，现已清空。" : "[MWITools] The saved profile export list was invalid and has been cleared."), GM_setValue("profile_export_list", JSON.stringify([])))
+						? JSON.parse(stored)?.filter || (console.error(runtime.config.isZH ? "[MWITools] 已保存的资料导出列表无效，现已清空。" : "[MWITools] The saved profile export list was invalid and has been cleared."), GM_setValue("profile_export_list", JSON.stringify([])))
 						: GM_setValue("profile_export_list", JSON.stringify([])),
 						(payload.characterID = payload.profile.characterSkills[0].characterID),
 						(payload.characterName = payload.profile.sharableCharacter.name),

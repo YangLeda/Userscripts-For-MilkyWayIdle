@@ -20,13 +20,20 @@ export function formatRemainingDuration(seconds, isZH = true) {
   return parts.join(isZH ? "" : " ");
 }
 
-export function format24HourClock(timestamp, isZH = true) {
+export function formatQueueDuration(seconds, isZH = true) {
+  // Drop units below the two largest positions, never round a partial hour up.
+  if (seconds < 3_600) return formatRemainingDuration(seconds, isZH);
+  const unit = seconds >= 86_400 ? 3_600 : 60;
+  return formatRemainingDuration(Math.floor(seconds / unit) * unit, isZH);
+}
+
+export function format24HourClock(timestamp, isZH = true, showSeconds = true) {
   if (!Number.isFinite(timestamp)) return "—";
   return new Intl.DateTimeFormat(isZH ? "zh-CN" : "en-US", {
     hour: "2-digit",
     hourCycle: "h23",
     minute: "2-digit",
-    second: "2-digit",
+    second: showSeconds ? "2-digit" : undefined,
   }).format(new Date(timestamp));
 }
 
@@ -39,19 +46,24 @@ export function calendarDayOffset(fromTimestamp, toTimestamp) {
   return Math.round((toDay - fromDay) / 86_400_000);
 }
 
-export function formatRemainingTiming(
-  totalSeconds,
+export function formatRemainingFinish(
   finishAt,
-  { isZH = true, now = Date.now() } = {},
+  { isZH = true, now = Date.now(), showSeconds = true } = {},
 ) {
-  const duration = formatRemainingDuration(totalSeconds, isZH);
-  if (!Number.isFinite(finishAt)) return duration;
-  const clock = format24HourClock(finishAt, isZH);
+  if (!Number.isFinite(finishAt)) return "";
+  const clock = format24HourClock(finishAt, isZH, showSeconds);
   const dayOffset = Math.max(0, calendarDayOffset(now, finishAt));
   const finish = isZH ? `（${clock}）` : ` (${clock})`;
-  if (dayOffset === 0) return `${duration}${finish}`;
+  if (dayOffset === 0) return finish;
   const offset = isZH
     ? `（+${dayOffset}天）`
     : ` (+${dayOffset} ${dayOffset === 1 ? "day" : "days"})`;
-  return `${duration}${finish}${offset}`;
+  return `${finish}${offset}`;
+}
+
+export function formatRemainingTiming(totalSeconds, finishAt, options = {}) {
+  return (
+    formatRemainingDuration(totalSeconds, options.isZH) +
+    formatRemainingFinish(finishAt, options)
+  );
 }

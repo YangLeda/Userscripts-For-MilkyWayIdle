@@ -149,7 +149,7 @@ export async function buildUserscript({ banner, outfile }) {
     await format(await readFile(outfile, "utf8"), {
       parser: "babel",
       useTabs: true,
-      printWidth: banner.includes("@resource") ? 240 : 120,
+      printWidth: banner.includes("@resource") ? 280 : 120,
     }),
   );
 }
