@@ -57,6 +57,11 @@ runtime.onMessage("actions_updated", () => {
     setTimeout(runtime.api.notificate, 1000);
 });
 
+runtime.onMessage("labyrinth_updated", () => {
+  if (runtime.settings.settingsMap.checkEquipment.isTrue)
+    runtime.api.checkEquipment();
+});
+
 runtime.onMessage("battle_unit_fetched", (payload) => {
   if (runtime.settings.settingsMap.battlePanel.isTrue)
     runtime.api.handleBattleSummary(payload);

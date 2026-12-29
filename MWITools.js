@@ -26305,6 +26305,7 @@ ${locks}`
 									"购物车｜可搜索并单独加购物品，设置制作后要保留的库存。跳转市场会预填合计数量，购买仍需自己确认。",
 									"购物车布局｜每件物品用两行显示名称、库存、待买数量和小计。点待买数量可编辑常备和额外购买量。",
 									"行动队列｜长名称和次数不再撑宽菜单。每项耗时和总时间最多显示两级单位，满一小时省略秒，满一天省略分和秒。悬停可查看完整内容。",
+									"装备提醒｜新增探索家帽、手环、靴和手套及其精炼版。炼金也会检查手套，已穿同部位的适用生活装备就不再提醒。",
 									"制作｜修改次数时，同配方旧项目预留的材料仍算作可用库存。修复部分材料在库存更新时漏算的问题。",
 									"图标｜跟随当前游戏使用的图标文件，修复星座精华等新物品图标空白的问题。",
 									"资产｜背包里的新品在收到首个有效报价后即可计价。缺少报价和其他估值时，部分可交易成品按完整配方成本估算。星座代币遵循地下城代币设置。",
@@ -26319,6 +26320,7 @@ ${locks}`
 									"Cart · Search for items to buy separately and set the stock to keep after crafting. The market fills in the total quantity and waits for your confirmation.",
 									"Cart layout · Each row shows the item, stock, quantity to buy and subtotal. Select the quantity to edit extra purchases or minimum stock.",
 									"Action queue · Long names and counts no longer widen the menu. Each duration and the total show at most two units, dropping seconds after an hour and minutes after a day. Hover for full details.",
+									"Equipment alerts · Added Explorer’s Hat, Watch, Boots and Gloves, including refined versions. Alchemy now checks gloves too. Any matching skilling gear in the slot clears the alert.",
 									"Crafting · When editing a quantity, materials reserved for the same recipe remain available in the preview. Fixed missing stacks after inventory updates.",
 									"Icons · The panel now uses the active game’s icon file so Constellation Essence and other new items appear correctly.",
 									"Assets · Inventory picks up a new item’s first valid quote. Tradable products with no other valuation can use a complete recipe cost. Constellation Tokens follow the dungeon token setting.",
@@ -29556,48 +29558,35 @@ ${locks}`
 			(tabList.addEventListener("click", restore), (tabList._mwitoolsRestoreSettings = restore));
 		}
 	}
+	function isSkillingGearEquipped({ slot, items }) {
+		let worn = runtime.state.currentEquipmentMap?.[slot];
+		return items.includes(worn?.itemHrid) && (worn.count ?? 1) > 0;
+	}
 	function getEquipmentWarning() {
 		if (runtime.state.labyrinthActive) return null;
-		let currentActionHrid = runtime.state.currentActionsHridList?.[0]?.actionHrid;
-		if (!currentActionHrid) return null;
-		let hasHat = runtime.state.currentEquipmentMap["/item_locations/head"]?.itemHrid === "/items/red_culinary_hat",
-			hasOffHand = runtime.state.currentEquipmentMap["/item_locations/off_hand"]?.itemHrid === "/items/eye_watch",
-			hasBoot = runtime.state.currentEquipmentMap["/item_locations/feet"]?.itemHrid === "/items/collectors_boots",
-			hasGlove = runtime.state.currentEquipmentMap["/item_locations/hands"]?.itemHrid === "/items/enchanted_gloves";
-		if (currentActionHrid.includes("/actions/combat/")) {
-			if (hasHat || hasOffHand || hasBoot || hasGlove)
-				return {
-					code: "skilling-gear-in-combat",
-					text: runtime.config.isZH ? "正在穿着生活装备" : "Skilling gear equipped in combat",
-				};
-		} else if (currentActionHrid.includes("/actions/cooking/") || currentActionHrid.includes("/actions/brewing/")) {
-			if (!hasHat && hasItemHridInInv("/items/red_culinary_hat"))
-				return {
-					code: "missing-production-hat",
-					itemHrid: "/items/red_culinary_hat",
-					text: runtime.config.isZH ? "未装备生活帽" : "Skilling hat not equipped",
-				};
-		} else if (currentActionHrid.includes("/actions/cheesesmithing/") || currentActionHrid.includes("/actions/crafting/") || currentActionHrid.includes("/actions/tailoring/")) {
-			if (!hasOffHand && hasItemHridInInv("/items/eye_watch"))
-				return {
-					code: "missing-production-off-hand",
-					itemHrid: "/items/eye_watch",
-					text: runtime.config.isZH ? "未装备生活副手" : "Skilling off-hand not equipped",
-				};
-		} else if (currentActionHrid.includes("/actions/milking/") || currentActionHrid.includes("/actions/foraging/") || currentActionHrid.includes("/actions/woodcutting/")) {
-			if (!hasBoot && hasItemHridInInv("/items/collectors_boots"))
-				return {
-					code: "missing-production-boots",
-					itemHrid: "/items/collectors_boots",
-					text: runtime.config.isZH ? "未装备生活鞋" : "Skilling boots not equipped",
-				};
-		} else if (currentActionHrid.includes("/actions/enhancing") && !hasGlove && hasItemHridInInv("/items/enchanted_gloves"))
-			return {
-				code: "missing-enhancing-gloves",
-				itemHrid: "/items/enchanted_gloves",
-				text: runtime.config.isZH ? "未装备强化手套" : "Enhancing gloves not equipped",
-			};
-		return null;
+		let action = runtime.state.currentActionsHridList?.[0]?.actionHrid;
+		if (!action?.startsWith("/actions/")) return null;
+		let skill = action.split("/")[2],
+			{ isZH: isZH3 } = runtime.config;
+		if (skill === "combat")
+			return SKILLING_GEAR.some(isSkillingGearEquipped)
+				? {
+						code: "skilling-gear-in-combat",
+						text: isZH3 ? "正在穿着生活装备" : "Skilling gear equipped in combat",
+					}
+				: null;
+		let gear = SKILLING_GEAR.find(({ skills }) => skills.includes(skill));
+		if (!gear || isSkillingGearEquipped(gear)) return null;
+		let itemHrid = gear.items.find(hasItemHridInInv);
+		return itemHrid
+			? skill === "alchemy"
+				? {
+						code: "missing-alchemy-gloves",
+						itemHrid,
+						text: isZH3 ? "未装备炼金手套" : "Alchemy gloves not equipped",
+					}
+				: { code: gear.code, itemHrid, text: isZH3 ? gear.zh : gear.en }
+			: null;
 	}
 	function addEquipmentWarningStyles() {
 		if (document.getElementById(EQUIPMENT_WARNING_STYLE_ID)) return;
@@ -29644,19 +29633,12 @@ ${locks}`
 			let text = document.createElement("span");
 			((text.className = "mwi-equipment-warning-text"), warning.append(icon2, text));
 		}
-		return (
-			warning.parentElement !== host && host.appendChild(warning),
-			(warning.dataset.code = warningState.code),
-			(warning.querySelector(".mwi-equipment-warning-text").textContent = warningState.text),
-			(warning.title = warningState.text),
-			positionEquipmentWarning(warning, host, communityBuffs),
-			warningState
-		);
+		(warning.parentElement !== host && host.appendChild(warning), (warning.dataset.code = warningState.code));
+		let label = warning.querySelector(".mwi-equipment-warning-text");
+		return (label.textContent !== warningState.text && (label.textContent = warningState.text), (warning.title = warningState.text), positionEquipmentWarning(warning, host, communityBuffs), warningState);
 	}
 	function hasItemHridInInv(hrid) {
-		let result = null;
-		for (let item of runtime.state.initData_characterItems) item.itemHrid === hrid && item.itemLocationHrid === "/item_locations/inventory" && (result = item);
-		return !!result;
+		return (runtime.state.initData_characterItems ?? []).some((item) => item.itemHrid === hrid && item.itemLocationHrid === "/item_locations/inventory" && (item.count ?? 1) > 0);
 	}
 	function notificate() {
 		if (typeof GM_notification > "u" || !GM_notification) {
@@ -29712,6 +29694,7 @@ ${locks}`
 		guildCreditRecommendationCount,
 		tooltipProfitShortcut,
 		settingsResetPending,
+		SKILLING_GEAR,
 		init_settings_and_notifications = __esm({
 			"src/features/settings-and-notifications.js"() {
 				init_shared_storage();
@@ -29737,6 +29720,40 @@ ${locks}`
 				runtime.settings.onPreferenceChange?.("uiFontScale", applyVisualSettings);
 				runtime.settings.onPreferenceChange?.("hoverFontScale", applyVisualSettings);
 				settingsResetPending = !1;
+				SKILLING_GEAR = [
+					{
+						slot: "/item_locations/head",
+						skills: ["cooking", "brewing"],
+						items: ["/items/red_culinary_hat", "/items/explorers_hat", "/items/explorers_hat_refined"],
+						code: "missing-production-hat",
+						zh: "未装备生活帽",
+						en: "Skilling hat not equipped",
+					},
+					{
+						slot: "/item_locations/off_hand",
+						skills: ["cheesesmithing", "crafting", "tailoring"],
+						items: ["/items/eye_watch", "/items/explorers_watch", "/items/explorers_watch_refined"],
+						code: "missing-production-off-hand",
+						zh: "未装备生活副手",
+						en: "Skilling off-hand not equipped",
+					},
+					{
+						slot: "/item_locations/feet",
+						skills: ["milking", "foraging", "woodcutting"],
+						items: ["/items/collectors_boots", "/items/explorers_boots", "/items/explorers_boots_refined"],
+						code: "missing-production-boots",
+						zh: "未装备生活鞋",
+						en: "Skilling boots not equipped",
+					},
+					{
+						slot: "/item_locations/hands",
+						skills: ["enhancing", "alchemy"],
+						items: ["/items/enchanted_gloves", "/items/explorers_gloves", "/items/explorers_gloves_refined"],
+						code: "missing-enhancing-gloves",
+						zh: "未装备强化手套",
+						en: "Enhancing gloves not equipped",
+					},
+				];
 				Object.assign(runtime.api, {
 					persistSettings,
 					readSettings,
@@ -39520,6 +39537,9 @@ ${langText2("理论命中率", "Theoretical hit chance")}: ${pct.toFixed(2)}%`;
 				runtime.onMessage("actions_updated", () => {
 					let settings2 = runtime.settings.settingsMap;
 					(settings2.checkEquipment.isTrue && runtime.api.checkEquipment(), settings2.notifiEmptyAction.isTrue && setTimeout(runtime.api.notificate, 1e3));
+				});
+				runtime.onMessage("labyrinth_updated", () => {
+					runtime.settings.settingsMap.checkEquipment.isTrue && runtime.api.checkEquipment();
 				});
 				runtime.onMessage("battle_unit_fetched", (payload) => {
 					runtime.settings.settingsMap.battlePanel.isTrue && runtime.api.handleBattleSummary(payload);

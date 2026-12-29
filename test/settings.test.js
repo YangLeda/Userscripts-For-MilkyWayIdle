@@ -220,6 +220,52 @@ test("iron-cow adaptation recognizes both game modes and stays scoped to iron-co
   await runtime.settings.set("adaptIronCowMarketFeatures", false);
 });
 
+test("entering and leaving the labyrinth refreshes the equipped gear warning", (t) => {
+  const { currentActionsHridList, currentEquipmentMap, labyrinthActive } =
+    runtime.state;
+  const setting = runtime.settings.settingsMap.checkEquipment;
+  const enabled = setting.isTrue;
+  const host = document.createElement("div");
+  host.className = "Header_actionInfo__test";
+  host.innerHTML = '<div class="Header_communityBuffs__test"></div>';
+  document.body.append(host);
+  t.after(() => {
+    host.remove();
+    setting.isTrue = enabled;
+    Object.assign(runtime.state, {
+      currentActionsHridList,
+      currentEquipmentMap,
+      labyrinthActive,
+    });
+  });
+  setting.isTrue = true;
+  runtime.state.labyrinthActive = false;
+  runtime.state.currentActionsHridList = [
+    { actionHrid: "/actions/combat/dragon_planet" },
+  ];
+  runtime.state.currentEquipmentMap = {
+    "/item_locations/feet": {
+      itemHrid: "/items/explorers_boots_refined",
+      count: 1,
+    },
+  };
+  runtime.api.checkEquipment();
+  const warning = () => host.querySelector("#script_item_warning");
+  assert.equal(warning()?.dataset.code, "skilling-gear-in-combat");
+  const message = (values) =>
+    runtime.api.handleMessage(
+      JSON.stringify({ type: "labyrinth_updated", ...values }),
+    );
+  message({ labyrinth: { isActive: true } });
+  assert.equal(warning(), null);
+  message({ isActive: false });
+  assert.equal(warning()?.dataset.code, "skilling-gear-in-combat");
+  message({ isActive: true });
+  setting.isTrue = false;
+  message({ isActive: false });
+  assert.equal(warning(), null);
+});
+
 test("iron-cow detection automatically enables and persists market adaptation", async () => {
   runtime.api.scheduleNetworthRefresh = () => {};
   runtime.api.assetHistory = { scheduleRefresh() {} };

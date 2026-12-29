@@ -1359,94 +1359,87 @@ function ensureSettingsPanel() {
   }
 }
 
+const SKILLING_GEAR = [
+  {
+    slot: "/item_locations/head",
+    skills: ["cooking", "brewing"],
+    items: [
+      "/items/red_culinary_hat",
+      "/items/explorers_hat",
+      "/items/explorers_hat_refined",
+    ],
+    code: "missing-production-hat",
+    zh: "未装备生活帽",
+    en: "Skilling hat not equipped",
+  },
+  {
+    slot: "/item_locations/off_hand",
+    skills: ["cheesesmithing", "crafting", "tailoring"],
+    items: [
+      "/items/eye_watch",
+      "/items/explorers_watch",
+      "/items/explorers_watch_refined",
+    ],
+    code: "missing-production-off-hand",
+    zh: "未装备生活副手",
+    en: "Skilling off-hand not equipped",
+  },
+  {
+    slot: "/item_locations/feet",
+    skills: ["milking", "foraging", "woodcutting"],
+    items: [
+      "/items/collectors_boots",
+      "/items/explorers_boots",
+      "/items/explorers_boots_refined",
+    ],
+    code: "missing-production-boots",
+    zh: "未装备生活鞋",
+    en: "Skilling boots not equipped",
+  },
+  {
+    slot: "/item_locations/hands",
+    skills: ["enhancing", "alchemy"],
+    items: [
+      "/items/enchanted_gloves",
+      "/items/explorers_gloves",
+      "/items/explorers_gloves_refined",
+    ],
+    code: "missing-enhancing-gloves",
+    zh: "未装备强化手套",
+    en: "Enhancing gloves not equipped",
+  },
+];
+
+function isSkillingGearEquipped({ slot, items }) {
+  const worn = runtime.state.currentEquipmentMap?.[slot];
+  return items.includes(worn?.itemHrid) && (worn.count ?? 1) > 0;
+}
+
 function getEquipmentWarning() {
   if (runtime.state.labyrinthActive) return null;
-  const currentActionHrid =
-    runtime.state.currentActionsHridList?.[0]?.actionHrid;
-  if (!currentActionHrid) return null;
-  const hasHat =
-    runtime.state.currentEquipmentMap["/item_locations/head"]?.itemHrid ===
-    "/items/red_culinary_hat"
-      ? true
-      : false; // Cooking, Brewing
-  const hasOffHand =
-    runtime.state.currentEquipmentMap["/item_locations/off_hand"]?.itemHrid ===
-    "/items/eye_watch"
-      ? true
-      : false; // Cheesesmithing, Crafting, Tailoring
-  const hasBoot =
-    runtime.state.currentEquipmentMap["/item_locations/feet"]?.itemHrid ===
-    "/items/collectors_boots"
-      ? true
-      : false; // Milking, Foraging, Woodcutting
-  const hasGlove =
-    runtime.state.currentEquipmentMap["/item_locations/hands"]?.itemHrid ===
-    "/items/enchanted_gloves"
-      ? true
-      : false; // Enhancing
-
-  if (currentActionHrid.includes("/actions/combat/")) {
-    if (hasHat || hasOffHand || hasBoot || hasGlove) {
-      return {
-        code: "skilling-gear-in-combat",
-        text: runtime.config.isZH
-          ? "正在穿着生活装备"
-          : "Skilling gear equipped in combat",
-      };
-    }
-  } else if (
-    currentActionHrid.includes("/actions/cooking/") ||
-    currentActionHrid.includes("/actions/brewing/")
-  ) {
-    if (!hasHat && hasItemHridInInv("/items/red_culinary_hat")) {
-      return {
-        code: "missing-production-hat",
-        itemHrid: "/items/red_culinary_hat",
-        text: runtime.config.isZH
-          ? "未装备生活帽"
-          : "Skilling hat not equipped",
-      };
-    }
-  } else if (
-    currentActionHrid.includes("/actions/cheesesmithing/") ||
-    currentActionHrid.includes("/actions/crafting/") ||
-    currentActionHrid.includes("/actions/tailoring/")
-  ) {
-    if (!hasOffHand && hasItemHridInInv("/items/eye_watch")) {
-      return {
-        code: "missing-production-off-hand",
-        itemHrid: "/items/eye_watch",
-        text: runtime.config.isZH
-          ? "未装备生活副手"
-          : "Skilling off-hand not equipped",
-      };
-    }
-  } else if (
-    currentActionHrid.includes("/actions/milking/") ||
-    currentActionHrid.includes("/actions/foraging/") ||
-    currentActionHrid.includes("/actions/woodcutting/")
-  ) {
-    if (!hasBoot && hasItemHridInInv("/items/collectors_boots")) {
-      return {
-        code: "missing-production-boots",
-        itemHrid: "/items/collectors_boots",
-        text: runtime.config.isZH
-          ? "未装备生活鞋"
-          : "Skilling boots not equipped",
-      };
-    }
-  } else if (currentActionHrid.includes("/actions/enhancing")) {
-    if (!hasGlove && hasItemHridInInv("/items/enchanted_gloves")) {
-      return {
-        code: "missing-enhancing-gloves",
-        itemHrid: "/items/enchanted_gloves",
-        text: runtime.config.isZH
-          ? "未装备强化手套"
-          : "Enhancing gloves not equipped",
-      };
-    }
+  const action = runtime.state.currentActionsHridList?.[0]?.actionHrid;
+  if (!action?.startsWith("/actions/")) return null;
+  const skill = action.split("/")[2];
+  const { isZH } = runtime.config;
+  if (skill === "combat") {
+    if (!SKILLING_GEAR.some(isSkillingGearEquipped)) return null;
+    return {
+      code: "skilling-gear-in-combat",
+      text: isZH ? "正在穿着生活装备" : "Skilling gear equipped in combat",
+    };
   }
-  return null;
+  const gear = SKILLING_GEAR.find(({ skills }) => skills.includes(skill));
+  if (!gear || isSkillingGearEquipped(gear)) return null;
+  const itemHrid = gear.items.find(hasItemHridInInv);
+  if (!itemHrid) return null;
+  if (skill === "alchemy") {
+    return {
+      code: "missing-alchemy-gloves",
+      itemHrid,
+      text: isZH ? "未装备炼金手套" : "Alchemy gloves not equipped",
+    };
+  }
+  return { code: gear.code, itemHrid, text: isZH ? gear.zh : gear.en };
 }
 
 function addEquipmentWarningStyles() {
@@ -1523,24 +1516,22 @@ function checkEquipment() {
   }
   if (warning.parentElement !== host) host.appendChild(warning);
   warning.dataset.code = warningState.code;
-  warning.querySelector(".mwi-equipment-warning-text").textContent =
-    warningState.text;
+  // The header observer also sees our own text changes.
+  const label = warning.querySelector(".mwi-equipment-warning-text");
+  if (label.textContent !== warningState.text)
+    label.textContent = warningState.text;
   warning.title = warningState.text;
   positionEquipmentWarning(warning, host, communityBuffs);
   return warningState;
 }
 
 function hasItemHridInInv(hrid) {
-  let result = null;
-  for (const item of runtime.state.initData_characterItems) {
-    if (
+  return (runtime.state.initData_characterItems ?? []).some(
+    (item) =>
       item.itemHrid === hrid &&
-      item.itemLocationHrid === "/item_locations/inventory"
-    ) {
-      result = item;
-    }
-  }
-  return result ? true : false;
+      item.itemLocationHrid === "/item_locations/inventory" &&
+      (item.count ?? 1) > 0,
+  );
 }
 
 /* 空闲时弹窗通知 */
